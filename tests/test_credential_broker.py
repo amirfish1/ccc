@@ -490,3 +490,12 @@ def test_cli_prints_denial_on_stderr(http_broker, capsys, extra, message):
     output = capsys.readouterr()
     assert output.out == ""
     assert output.err.splitlines()[-1] == message
+
+
+@pytest.mark.parametrize("command", [["request", "--reason", "Setup"], ["forget"]])
+def test_cli_explains_invalid_alias_without_echoing_input(command, capsys):
+    cli = load_cli()
+    assert cli.main(["secret", *command, "Private bot (example)"]) == 2
+    output = capsys.readouterr()
+    assert "hyphens" in output.err
+    assert "Private" not in output.err + output.out

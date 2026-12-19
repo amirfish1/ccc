@@ -3684,6 +3684,13 @@ def _secret_post(base, action, payload):
 
 def cmd_secret(args):
     import time
+    from ccc_server.credential_broker import NAME_RE
+
+    if not NAME_RE.fullmatch(args.name):
+        print("ccc secret: use a 1-64 character alias starting with an ASCII letter or digit. "
+              "Only ASCII letters, digits, dots, underscores and hyphens are allowed "
+              "(example: service-bot).", file=sys.stderr)
+        return 2
     base = _resolve_server(args.server)
     capability = None
     try:
@@ -4400,7 +4407,7 @@ def main(argv=None):
     p = sub.add_parser("secret", help="request a credential through the CCC dashboard")
     ssub = p.add_subparsers(dest="secret_command", required=True)
     sp = ssub.add_parser("request", help="ask the user for a credential; saved to the Vault by default")
-    sp.add_argument("name", help="service/account alias, never a credential value")
+    sp.add_argument("name", help="service alias such as service-bot (no spaces), never a credential value")
     sp.add_argument("--reason", required=True, help="public-safe explanation shown in the dashboard")
     sp.add_argument("--kind", choices=("password", "token", "ssh-passphrase", "otp"), default="password")
     sp.add_argument("--session-id", help="requesting session (defaults to agent session environment)")
