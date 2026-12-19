@@ -1,0 +1,1 @@
+- Session task list now sits in the "Waiting on" heading line while the transcript shows that block, instead of taking a second box above the composer.

@@ -33610,6 +33610,15 @@ body.mobile-ask-open .mobile-bottom-nav { z-index: 950; }
 .session-tasks-mark { flex: none; width: 1em; text-align: center; }
 .session-tasks-mark + .session-tasks-num { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .session-tasks > ol > li.session-tasks-more { color: var(--text-muted); padding-left: 1.6em; }
+/* CCC-955: while the transcript shows "Waiting on", the list rides in that
+   block's head line instead of taking its own box above the composer. */
+.clls-head > .session-tasks.is-in-lane {
+  flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: none;
+  font-size: 12px; line-height: inherit; color: var(--text-muted);
+}
+.clls-head > .session-tasks.is-in-lane > summary b { color: var(--text); font-weight: 600; }
+.clls-head > .session-tasks.is-in-lane > ol { margin: 2px 0 2px; }
+.clls-head > .session-tasks.is-in-lane > ol > li:not(.is-done) { color: var(--text); }
 .engine-missing-notice .emn-msg { flex: 1 1 200px; min-width: 0; }
 .engine-missing-notice .emn-msg code { font-size: 11.5px; opacity: .85; }
 .engine-missing-notice button {

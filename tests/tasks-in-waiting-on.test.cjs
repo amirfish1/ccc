@@ -1,0 +1,103 @@
+// CCC-955: the session task list joins the "Waiting on" block's head line
+// while the transcript shows one, and returns above the composer otherwise.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const puppeteer = require('../require-puppeteer.js');
+const { findChromePath } = require('../puppeteer-browser-config.js');
+
+test('Tasks ride in the Waiting on head and move back to the composer', async () => {
+  const staticDir = path.join(__dirname, '../static');
+  const app = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
+  const marker = '\n})();\n\n/* === Hero: Fleet Pulse === */';
+  assert.ok(app.includes(marker));
+  const exposed = app.replace(marker, `
+    window.waitingOnTest = {
+      splitState, renderSplitLayout, renderConversationEvents, getConvViewForPane,
+      setRows: rows => { conversationsData = rows; },
+      setStatus: status => { liveStatus = status; },
+    };
+  ` + marker);
+  const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.setRequestInterception(true);
+    page.on('request', request => {
+      const { pathname } = new URL(request.url());
+      if (request.isNavigationRequest()) return request.respond({
+        contentType: 'text/html', body: fs.readFileSync(path.join(staticDir, 'index.html'), 'utf8'),
+      });
+      if (pathname === '/static/app.js') return request.respond({
+        contentType: 'application/javascript', body: exposed,
+      });
+      if (/^\/static\/[\w.-]+\.(js|css)$/.test(pathname)) {
+        const file = path.join(staticDir, path.basename(pathname));
+        if (fs.existsSync(file)) return request.respond({
+          contentType: pathname.endsWith('.css') ? 'text/css' : 'application/javascript',
+          body: fs.readFileSync(file, 'utf8'),
+        });
+      }
+      return request.respond({ contentType: 'application/json', body: '[]' });
+    });
+    await page.goto('http://ccc-tasks-waiting.test/', { waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.waitingOnTest && !!window.cccSessionTasks);
+    const result = await page.evaluate(() => {
+      const h = window.waitingOnTest;
+      const pane = Object.assign(window.CCCConversationState.createPane('p1'),
+        { conversationId: 's1', currentSession: { id: 's1', source: 'claude' } });
+      Object.assign(h.splitState, { orientation: 'single', panes: [pane], activeIndex: 0 });
+      h.renderSplitLayout();
+      const view = h.getConvViewForPane(pane.id);
+      const paneEl = view.closest('.conv-pane');
+      let line = 10;
+      const render = () => h.renderConversationEvents(
+        [{ type: 'assistant', line: ++line, text: 'Transcript update' }], pane.id);
+      const where = () => {
+        const all = paneEl.querySelectorAll('.session-tasks');
+        const el = all[0];
+        return {
+          count: all.length,
+          host: !el ? null : el.parentElement.classList.contains('clls-head') ? 'waiting-on'
+            : el.parentElement.classList.contains('conv-input-bar') ? 'composer' : 'other',
+          afterLabel: !!el && !!el.previousElementSibling
+            && el.previousElementSibling.classList.contains('clls-label'),
+          summary: el ? el.querySelector('summary').textContent : '',
+          open: !!el && el.open,
+        };
+      };
+      window.dispatchEvent(new CustomEvent('ccc:conversation-selected', {
+        detail: { threadId: 's1', paneId: pane.id, paneEl },
+      }));
+      window.dispatchEvent(new CustomEvent('ccc:session-tasks', { detail: {
+        session_id: 's1', ok: true, total: 2, done: 1, next: 'Second',
+        tasks: [{ id: 1, text: 'First', done: true }, { id: 2, text: 'Second', done: false }],
+      } }));
+      const alone = where();
+      h.setStatus({ forSessionId: 's1', live: true, ticketWaits: [{ ref: 'GUT-252', title: 'Set up' }] });
+      render();
+      const merged = where();
+      const stripHeight = view.querySelector('.conv-live-lane-strip').getBoundingClientRect().height;
+      paneEl.querySelector('.session-tasks > summary').click();
+      // A redraw of the strip (new ticket) keeps the list in it, still open.
+      h.setStatus({ forSessionId: 's1', live: true,
+        ticketWaits: [{ ref: 'GUT-252', title: 'Set up' }, { ref: 'GUT-253', title: 'Send' }] });
+      render();
+      const redrawn = where();
+      h.setStatus({ forSessionId: 's1', live: true, ticketWaits: [] });
+      render();
+      const back = where();
+      return { alone, merged, redrawn, back, stripHeight };
+    });
+    const summary = 'Tasks 1 of 2 · next: Second';
+    assert.deepEqual(result.alone, { count: 1, host: 'composer', afterLabel: false, summary, open: false });
+    assert.deepEqual(result.merged, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: false });
+    assert.deepEqual(result.redrawn, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: true });
+    assert.deepEqual(result.back, { count: 1, host: 'composer', afterLabel: false, summary, open: true });
+    // Head line + one ticket row: joining the head adds no line of its own.
+    assert.ok(result.stripHeight < 60, 'strip height ' + result.stripHeight);
+  } finally {
+    await browser.close();
+  }
+});

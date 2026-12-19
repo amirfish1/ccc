@@ -2,8 +2,10 @@
 //
 // An agent records the asks of a multi-part message with `ccc tasks add` and
 // ticks them off with `ccc tasks done`. This draws that list as one collapsed
-// line above the composer; a tap opens it. It appears only while the session
-// has a list, and it never edits the list: the agent owns it.
+// line above the composer; a tap opens it. While the transcript shows its
+// "Waiting on" block, the line sits in that block's head instead, so the two
+// read as one panel (CCC-955). It appears only while the session has a list,
+// and it never edits the list: the agent owns it.
 //
 // Freshness comes from the source: each change publishes a `session.tasks`
 // dashboard event (re-dispatched by app.js as `ccc:session-tasks`). Reader-only
@@ -16,20 +18,33 @@
   const lists = new Map();      // sid -> latest view
   const openBySid = new Set();  // sids whose strip the user opened
   const paneSid = new Map();    // pane element -> sid
+  // pane element -> its strip. Kept here, not looked up: a "Waiting on"
+  // redraw removes the old block with the strip inside it.
+  const paneStrip = new WeakMap();
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
       { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  function paneBars() {
+  function livePanes() {
     const out = [];
     paneSid.forEach((sid, paneEl) => {
       if (!paneEl.isConnected) { paneSid.delete(paneEl); return; }
-      const bar = paneEl.querySelector('.conv-input-bar');
-      if (bar) out.push([bar, sid]);
+      out.push([paneEl, sid]);
     });
     return out;
+  }
+
+  // Where the strip goes: the head line of this session's "Waiting on" block
+  // when the transcript shows one, else the top of the composer bar.
+  function hostFor(paneEl, sid) {
+    const lanes = paneEl.querySelectorAll('.conv-live-lane-strip');
+    const lane = lanes.length ? lanes[lanes.length - 1] : null;
+    const head = lane && lane.dataset.sid === sid ? lane.querySelector(':scope > .clls-head') : null;
+    if (head) return { el: head, after: head.querySelector(':scope > .clls-label'), inLane: true };
+    const bar = paneEl.querySelector('.conv-input-bar');
+    return bar ? { el: bar, after: null, inLane: false } : null;
   }
 
   function summaryHtml(view) {
@@ -54,11 +69,14 @@
       + (hiddenDone ? '<li class="session-tasks-more">' + hiddenDone + ' more done</li>' : '');
   }
 
-  function render(bar, sid) {
-    let strip = bar.querySelector(':scope > .session-tasks');
+  function render(paneEl, sid) {
+    let strip = paneStrip.get(paneEl) || null;
+    paneEl.querySelectorAll('.session-tasks').forEach(el => { if (el !== strip) el.remove(); });
     const view = lists.get(sid);
-    if (!view || !view.total) {
+    const host = view && view.total ? hostFor(paneEl, sid) : null;
+    if (!host) {
       if (strip) strip.remove();
+      paneStrip.delete(paneEl);
       return;
     }
     if (!strip) {
@@ -69,8 +87,16 @@
         const owner = strip.dataset.sid;
         if (strip.open) openBySid.add(owner); else openBySid.delete(owner);
       });
-      bar.insertBefore(strip, bar.firstChild);
+      paneStrip.set(paneEl, strip);
     }
+    // `after` is the node the strip follows (null: first child).
+    if (strip.parentNode !== host.el || strip.previousSibling !== host.after) {
+      host.el.insertBefore(strip, host.after ? host.after.nextSibling : host.el.firstChild);
+    }
+    strip.classList.toggle('is-in-lane', host.inLane);
+    // Same session: the element's own state is current (its toggle event,
+    // which updates openBySid, fires a task later). New session: restore.
+    const sameSid = strip.dataset.sid === sid;
     strip.dataset.sid = sid;
     const summary = summaryHtml(view);
     const sum = strip.querySelector('summary');
@@ -79,12 +105,12 @@
     const items = itemsHtml(view);
     const ol = strip.querySelector('ol');
     if (ol.innerHTML !== items) ol.innerHTML = items;
-    const wantOpen = openBySid.has(sid);
+    const wantOpen = sameSid ? strip.open : openBySid.has(sid);
     if (strip.open !== wantOpen) strip.open = wantOpen;
   }
 
   function renderSid(sid) {
-    paneBars().forEach(([bar, s]) => { if (s === sid) render(bar, s); });
+    livePanes().forEach(([paneEl, s]) => { if (s === sid) render(paneEl, s); });
   }
 
   async function load(sid) {
@@ -107,9 +133,16 @@
     paneSid.set(paneEl, sid);
     // Draw what we know at once (or clear the previous session's strip),
     // then confirm against the server.
-    const bar = paneEl.querySelector('.conv-input-bar');
-    if (bar) render(bar, sid);
+    render(paneEl, sid);
     load(sid);
+  });
+
+  // The "Waiting on" block was drawn, redrawn or removed: follow it.
+  window.addEventListener('ccc:live-lane-strip', (event) => {
+    const view = event.detail && event.detail.view;
+    const paneEl = view && view.closest && view.closest('.conv-pane');
+    const sid = paneEl && paneSid.get(paneEl);
+    if (sid) render(paneEl, sid);
   });
 
   window.addEventListener('ccc:session-tasks', (event) => {

@@ -12548,7 +12548,10 @@
       }
       existing.remove();
     }
-    if (!rows.length && !waits.length && !pending.length && !tickets.length) return;
+    if (!rows.length && !waits.length && !pending.length && !tickets.length) {
+      if (existing) _announceLaneStrip(view);
+      return;
+    }
     const strip = document.createElement('div');
     strip.className = 'conv-live-lane-strip';
     strip.dataset.laneSig = sig;
@@ -12663,7 +12666,15 @@
       try { if (openId) (0, sharedState.selectConversation)(openId); } catch (_) {}
     });
     view.appendChild(strip);
+    _announceLaneStrip(view);
     _refreshBgWaitOutputs(view, false);
+  }
+
+  // The session task list (session-tasks.js) rides in this strip's head line
+  // while the strip is shown, and above the composer otherwise (CCC-955).
+  // Tell it synchronously so it moves before the next paint.
+  function _announceLaneStrip(view) {
+    try { window.dispatchEvent(new CustomEvent('ccc:live-lane-strip', { detail: { view } })); } catch (_) {}
   }
 
   // End one running command (foreground tool, or a background command/watch
