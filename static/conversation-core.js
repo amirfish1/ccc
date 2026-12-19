@@ -3923,6 +3923,24 @@
       delete lifecycleOverride.explicitly_archived;
       delete lifecycleOverride.trashed;
     }
+    // The server unarchives on accepted owner input (resume_after_owner_input)
+    // and the sidebar files a sending row under Active, so stop calling it
+    // archived now: otherwise the Active row's menu offers "Move to Active"
+    // until the next list read (CCC-956). The override shields one stale poll.
+    let _wasArchived = false;
+    for (const rows of [sharedState.conversationsData, sharedState.archiveData]) {
+      if (!Array.isArray(rows)) continue;
+      for (const c of rows) {
+        if (!_sessionRowMatches(c, sid) || c.trashed) continue;
+        if (c.archived || (c.explicitly_archived ?? c.idea_ticket?.explicitly_archived)) _wasArchived = true;
+        c.archived = false;
+        c.explicitly_archived = false;
+      }
+    }
+    if (_wasArchived) {
+      const ov = sharedState._optimisticOverrides.get(sid) || {};
+      sharedState._optimisticOverrides.set(sid, Object.assign({}, ov, { archived: false, explicitly_archived: false, ts: Date.now() }));
+    }
     const existing = sharedState._sendingSessions.get(sid);
     if (existing && existing.timer) clearTimeout(existing.timer);
     const timer = setTimeout(() => clearSessionSending(sid), sharedState._SENDING_TIMEOUT_MS);

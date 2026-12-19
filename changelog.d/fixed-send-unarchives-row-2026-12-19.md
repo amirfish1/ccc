@@ -1,0 +1,1 @@
+- A session you message straight out of Archived no longer offers "Move to Active" while it already sits in Active.
