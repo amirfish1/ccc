@@ -179,6 +179,20 @@ class AdapterTests(Base):
         row = next(row for row in self.rows() if row["id"] == history_rows[1]["id"])
         self.assertEqual(row["messages"], 2)
 
+    def test_eve_message_after_a_leading_system_note_is_kept(self):
+        import json as _json
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.jsonl"
+            rows = [{"type": "eve_session_meta", "session_id": "s", "name": "Helper · Example Bakery"},
+                    {"type": "user", "timestamp": iso(T0), "message": {"role": "user", "content": [
+                        {"type": "text", "text": "[Note for the assistant: be warm.]\nPat: Test"}]}},
+                    {"type": "user", "timestamp": iso(T0 + 5), "message": {"role": "user", "content": [
+                        {"type": "text", "text": "[Only a note]"}]}}]
+            p.write_text("\n".join(_json.dumps(r) for r in rows) + "\n")
+            data = cc._parse_eve_session(p)
+        self.assertEqual([(s, b) for _ts, s, b in data["inbound"]], [("Pat", "Test")])
+
     def test_eve_rows_split_by_gap_and_join_tickets(self):
         eve = sorted((r for r in self.rows() if r["system"] == "eve"), key=lambda r: r["start"])
         self.assertEqual(len(eve), 2)

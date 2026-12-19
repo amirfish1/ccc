@@ -70,7 +70,7 @@ from pathlib import Path
 CONFIG_NAME = "client-conversations.json"
 CACHE_NAME = "client-conversations-cache.json"
 DEFAULT_GAP_MINUTES = 90
-CACHE_VERSION = 6  # bump whenever a parser's output shape changes
+CACHE_VERSION = 7  # bump whenever a parser's output shape changes
 STAGES = ("prospect", "trial", "unpaid", "paying", "churned", "other")
 EDIT_SOURCE = "ccc client-inbox"
 UNANSWERED_AFTER_S = 24 * 3600
@@ -258,6 +258,13 @@ def _parse_eve_session(path):
             if kind == "user":
                 for t in texts:
                     t = t.strip()
+                    # A turn can open with a bracketed system note line and then carry
+                    # the client's message; keep what follows the note.
+                    if t.startswith("[") and "]\n" in t:
+                        lines = t.split("\n")
+                        end = next((i for i, ln in enumerate(lines) if ln.rstrip().endswith("]")), None)
+                        if end is not None:
+                            t = "\n".join(lines[end + 1:]).strip()
                     # Bracketed lines are system or team notes, not the client.
                     if not t or t.startswith("["):
                         continue
