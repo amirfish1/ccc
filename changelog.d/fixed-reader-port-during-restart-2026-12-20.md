@@ -1,0 +1,1 @@
+- The sidebar list loads quickly right after a dashboard restart: pages opened while the new list reader starts up now read from the previous one instead of waiting on the warming dashboard.
