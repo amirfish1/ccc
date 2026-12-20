@@ -56032,8 +56032,19 @@ def _tune_thread_switch_interval():
     return sys.getswitchinterval()
 
 
+
+def _boot_mark(label):
+    """CCC-962: print how long after process start each boot phase ended."""
+    try:
+        from ccc_server import perf_events as _pe
+        print(f"  [boot] +{time.time() - _pe._PROCESS_STARTED_AT:.2f}s {label}", flush=True)
+    except Exception:
+        pass
+
+
 def main():
     # State files, logs and transcripts hold secrets: create everything owner-only.
+    _boot_mark("main")
     os.umask(0o077)
     # An in-place restart (os.execvp) keeps the previous image's children but
     # loses the Popen objects that reaped them. Must run before any spawn.
@@ -56069,6 +56080,7 @@ def main():
     migrate_state_dir()
     _preload_archive_response_cache()
     _preload_list_overlay_inputs()
+    _boot_mark("preloads")
     # Prepare the critical script and optional app bundles while the dashboard
     # starts its readers. Requests can still encode on demand.
     threading.Thread(target=_maintain_browser_assets, name="ccc-app-asset-warmup", daemon=True).start()
@@ -56092,6 +56104,7 @@ def main():
     # queueing behind them for this GIL (CCC-142). CCC_BG_HELPER=0 disables.
     from ccc_server import bg_helper as _bg_helper
     _bg_helper.start()
+    _boot_mark("bg-helper")
     # Keep spawn stats across a dashboard restart -- otherwise restarting
     # mid-investigation throws away the evidence you restarted to look at.
     _spawn_timeline_load()
@@ -56106,6 +56119,7 @@ def main():
     except Exception as e:
         print(f"  [session-graph] build failed: {e}")
     _start_session_graph_codex_refresh()
+    _boot_mark("session-graph")
     # Presentation sync and fenced legacy imports only. WatchTower owns
     # supervision deadlines and delivery independently of browser polling.
     if not os.environ.get("CCC_EPHEMERAL"):
@@ -56121,6 +56135,7 @@ def main():
     config_consent.startup()
     _schedule_claude_spawn_capability_probe()
     worker_health = _control_plane_request("health")
+    _boot_mark("control-plane-health")
     worker_capabilities = set(
         ((worker_health.get("worker") or {}).get("capabilities") or [])
     )
@@ -56223,6 +56238,7 @@ def main():
         pass
     _gc_scratch_jsonls()
     _sweep_stale_archive_refresh_results()
+    _boot_mark("state-caches")
     # SECURITY: bind to 127.0.0.1 by default. The whole trust model is
     # "implicit because it's local"; binding to all interfaces (the old
     # `("", PORT)`) exposed every endpoint — including subprocess-spawning
@@ -56287,6 +56303,7 @@ def main():
         on_duplicate=lambda entry: _serve_duplicate_gate(server, entry, CommandCenterHandler))
     write_port_file(bind_host, port=port)
     _register_self(port, bind_host)
+    _boot_mark("bound")
     # CCC as a Claude Code peer (slice 3): bind our own socket and publish a
     # registry row real Claude sessions can dial, so a receiver has somewhere
     # to reply and report_to children can use SendMessage instead of curl.
@@ -56532,6 +56549,7 @@ def main():
     _SESSION_CENSUS_CACHE.start_warmup(build_session_census)
     # Ephemeral verification servers stop themselves once abandoned (CCC-914).
     _ephemeral_idle.start(reader_idle=_conv_reader.http_idle_s)
+    _boot_mark("serving")
     _serve_http(server)
 
 
