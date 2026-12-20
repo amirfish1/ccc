@@ -17344,6 +17344,28 @@ def _load_archive_response_cache():
             _ARCHIVE_RESPONSE_CACHE_LOADED = True
 
 
+def _preload_archive_response_cache():
+    """Load the persisted archive payload before any warmer or request runs.
+
+    CCC-958: the load is ~0.3 s of Python on its own, but the first caller
+    used to be a request racing dozens of boot threads for the GIL. Holding
+    the single-flight load lock, it took 20+ s, and every sidebar read and
+    census behind it waited (first sidebar load 16-24 s after 1 in 5
+    restarts). Done here, before main() starts threads, it runs uncontended.
+    """
+    t0, c0 = time.perf_counter(), time.thread_time()
+    try:
+        _load_archive_response_cache()
+    except Exception as exc:  # A request retries the load; never block boot.
+        print(f"  [archive-cache] boot preload failed: {type(exc).__name__}: {exc}")
+        return
+    with _ARCHIVE_RESPONSE_CACHE_LOCK:
+        rows = sum(len(entry.get("conversations") or ()) for entry in _ARCHIVE_RESPONSE_CACHE.values()
+                   if isinstance(entry, dict))
+    print(f"  [archive-cache] boot preload {rows} rows in "
+          f"{(time.perf_counter() - t0) * 1000:.0f} ms (cpu {(time.thread_time() - c0) * 1000:.0f} ms)")
+
+
 def _read_archive_response_cache_file():
     from ccc_server import archive_snapshot
 
@@ -56008,6 +56030,7 @@ def main():
     _raise_open_file_limit()
     _memory_release.start()
     migrate_state_dir()
+    _preload_archive_response_cache()
     # Prepare the critical script and optional app bundles while the dashboard
     # starts its readers. Requests can still encode on demand.
     threading.Thread(target=_maintain_browser_assets, name="ccc-app-asset-warmup", daemon=True).start()
