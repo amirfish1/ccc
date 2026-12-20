@@ -20,7 +20,7 @@ class RuntimeGlobalsOrderTest(unittest.TestCase):
         with mock.patch.object(list_reader, "enabled", return_value=True), \
              mock.patch.object(server._conv_reader, "is_child", return_value=False), \
              mock.patch.object(server._conv_reader, "status",
-                               return_value={"ready": True, "http_port": 18091}):
+                               return_value={"enabled": True, "ready": True, "http_port": 18091}):
             return server._inject_runtime_globals(html, 8091)
 
     def test_globals_precede_archive_boot_in_real_template(self):
@@ -36,6 +36,30 @@ class RuntimeGlobalsOrderTest(unittest.TestCase):
         self.assertTrue(html.startswith('<html><HEAD data-x="1">\n<script>window.__CCC_HTTP_PORT__'))
         no_head = self._inject("<html><body></body></html>")
         self.assertNotIn("__CCC_HTTP_PORT__", no_head)
+
+
+class ReaderPortBeforeReadyTest(unittest.TestCase):
+    """CCC-972: the port is shared across reader children (SO_REUSEPORT), so
+    a page loaded while this dashboard's new child hydrates still sends its
+    list reads to the previous child instead of the warming dashboard."""
+
+    def _inject(self, status, list_enabled=True):
+        with mock.patch.object(list_reader, "enabled", return_value=list_enabled), \
+             mock.patch.object(server._conv_reader, "is_child", return_value=False), \
+             mock.patch.object(server._conv_reader, "status", return_value=status):
+            return server._inject_runtime_globals("<html><head></head></html>", 8091)
+
+    def test_not_ready_child_still_advertises_port(self):
+        html = self._inject({"enabled": True, "ready": False, "http_port": 18091})
+        self.assertIn("window.__CCC_LIST_READER_PORT__=18091;", html)
+
+    def test_disabled_or_portless_reader_advertises_nothing(self):
+        for status, list_enabled in (
+                ({"enabled": False, "ready": False, "http_port": 18091}, True),
+                ({"enabled": True, "ready": True, "http_port": None}, True),
+                ({"enabled": True, "ready": True, "http_port": 18091}, False)):
+            html = self._inject(status, list_enabled)
+            self.assertIn("window.__CCC_LIST_READER_PORT__=null;", html)
 
 
 if __name__ == "__main__":

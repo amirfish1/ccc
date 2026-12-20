@@ -36872,10 +36872,17 @@ def _inject_runtime_globals(html, http_port, build=None):
     # CCC-679: the conversation-reader port lets archive-boot.js send the
     # page's first sidebar list reads there instead of the dashboard.
     from ccc_server import list_reader
+    # CCC-972: advertise the configured port even before this dashboard's
+    # own child is ready. Successive children share it with SO_REUSEPORT,
+    # so after a restart the previous child keeps answering there while the
+    # new one hydrates; leaving it out sent a reload made in that window to
+    # the still-warming dashboard (one 7d boot read waited 23.4 s while the
+    # old child answered other tabs in 84 ms). With no child listening, the
+    # page's direct read fails fast and falls back to the dashboard.
     reader_port = None
     if list_reader.enabled() and not _conv_reader.is_child():
         status = _conv_reader.status()
-        if status.get("ready") and status.get("http_port"):
+        if status.get("enabled") and status.get("http_port"):
             reader_port = int(status["http_port"])
     build_global = f"window.__CCC_BUILD__={json.dumps(build)};" if build else ""
     script = (f"<script>window.__CCC_HTTP_PORT__={http_port};"
