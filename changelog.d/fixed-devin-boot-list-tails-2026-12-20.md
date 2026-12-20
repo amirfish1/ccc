@@ -1,1 +1,1 @@
-- The first sidebar list after a dashboard restart no longer reads and parses every old Devin replay log only to drop those rows; on a busy boot that work took 2.6 s of a 3.8 s list read.
+- The first sidebar list after a dashboard restart no longer stalls for seconds while the server is busy: it skips old Devin replay logs it would discard anyway, and reads the topic-continuation inputs in one database row instead of about 1,200.

@@ -337,6 +337,52 @@ def revision():
     return val
 
 
+_DELTA_CANDIDATE_EDGES = """
+    SELECT sid AS s, origin AS o, 0 AS k FROM continuation_topics WHERE origin!='' AND sid IS NOT NULL
+    UNION ALL
+    SELECT sid, continuation_origin, 1 FROM session_meta
+    WHERE (continuation_origin>'' OR continuation_origin<'') AND sid IS NOT NULL
+    LIMIT ?"""
+
+
+def _delta_candidate_cut(conn):
+    """(revision, edges) read in one SQLite snapshot; edges is None past the limit.
+
+    The edges come back as ONE packed row: sqlite3 hands the GIL off once
+    per fetched row, and under the boot thread storm the 1.2k-row fetchall
+    took 1.2 s in a list read (4.5 s with 12 busy threads vs 41 ms packed;
+    CCC-964). Values that can't be packed losslessly (non-text, or holding
+    the separators) use the row-by-row read with the same result.
+    """
+    limit = _DELTA_CANDIDATE_LIMIT + 1
+    row = conn.execute(
+        "SELECT coalesce((SELECT revision FROM continuation_topic_meta WHERE id=1), 0), "
+        "count(*), sum(typeof(s)='text' AND typeof(o)='text' "
+        "AND instr(s, char(30))=0 AND instr(s, char(31))=0 "
+        "AND instr(o, char(30))=0 AND instr(o, char(31))=0), "
+        "group_concat(s || char(31) || o || char(31) || k, char(30)) "
+        f"FROM ({_DELTA_CANDIDATE_EDGES})", (limit,),
+    ).fetchone()
+    revision, count, packable, packed = row
+    if count > _DELTA_CANDIDATE_LIMIT:
+        return revision, None
+    if count and packable == count and isinstance(packed, str):
+        edges = []
+        for item in packed.split('\x1e'):
+            sid, origin, kind = item.split('\x1f')
+            edges.append((sid, origin, int(kind)))
+        if len(edges) == count:
+            return revision, edges
+    if not count:
+        return revision, []
+    rows = conn.execute(
+        "SELECT coalesce((SELECT revision FROM continuation_topic_meta WHERE id=1), 0), NULL, NULL "
+        f"UNION ALL SELECT * FROM ({_DELTA_CANDIDATE_EDGES})", (limit,),
+    ).fetchall()
+    edges = rows[1:]
+    return rows[0][0], (edges if len(edges) <= _DELTA_CANDIDATE_LIMIT else None)
+
+
 def sidebar_delta_candidates(revision):
     """Capture IDs that can project a topic through a stored origin."""
     global _DELTA_CANDIDATES
@@ -346,24 +392,14 @@ def sidebar_delta_candidates(revision):
         return cached
     try:
         conn = _connection()
-        cut = conn.execute(
-            """SELECT NULL, NULL, coalesce((SELECT revision FROM continuation_topic_meta WHERE id=1), 0)
-               UNION ALL
-               SELECT * FROM (
-                   SELECT sid, origin, 0 FROM continuation_topics WHERE origin!='' AND sid IS NOT NULL
-                   UNION ALL
-                   SELECT sid, continuation_origin, 1 FROM session_meta
-                   WHERE (continuation_origin>'' OR continuation_origin<'') AND sid IS NOT NULL
-                   LIMIT ?
-               )""", (_DELTA_CANDIDATE_LIMIT + 1,),
-        ).fetchall()
+        cut = _delta_candidate_cut(conn)
     except sqlite3.Error:
         return None, None
-    if not cut or cut[0][2] != revision:
+    if cut is None or cut[0] != revision:
         return None, None
     candidates = (None, None)
-    if len(cut) <= _DELTA_CANDIDATE_LIMIT + 1:
-        edges = cut[1:]
+    edges = cut[1]
+    if edges is not None and len(edges) <= _DELTA_CANDIDATE_LIMIT:
         if all(isinstance(sid, str) and isinstance(origin, str) for sid, origin, _ in edges):
             tag = hashlib.sha1(json.dumps(sorted(edges), separators=(',', ':')).encode()).hexdigest()
             candidates = tag, frozenset(sid for sid, _, _ in edges)
