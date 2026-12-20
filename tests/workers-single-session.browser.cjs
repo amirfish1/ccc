@@ -97,13 +97,18 @@ test('a ticket row opens one confident session and discloses larger groups', asy
     const unlisted = '[data-workers-ticket="EXAMPLE-3"]';
     const picksBeforeUnlisted = await page.evaluate(()=>picked.length);
     const ticketsBeforeUnlisted = await page.evaluate(()=>tickets.length);
-    assert.equal(await page.$eval(unlisted+' .workers-ticket-title',el=>el.tagName),'SPAN','an unknown session is not a button');
-    assert.equal(await page.$eval(unlisted+' .workers-ticket-title',el=>getComputedStyle(el).cursor),'default','an unknown session does not look clickable');
+    // 58bbac678: a ticket no session ever worked opens its details from the
+    // title; the rest of the row still opens nothing (CCC-969).
+    assert.equal(await page.$eval(unlisted+' .workers-ticket-title',el=>el.tagName),'BUTTON','an unknown session title opens ticket details');
+    assert.equal(await page.$eval(unlisted+' .workers-ticket-title',el=>el.classList.contains('is-details')),true);
     await page.click(unlisted+' .fq-recent-resolved');
-    await page.click(unlisted+' .workers-ticket-title');
     await page.click(unlisted+' .workers-ticket-context');
-    assert.equal(await page.evaluate(()=>picked.length),picksBeforeUnlisted,'an unknown session opens nothing');
-    assert.equal(await page.evaluate(()=>tickets.length),ticketsBeforeUnlisted,'an unknown session does not fall back to ticket details');
+    assert.equal(await page.evaluate(()=>picked.length),picksBeforeUnlisted,'an unknown session opens no session');
+    assert.equal(await page.evaluate(()=>tickets.length),ticketsBeforeUnlisted,'the row outside the title does not open ticket details');
+    await page.click(unlisted+' .workers-ticket-title');
+    assert.equal(await page.evaluate(()=>picked.length),picksBeforeUnlisted,'the title opens no session');
+    assert.equal(await page.evaluate(()=>tickets.at(-1)),'EXAMPLE-3','the title opens the ticket details');
+    assert.equal(await page.evaluate(()=>tickets.length),ticketsBeforeUnlisted+1);
     await page.click('[data-workers-ticket="EXAMPLE-5"] .fq-recent-resolved');
     assert.equal(await page.evaluate(()=>picked.at(-1)),'devincli-claimer','row metadata also opens a known claimer outside the rendered groups');
     await page.click('[data-workers-ticket="EXAMPLE-4"] .workers-ticket-title');
