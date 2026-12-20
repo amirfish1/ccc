@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const core = fs.readFileSync(path.join(__dirname, '..', 'static', 'conversation-core.js'), 'utf8');
 
-function loadPerfEvent(timeOrigin) {
+function loadPerfEvent(timeOrigin, location) {
   const start = core.indexOf('  function _perfEvent(kind, ms, extra) {');
   assert.ok(start >= 0, '_perfEvent found');
   const end = core.indexOf('\n  function ', start + 10);
@@ -19,7 +19,7 @@ function loadPerfEvent(timeOrigin) {
     posted.push({ url, body: JSON.parse(init.body) });
     return Promise.resolve({ ok: false });
   };
-  const window = { performance: { timeOrigin } };
+  const window = { performance: { timeOrigin }, location };
   const sharedState = { _cccBootId: 'boot1' };
   const fn = new Function('window', 'performance', 'fetch', 'navigator', 'sharedState', 'console', '_clientLog',
     core.slice(start, end) + '\n return _perfEvent;')(
@@ -52,4 +52,13 @@ test('beacons without a detail, or without a time origin, are unchanged', () => 
   const q = loadPerfEvent(undefined);
   q.send('list_read', 1, { detail: { status: 200 } });
   assert.deepEqual(q.posted[0].body.detail, { status: 200 });
+});
+
+test('beacons carry the host the page was loaded from (CCC-968)', () => {
+  const probe = loadPerfEvent(1797773742871, { host: 'localhost:18967' });
+  probe.send('dash_boot', 7282, { detail: { client: 'ios' } });
+  assert.strictEqual(probe.posted[0].body.page_host, 'localhost:18967');
+  const bare = loadPerfEvent(1797773742871);
+  bare.send('dash_boot', 400, { detail: {} });
+  assert.strictEqual(bare.posted[0].body.page_host, '');
 });

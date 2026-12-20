@@ -265,7 +265,7 @@
     if (ready.hidden || out.ms > 120000) return;
     try {
       fetch('/api/perf-event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
-        body: JSON.stringify({ kind: 'app_ready', ms: out.ms, detail: out, automated: !!navigator.webdriver }) }).catch(function () {});
+        body: JSON.stringify({ kind: 'app_ready', ms: out.ms, detail: out, automated: !!navigator.webdriver, page_host: (window.location && window.location.host) || '' }) }).catch(function () {});
     } catch (_) {}
   }
   // Freezes: a timer that should tick four times a second. A long gap while
@@ -317,7 +317,7 @@
       try {
         fetch('/api/perf-event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
           body: JSON.stringify({ kind: 'app_freeze', ms: Math.round(blocked), automated: !!navigator.webdriver,
-            detail: detail }) }).catch(function () {});
+            page_host: (window.location && window.location.host) || '', detail: detail }) }).catch(function () {});
       } catch (_) {}
     }
     setInterval(function () {

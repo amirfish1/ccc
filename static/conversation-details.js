@@ -4914,6 +4914,9 @@
           if (nav.fetchStart > 0) detail.html_fetch_ms = Math.round(nav.fetchStart);
           if (nav.requestStart > 0) detail.html_request_ms = Math.round(nav.requestStart);
           detail.html_kb = Math.round((nav.transferSize || 0) / 1024);
+          // Decoded size beside the transfer: an uncompressed document means a
+          // probe proxy stripped Accept-Encoding (CCC-968).
+          if (nav.decodedBodySize > 0) detail.html_decoded_kb = Math.round(nav.decodedBodySize / 1024);
           if (nav.responseStatus) detail.html_status = nav.responseStatus;
           // A cache revalidation can leave responseStart unavailable. Keep
           // server-reported timing as evidence alongside the parser mark.

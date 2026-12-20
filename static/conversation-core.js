@@ -60,8 +60,10 @@
   function _perfEvent(kind, ms, extra) {
     try { console.info('[PERF] ' + kind + ' ' + Math.round(ms) + 'ms'); } catch (_) {}
     try {
+      // page_host: the address this page was loaded from. A loopback page on
+      // another port is a local probe proxy/tunnel, not a person (CCC-968).
       const body = Object.assign({ kind: kind, ms: ms, boot_id: sharedState._cccBootId,
-        automated: !!navigator.webdriver }, extra || {});
+        automated: !!navigator.webdriver, page_host: (window.location && window.location.host) || '' }, extra || {});
       // When this page loaded: a tab left open runs the scripts it booted
       // with, so acceptance gates count only pages loaded after the fix
       // (scripts/perf_gate.py page_loaded_at, CCC-735).

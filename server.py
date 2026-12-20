@@ -43657,6 +43657,8 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                     detail=data.get("detail"),
                     automated=(data.get("automated") is True
                                or "HeadlessChrome" in (self.headers.get("User-Agent") or "")),
+                    page_host=str(data.get("page_host") or ""),
+                    server_port=getattr(self.server, "server_port", None),
                 )
                 self.send_json(result)
             except ValueError as e:

@@ -73,11 +73,30 @@ def _app_open_boot(row):
     return bool(detail.get("app_open"))
 
 
+def _probe_route(row):
+    """Measured through a local probe proxy. Same rule as
+    perf_events._probe_route (CCC-968): flagged at record time, or a dash_boot
+    document that arrived uncompressed (every real route compresses it)."""
+    if row.get("automated_by"):
+        return True
+    if row.get("kind") != "dash_boot":
+        return False
+    detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+    try:
+        kb = float(detail.get("html_kb") or 0)
+        decoded = float(detail.get("html_decoded_kb") or 0)
+    except (TypeError, ValueError):
+        return False
+    if decoded >= 64:
+        return kb >= decoded * 0.9
+    return kb >= 300
+
+
 def _steady_reason(row):
     """Why a sample is not steady-state ('' when it counts)."""
     if row.get("warmup"):
         return "warmup"
-    if row.get("automated"):
+    if row.get("automated") or _probe_route(row):
         return "automated"
     if _fully_hidden(row):
         return "hidden"

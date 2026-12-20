@@ -406,7 +406,64 @@ def _threshold_for(kind, warm):
 # ---------------------------------------------------------------------------
 
 
-def record_event(kind, ms, boot_id="", conv_id="", detail=None, automated=False):
+_LOOPBACK_HOSTS = frozenset(("127.0.0.1", "localhost", "[::1]", "0.0.0.0"))
+
+# The dashboard document is ~95 KB compressed and ~420 KB raw. Every real route
+# (loopback, tailnet front, iOS app) negotiates compression, so a document that
+# arrived uncompressed went through something that stripped Accept-Encoding.
+_UNCOMPRESSED_HTML_KB = 300
+
+
+def probe_page_host(page_host, server_port):
+    """True when the page came from a loopback address on another port.
+
+    A browser on this machine (or an SSH-tunnelled simulator) that loaded the
+    dashboard through a local probe proxy reports the proxy's host, while the
+    proxy rewrites Host/Origin, so request headers look like a normal page.
+    Such a boot measures the probe's path, not what a person waits for
+    (CCC-968: a hooked-bundle proxy on :18967 filed a 7.3 s dash_boot).
+    """
+    host = str(page_host or "").strip().lower()
+    if not host or server_port in (None, ""):
+        return False
+    if host.startswith("["):
+        name, _, rest = host.partition("]")
+        name += "]"
+        port = rest[1:] if rest.startswith(":") else ""
+    else:
+        name, _, port = host.partition(":")
+    if name not in _LOOPBACK_HOSTS:
+        return False
+    return port != str(server_port)
+
+
+def _probe_route(row):
+    """A recorded sample measured through a probe route (CCC-968).
+
+    Flagged at record time (automated_by) or, for dash_boot rows recorded
+    before the page reported its host, a document delivered uncompressed.
+    """
+    if row.get("automated_by"):
+        return True
+    if row.get("kind") != "dash_boot":
+        return False
+    detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+    try:
+        kb = float(detail.get("html_kb") or 0)
+        decoded = float(detail.get("html_decoded_kb") or 0)
+    except (TypeError, ValueError):
+        return False
+    if decoded >= 64:
+        return kb >= decoded * 0.9
+    return kb >= _UNCOMPRESSED_HTML_KB
+
+
+def _is_automated(row):
+    return bool(row.get("automated")) or _probe_route(row)
+
+
+def record_event(kind, ms, boot_id="", conv_id="", detail=None, automated=False,
+                 page_host="", server_port=None):
     """Validate + persist one perf sample; returns the breach verdict.
 
     Raises ValueError on a bad kind or non-numeric/negative ms (the route
@@ -470,6 +527,11 @@ def record_event(kind, ms, boot_id="", conv_id="", detail=None, automated=False)
         "breach": breach,
         "detail": detail if isinstance(detail, dict) else None,
     }
+    if page_host:
+        row["page_host"] = str(page_host)[:120]
+    if probe_page_host(page_host, server_port):
+        automated = True
+        row["automated_by"] = "loopback-proxy"
     if automated:
         # A scripted browser (navigator.webdriver or HeadlessChrome): its
         # deliberate empty-cache probes are not what a person waited for
@@ -772,8 +834,9 @@ def _alert_rows(events):
     for event in events:
         if event.get("kind") in _NO_SELF_FILE_KINDS:
             continue
-        # Scripted-browser probes never file or extend a perf ticket (CCC-668).
-        if event.get("automated"):
+        # Scripted-browser probes never file or extend a perf ticket (CCC-668),
+        # nor do boots measured through a local probe proxy (CCC-968).
+        if _is_automated(event):
             continue
         if _fully_hidden(event):
             continue
@@ -835,7 +898,7 @@ def _exclusion_reason(row):
     Rows predating the load/up_s fields count (fail toward filing)."""
     if row.get("warmup"):
         return "warmup"
-    if row.get("automated"):
+    if _is_automated(row):
         return "automated"
     if _fully_hidden(row):
         return "hidden"

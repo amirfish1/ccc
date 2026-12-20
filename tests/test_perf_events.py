@@ -384,6 +384,63 @@ class TestSummarize(PerfEventsTestBase):
         self.assertEqual(pattern["kind"], "dash_boot")
         self.assertEqual(pattern["count"], 2)
 
+    def test_probe_proxy_dash_boot_is_automated(self):
+        # CCC-968: a probe proxy on 127.0.0.1:18967 forwarded an SSH-tunnelled
+        # iOS Simulator to the live dashboard with Host/Origin rewritten and
+        # Accept-Encoding stripped. Real WebKit carries no webdriver flag, so
+        # its 7.3 s hooked-bundle boot filed a dash_boot ticket.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import perf_gate
+        calm = mock.patch.object(pe, "_machine_load", return_value=(0.5, 8))
+        calm.start()
+        self.addCleanup(calm.stop)
+        for host in ("127.0.0.1:18967", "localhost:18967", "[::1]:9000", "localhost"):
+            self.assertTrue(pe.probe_page_host(host, 8091), host)
+        for host in ("127.0.0.1:8091", "localhost:8091", "hermes.example.ts.net:8091",
+                     "hermes.example.ts.net", "", None):
+            self.assertFalse(pe.probe_page_host(host, 8091), host)
+        self.assertFalse(pe.probe_page_host("127.0.0.1:18967", None))
+
+        for ms in (pe.DASH_BOOT_MS + 4000, pe.DASH_BOOT_MS + 900):
+            pe.record_event("dash_boot", ms, detail={"client": "ios", "html_kb": 95},
+                            page_host="localhost:18967", server_port=8091)
+        rows = pe.read_events(0)
+        for row in rows:
+            self.assertTrue(row["automated"])
+            self.assertEqual(row["automated_by"], "loopback-proxy")
+            self.assertEqual(row["page_host"], "localhost:18967")
+            self.assertEqual(pe._exclusion_reason(row), "automated")
+            self.assertEqual(perf_gate._steady_reason(row), "automated")
+        self.assertIsNone(pe.evaluate_breach_pattern(rows))
+
+        # Rows recorded before pages reported their host: an uncompressed
+        # document (the proxy stripped Accept-Encoding) is the tell.
+        old = {"kind": "dash_boot", "ms": 7282, "detail": {"client": "ios", "html_kb": 417}}
+        self.assertEqual(pe._exclusion_reason(old), "automated")
+        self.assertEqual(perf_gate._steady_reason(old), "automated")
+        self.assertEqual(pe._alert_rows([old]), [])
+        raw = {"kind": "dash_boot", "ms": 7282,
+               "detail": {"html_kb": 120, "html_decoded_kb": 124}}
+        self.assertEqual(perf_gate._steady_reason(raw), "automated")
+        for real in ({"html_kb": 95}, {"html_kb": 95, "html_decoded_kb": 416},
+                     {"html_kb": 0, "html_decoded_kb": 416}, {}):
+            row = {"kind": "dash_boot", "ms": 7282, "detail": real}
+            self.assertEqual(pe._exclusion_reason(row), "", real)
+            self.assertEqual(perf_gate._steady_reason(row), "", real)
+        # The size rule is dash_boot only.
+        self.assertEqual(pe._exclusion_reason(
+            {"kind": "list_read", "ms": 9000, "detail": {"html_kb": 417}}), "")
+
+        # Same-port loopback pages and remote fronts keep counting and filing.
+        for host in ("127.0.0.1:8091", "hermes.example.ts.net"):
+            pe.record_event("dash_boot", pe.DASH_BOOT_MS + 400, detail={"client": "desktop"},
+                            page_host=host, server_port=8091)
+            pe.record_event("dash_boot", pe.DASH_BOOT_MS + 900, detail={"client": "desktop"},
+                            page_host=host, server_port=8091)
+        pattern = pe.evaluate_breach_pattern(pe.read_events(0))
+        self.assertEqual(pattern["kind"], "dash_boot")
+        self.assertEqual(pattern["count"], 4)
+
     def test_app_open_dash_boot_is_not_startup(self):
         # CCC-751: a page loaded on an open app holds its sidebar list read
         # until the app closes. The client subtracts the covered time
