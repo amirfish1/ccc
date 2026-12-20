@@ -149,6 +149,7 @@ from ccc_server import owner_views as _owner_views
 from ccc_server import media_preview as _media_preview
 from ccc_server import cpu_accounting as _cpu_accounting
 from ccc_server import spawn_phases as _spawn_phases
+from ccc_server import slow_request_stacks as _slow_request_stacks
 from ccc_server import conv_reader as _conv_reader
 from ccc_server import ephemeral_idle as _ephemeral_idle
 from ccc_server import swr_cache as _swr
@@ -1288,6 +1289,9 @@ def _install_python_stack_dump_handler(log_path=None):
         print(f"⚠️  Could not install Python stack diagnostics: {exc}", file=sys.stderr)
         return False
     _PYTHON_STACK_DUMP_FILE = dump_file
+    # CCC-958: a slow archive read samples every thread while it still waits.
+    _slow_request_stacks.set_dumper(lambda reason, cancelled: _dump_python_stacks(
+        reason=reason, samples=3, interval_s=1.0, cancelled=cancelled, source_lines=False))
     sigusr2 = getattr(signal, "SIGUSR2", None)
     if sigusr2 is not None and threading.current_thread() is threading.main_thread():
         try:
@@ -28606,7 +28610,9 @@ def _inflight_begin(handler):
         _INFLIGHT_STARTED[id(handler)] = time.monotonic()
         if getattr(handler, "command", "") in ("GET", "HEAD"):
             _INFLIGHT_READ_SOCKETS[id(handler)] = getattr(handler, "connection", None)
-        return True
+    _slow_request_stacks.begin(id(handler), getattr(handler, "command", ""),
+                               getattr(handler, "path", ""))
+    return True
 
 
 def _inflight_end(handler):
@@ -28614,6 +28620,7 @@ def _inflight_end(handler):
         _INFLIGHT_REQUESTS.pop(id(handler), None)
         _INFLIGHT_READ_SOCKETS.pop(id(handler), None)
         _INFLIGHT_STARTED.pop(id(handler), None)
+    _slow_request_stacks.end(id(handler))
 
 
 def _stuck_writes():
