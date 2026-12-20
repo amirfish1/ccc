@@ -1,0 +1,1 @@
+- The first sidebar load after a dashboard restart no longer stalls for over 10 seconds on the auto-title marker scan: unchanged markers are reused without a file check each, and the list's small inputs load before background threads start.

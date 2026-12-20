@@ -17366,6 +17366,32 @@ def _preload_archive_response_cache():
           f"{(time.perf_counter() - t0) * 1000:.0f} ms (cpu {(time.thread_time() - c0) * 1000:.0f} ms)")
 
 
+def _preload_list_overlay_inputs():
+    """Warm the small file-backed inputs every sidebar list read overlays.
+
+    CCC-961: after CCC-958 the first cold 7d list read still took 12 s in
+    the handler (1.1 s CPU): the auto-title marker scan (~250 files) ran
+    twice, once per overlay, against ~20 busy boot threads, and four boot
+    requests rebuilt the custom repo list at once. Each is milliseconds
+    alone, so read them here before main() starts any thread.
+    """
+    t0 = time.perf_counter()
+    steps = (
+        ("autotitled", _auto_titled_session_ids),
+        ("custom_repos", _load_custom_repos),
+        ("name_overrides", _load_session_name_overrides),
+        ("lifecycle", _load_conversation_lifecycle_sets),
+    )
+    done = []
+    for name, fn in steps:
+        try:
+            fn()
+            done.append(name)
+        except Exception as exc:  # A request rebuilds it; never block boot.
+            print(f"  [list-inputs] boot preload {name} failed: {type(exc).__name__}: {exc}")
+    print(f"  [list-inputs] boot preload {','.join(done)} in {(time.perf_counter() - t0) * 1000:.0f} ms")
+
+
 def _read_archive_response_cache_file():
     from ccc_server import archive_snapshot
 
@@ -56031,6 +56057,7 @@ def main():
     _memory_release.start()
     migrate_state_dir()
     _preload_archive_response_cache()
+    _preload_list_overlay_inputs()
     # Prepare the critical script and optional app bundles while the dashboard
     # starts its readers. Requests can still encode on demand.
     threading.Thread(target=_maintain_browser_assets, name="ccc-app-asset-warmup", daemon=True).start()

@@ -30,16 +30,16 @@ def test_concurrent_cold_reads_scan_once_and_refresh_after_marker_change(tmp_pat
             lock.release()
 
     monkeypatch.setattr(graph, '_auto_titled_lock', ObservedLock())
-    original_listdir = graph.os.listdir
+    original_scandir = graph.os.scandir
     scans = []
 
-    def listdir(folder):
+    def scandir(folder):
         if Path(folder) == tmp_path:
             scans.append(folder)
             assert release.wait(5)
-        return original_listdir(folder)
+        return original_scandir(folder)
 
-    monkeypatch.setattr(graph.os, 'listdir', listdir)
+    monkeypatch.setattr(graph.os, 'scandir', scandir)
     with ThreadPoolExecutor(max_workers=8) as pool:
         jobs = [pool.submit(graph._auto_titled_session_ids) for _ in range(8)]
         try:
@@ -84,3 +84,28 @@ def test_unrelated_sidecar_changes_reuse_titles_but_refresh_changed_markers(tmp_
     assert graph._auto_titled_session_ids() == {'session': 'Other', 'new': 'New'}
     assert sorted(reads) == ['new_autotitled', 'session_autotitled']
     assert set(graph._auto_titled_cache['markers']) == {'session_autotitled', 'new_autotitled'}
+
+
+def test_rescan_reuses_unchanged_markers_without_a_stat_each(tmp_path, monkeypatch):
+    """CCC-961: a directory change must not stat() every marker again.
+
+    Each stat gives up the GIL; with a fresh boot's busy threads ~250 of them
+    took 3-6 s per sidebar list call."""
+    for i in range(20):
+        (tmp_path / f's{i}_autotitled').write_text('{"title":"T%d"}' % i)
+    monkeypatch.setattr(graph._core, 'SIDECAR_STATE_DIR', tmp_path)
+    monkeypatch.setattr(graph, '_auto_titled_cache', {'key': None, 'data': {}})
+    assert len(graph._auto_titled_session_ids()) == 20
+    original_stat = Path.stat
+    stats = []
+
+    def stat(path, *args, **kwargs):
+        if path.parent == tmp_path:
+            stats.append(path.name)
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'stat', stat)
+    (tmp_path / 'unrelated_toolcount').write_text('3')
+    result = graph._auto_titled_session_ids()
+    assert result['s7'] == 'T7' and len(result) == 20
+    assert stats == []

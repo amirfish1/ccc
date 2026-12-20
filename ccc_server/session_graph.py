@@ -2684,7 +2684,7 @@ _auto_titled_lock = threading.Lock()
 def _auto_titled_session_ids():
     """Map of session_id -> auto title (empty string when unknown).
 
-    ONE listdir, cached by dir mtime.
+    ONE scandir, cached by dir mtime; unchanged markers reuse their title by inode.
 
     Read once per list build and membership-tested per row -- never a stat()
     per row (see CLAUDE.md "Performance gates").
@@ -2704,21 +2704,27 @@ def _auto_titled_session_ids():
             data = {}
             markers = {}
             previous = _auto_titled_cache.get("markers", {})
-            for n in os.listdir(_core.SIDECAR_STATE_DIR):
-                if not n.endswith("_autotitled"):
-                    continue
+            # CCC-961: identify an unchanged marker by the inode readdir
+            # already returned, with no stat() per marker. Hooks change this
+            # directory every few seconds, so every rescan used to stat all
+            # ~250 markers; each stat gives up the GIL, and with the ~20 busy
+            # threads of a fresh boot those 250 waits took 3-6 s per call.
+            # Markers are only ever created (O_EXCL, no title yet) or
+            # replaced atomically (_auto_title_record), so a title change
+            # always arrives as a new inode.
+            with os.scandir(_core.SIDECAR_STATE_DIR) as entries:
+                found = [(e.name, e.inode()) for e in entries if e.name.endswith("_autotitled")]
+            for n, ino in found:
                 sid = n[: -len("_autotitled")]
                 title = ""
+                cached = previous.get(n)
+                if cached is not None and cached[0] == ino:
+                    data[sid] = cached[1]
+                    markers[n] = cached
+                    continue
                 marker = _core.SIDECAR_STATE_DIR / n
+                signature = ino
                 try:
-                    stat = marker.stat()
-                    signature = (stat.st_dev, stat.st_ino, stat.st_mtime_ns,
-                                 stat.st_ctime_ns, stat.st_size)
-                    cached = previous.get(n)
-                    if cached is not None and cached[0] == signature:
-                        data[sid] = cached[1]
-                        markers[n] = cached
-                        continue
                     blob = json.loads(marker.read_text() or "{}")
                 except (OSError, ValueError):
                     blob = None
