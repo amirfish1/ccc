@@ -43,6 +43,10 @@ def check(events, repo, commit, reader_commit=None):
     for row in rows:
         if row.get('kind') != 'list_read':
             continue
+        # CCC-973: probe pages (scripted browsers, local probe proxies and the
+        # boots they started) measure the rig, not a user's boot.
+        if perf_gate._steady_reason(row) == 'automated':
+            continue
         if reader_deployed is not None and reader_deployed(row) and _reader_declined(row):
             declined.append(row)
         if not deployed(row):

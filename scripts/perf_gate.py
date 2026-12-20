@@ -142,6 +142,7 @@ def _git(repo, *args):
 # step was 2 s. Starting an hour before the window keeps every row a full scan
 # would keep, by a margin far wider than that disorder.
 SEEK_MARGIN = timedelta(hours=1)
+_DASH_BOOT_LINE = b'"kind": "dash_boot"'
 _SEEK_MIN_SPAN = 64 * 1024
 
 
@@ -198,10 +199,24 @@ def _read_rows_for_kinds(path, since, kinds):
     # the full timestamp comparison. A fixed tail would miss samples (CCC-144).
     cutoff_second = since.astimezone(timezone.utc).isoformat(timespec="seconds")[:19].encode("ascii")
     rows = []
+    probe_boots = set()
     try:
         with open(path, "rb") as f:
             f.seek(_window_start_offset(f, since - SEEK_MARGIN))
             for line in f:
+                # CCC-973: a probe page's dash_boot (caught by its uncompressed
+                # document) names its boot; that boot's list rows recorded
+                # before page_host tagging carry no flag of their own. Look
+                # back to the seek margin so a boot started just before the
+                # window still marks its rows.
+                if _DASH_BOOT_LINE in line:
+                    try:
+                        boot_row = json.loads(line.decode("utf-8", errors="replace"))
+                    except ValueError:
+                        boot_row = None
+                    if (isinstance(boot_row, dict) and boot_row.get("boot_id")
+                            and _probe_route(boot_row)):
+                        probe_boots.add(boot_row["boot_id"])
                 prefix = _UTC_EVENT_PREFIX.match(line)
                 if prefix and prefix[1] < cutoff_second:
                     continue
@@ -217,6 +232,9 @@ def _read_rows_for_kinds(path, since, kinds):
                     rows.append(row)
     except OSError:
         return []
+    for row in rows:
+        if row.get("boot_id") in probe_boots and not row.get("automated_by"):
+            row["automated_by"] = "probe-boot"
     return rows
 
 

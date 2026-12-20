@@ -266,3 +266,60 @@ def test_window_seek_starts_at_zero_when_window_covers_the_file(tmp_path):
         assert perf_gate._window_start_offset(f, start - timedelta(days=1)) == 0
     rows = perf_gate._read_rows_for_kinds(events, start, ())
     assert len(rows) == 3000
+
+
+def test_rows_from_a_probe_proxy_boot_are_automated(tmp_path):
+    # CCC-973: an SSH-tunnelled iOS Simulator behind a local probe proxy sent
+    # an uncompressed dashboard document (caught on dash_boot by CCC-968) and
+    # an untagged 1538 ms boot list_read that failed the ccc893 gate alone.
+    events = tmp_path / "perf-events.jsonl"
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    rows = [
+        # Probe boot starts just before the window: still marks its rows.
+        {"ts": (since - timedelta(minutes=1)).isoformat().replace("+00:00", "Z"),
+         "kind": "dash_boot", "ms": 7282, "boot_id": "probe1",
+         "detail": {"html_kb": 417, "client": "ios"}},
+        {"ts": _iso(30), "kind": "list_read", "ms": 1541, "boot_id": "probe1",
+         "detail": {"ttfb_ms": 1538, "direct": False, "boot": {}}},
+        {"ts": _iso(29), "kind": "dash_boot", "ms": 900, "boot_id": "real1",
+         "detail": {"html_kb": 70, "html_decoded_kb": 420}},
+        {"ts": _iso(29), "kind": "list_read", "ms": 200, "boot_id": "real1",
+         "detail": {"ttfb_ms": 190, "direct": True, "boot": {}}},
+        {"ts": _iso(28), "kind": "list_read", "ms": 210, "boot_id": "tagged",
+         "automated_by": "loopback-proxy", "detail": {}},
+    ]
+    events.write_text("\n".join(map(json.dumps, rows)) + "\n")
+
+    selected = perf_gate._read_rows(events, since, "list_read")
+
+    by_boot = {row["boot_id"]: row for row in selected}
+    assert set(by_boot) == {"probe1", "real1", "tagged"}
+    assert perf_gate._steady_reason(by_boot["probe1"]) == "automated"
+    assert by_boot["probe1"]["automated_by"] == "probe-boot"
+    assert by_boot["tagged"]["automated_by"] == "loopback-proxy"
+    assert "automated_by" not in by_boot["real1"]
+
+
+def test_boot_list_header_gate_ignores_probe_boots(tmp_path, monkeypatch):
+    scripts = Path(__file__).resolve().parent.parent / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    spec = importlib.util.spec_from_file_location(
+        "check_boot_list_header_gap",
+        Path(__file__).resolve().parent.parent / "scripts" / "check-boot-list-header-gap.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    events = tmp_path / "perf-events.jsonl"
+    rows = [{"ts": _iso(40), "kind": "dash_boot", "ms": 7000, "boot_id": "probe1",
+             "detail": {"html_kb": 417}},
+            {"ts": _iso(39), "kind": "list_read", "ms": 1541, "boot_id": "probe1",
+             "detail": {"ttfb_ms": 1538, "boot": {}}},
+            {"ts": _iso(38), "kind": "list_read", "ms": 1541, "boot_id": "bot",
+             "automated": True, "detail": {"ttfb_ms": 4000, "boot": {}}}]
+    rows += [{"ts": _iso(30 - i), "kind": "list_read", "ms": 200, "boot_id": f"real{i}",
+              "detail": {"ttfb_ms": 200 + i, "boot": {}}} for i in range(5)]
+    events.write_text("\n".join(map(json.dumps, rows)) + "\n")
+
+    result = gate.check(str(events), str(Path(__file__).resolve().parent.parent), "")
+
+    assert result["evidence"]["samples"] == 5
+    assert result["status"] == "pass"
