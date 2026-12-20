@@ -17616,10 +17616,16 @@
   }
 
   function _claudeModelMenuOptions() {
-    const options = sharedState.MODEL_OPTIONS_BY_ENGINE.claude || [];
+    // Hide rows the catalog marks unavailable (CCC-971): the BYOK provider
+    // presets (byok/<provider>/<model>) are listed under claude even with no
+    // key saved, which flooded the in-session menu with 18 unusable raw ids.
+    // They stay reachable from Settings and the "Other model…" field.
+    const options = (sharedState.MODEL_OPTIONS_BY_ENGINE.claude || [])
+      .filter(opt => opt && opt.available !== false);
     return options.map((opt, idx) => ({
       id: opt.id,
-      label: opt.menuLabel || _claudeFriendlyModelName(opt.id),
+      label: opt.menuLabel
+        || (/^byok\//.test(String(opt.id || '')) && opt.label ? opt.label : _claudeFriendlyModelName(opt.id)),
       num: idx < 9 ? String(idx + 1) : '',
       context_1m: !!opt.oneM,
       legacy: !!opt.legacy,
