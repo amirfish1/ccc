@@ -219,7 +219,8 @@ def test_loaded_list_follows_every_page(native):
     native.pages = [[], [], ["t-late"]]
     out = gate.acquire("test")
     assert out["frozen"] is False and out["threads"] == ["t-late"]
-    assert [m["params"].get("cursor") for m in native.sent] == [None, "1", "2"]
+    assert [m["params"].get("cursor") for m in native.sent
+            if m["method"] == "thread/loaded/list"] == [None, "1", "2"]
 
 
 def test_loaded_list_error_or_timeout_is_unknown(native, monkeypatch):
@@ -1459,3 +1460,127 @@ def test_refused_drain_holds_new_work_only_until_live_turns_end(native, monkeypa
     server._CODEX_APP_SERVER_THREAD_STATE.clear()
     native.loaded.clear()
     assert gate.acquire("test", drain=True)["frozen"] is True
+
+
+# --- CCC-960: idle loaded threads, owner sends, honest refusals ------------
+
+def _answer_idle(native, *, queued=(), terminals=(), goal=None, status="idle"):
+    """Make the fake answer the barrier's per-thread probes."""
+    def hook(payload):
+        method = payload["method"]
+        native.silent.add(method)
+        if method == "thread/read":
+            result = {"thread": {"id": payload["params"]["threadId"],
+                                 "status": {"type": status}}}
+        elif method == "thread/queue/list":
+            result = {"data": list(queued), "nextCursor": None}
+        elif method == "thread/backgroundTerminals/list":
+            result = {"data": list(terminals), "nextCursor": None}
+        else:
+            result = {"goal": goal}
+        native.reply(payload["id"], result)
+    for method in ("thread/read", "thread/queue/list",
+                   "thread/backgroundTerminals/list", "thread/goal/get"):
+        native.on_send[method] = hook
+
+
+def test_idle_loaded_threads_without_native_work_allow_the_restart(native):
+    """CCC-960: Codex keeps idle threads loaded, so the list never emptied
+    and a busy fleet's worker restart retried for an hour."""
+    native.loaded = ["t-idle", "t-done"]
+    _answer_idle(native, goal={"status": "complete"})
+    lease = gate.acquire("test")
+    assert lease["frozen"] is True and lease["reason"] == "loaded_threads_idle"
+    # The final pre-kill proof re-runs the same probes under the freeze.
+    assert gate.acquire("pre-kill", token=lease["token"], commit=True,
+                        owner_pid=os.getpid())["committed"]
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"queued": [{"id": "q1"}]},
+    {"terminals": [{"id": "bg"}]},
+    {"goal": {"status": "active"}},
+    {"status": "active"},
+])
+def test_loaded_thread_with_native_work_still_refuses(native, kwargs):
+    native.loaded = ["t1"]
+    _answer_idle(native, **kwargs)
+    out = gate.acquire("test")
+    assert out["frozen"] is False and out["reason"] == "threads_loaded"
+    assert out["threads"] == ["t1"] and out["live_turns"] == 0
+
+
+def test_idle_probe_methods_stay_blocked_outside_the_barrier(native):
+    native.loaded = ["t1"]
+    gate._set_unlocked(gate._now() + 60, "test", "someone")
+    try:
+        out = server._codex_app_server_request_to_transport(
+            native, "thread/read", {"threadId": "t1"}, timeout=0.5)
+        assert out["code"] == "codex_restart_pending"
+        assert out["hold"] == "checking"
+    finally:
+        gate._set_unlocked(0.0, "", "")
+
+
+def test_managed_daemon_loaded_threads_are_not_probed(native, monkeypatch):
+    monkeypatch.setattr(native, "kind", "unix")
+    native.loaded = ["t1"]
+    _answer_idle(native)
+    assert gate.acquire("test")["reason"] == "threads_loaded"
+    assert "thread/read" not in [m["method"] for m in native.sent]
+
+
+def test_owner_composer_send_passes_the_drain_hold_but_not_the_freeze(native, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(gate, "_now", lambda: clock[0])
+    monkeypatch.setattr(gate, "_drain_until", 0.0)
+    monkeypatch.setattr(gate, "_drain_ready_at", 0.0)
+
+    def send(method):
+        return server._codex_app_server_request_to_transport(
+            native, method, {"threadId": "t2"}, timeout=0.5)
+
+    server._CODEX_APP_SERVER_THREAD_STATE["t1"] = {"active_turn_id": "u1"}
+    refused = gate.acquire("test", drain=True)
+    assert refused["live_turns"] == 1 and refused["draining_s"] == gate.DRAIN_TTL_S
+    held = send("turn/start")
+    assert held["code"] == "codex_restart_pending" and held["hold"] == "draining"
+    assert held["retry_after_s"] == int(gate.DRAIN_TTL_S) + 1
+    assert "about to restart" not in held["error"]
+    with gate.foreground():
+        assert "code" not in send("thread/resume")
+        assert "code" not in send("turn/start")
+        gate._set_unlocked(clock[0] + 60, "test", "someone")
+        try:
+            assert send("turn/start")["code"] == "codex_restart_pending"
+        finally:
+            gate._set_unlocked(0.0, "", "")
+    assert gate.is_foreground() is False
+    assert send("turn/start")["code"] == "codex_restart_pending"
+
+
+def test_queued_row_typed_in_the_dashboard_counts_as_owner_typed():
+    from ccc_server import queue_events
+    from ccc_server.pending_inputs import _PendingInputEntry
+    import sender_envelope
+    human = _PendingInputEntry("hi", attr=sender_envelope.dashboard_human("s1", "hi"))
+    peer = _PendingInputEntry("hi", attr=sender_envelope.make(
+        "s1", who=sender_envelope.author("session", "s2", "s2")))
+    claimed = _PendingInputEntry("hi", attr=sender_envelope.make(
+        "s1", who=sender_envelope.author("human", "", "x"),
+        evidence={"source": "request"}))
+    assert queue_events._queued_item_owner_typed(human) is True
+    assert queue_events._queued_item_owner_typed(peer) is False
+    assert queue_events._queued_item_owner_typed(claimed) is False
+    assert queue_events._queued_item_owner_typed("plain") is False
+
+
+def test_foreground_mark_rides_the_worker_hop(monkeypatch):
+    seen = []
+    monkeypatch.setattr(server, "_control_plane_routes_engines", lambda: True)
+    monkeypatch.setattr(server, "_control_plane_request",
+                        lambda method, payload, **k: seen.append(payload["args"]) or {"ok": True, "available": True})
+    server._control_plane_engine_call("codex", "resume", {"session_id": "s"}, mutate=False)
+    with gate.foreground():
+        server._control_plane_engine_call("codex", "resume", {"session_id": "s"}, mutate=False)
+    assert "foreground" not in seen[0] and seen[1]["foreground"] is True

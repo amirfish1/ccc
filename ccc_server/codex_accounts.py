@@ -380,6 +380,9 @@ def route(operation, args):
         if not account:
             return None
         forwarded = {k: v for k, v in args.items() if k != 'codex_account_id'}
+        from ccc_server import codex_restart_gate
+        if codex_restart_gate.is_foreground():
+            forwarded['foreground'] = True
         if operation in ('spawn', 'resume', 'inject') and 'delivery_id' not in forwarded:
             from ccc_server import delivery
             bound = delivery.bound_id()

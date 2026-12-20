@@ -436,6 +436,12 @@ class EngineHost:
         # A send routed from the dashboard names itself with a delivery_id;
         # rebind it here so the queue row this process creates keeps that id.
         args = dict(args or {})
+        if args.pop("foreground", False):
+            # An owner composer send: the Codex restart drain hold lets it
+            # through (CCC-960). codex_accounts.route forwards the mark.
+            from ccc_server import codex_restart_gate
+            with codex_restart_gate.foreground():
+                return self._call(engine, operation, args, query=query)
         delivery_id = args.pop("delivery_id", None)
         if not delivery_id:
             return self._call_unbound(engine, operation, args, query=query)

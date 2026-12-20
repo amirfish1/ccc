@@ -1,0 +1,1 @@
+- Messages you type in the composer are no longer held for up to 10 minutes while a worker restart waits for Codex turns to finish; held background sends now say why and for how long instead of "about to restart". Worker restarts also stop waiting forever on Codex threads that are loaded but idle.

@@ -74,10 +74,28 @@ turns run on and can be steered, answered and interrupted. The hold is
 never extended, and DRAIN_COOLDOWN_S must pass before the next one, so a
 long turn cannot keep Codex closed.
 
+The hold exists so a background queue cannot keep Codex busy forever; it
+never protects a turn (the freeze does). So a send the owner typed in the
+dashboard composer runs inside foreground(), which the hold lets through
+(CCC-960): one human message cannot starve a restart, and holding it for
+up to DRAIN_TTL_S behind a background drain looked like a broken composer.
+The freeze itself still refuses everyone, foreground included.
+
+A loaded thread is not by itself a running one: Codex keeps idle threads
+loaded after their turn ends, so on a busy fleet the loaded list is never
+empty and no restart ever got through (CCC-960). Under the freeze the
+barrier may therefore ask each loaded thread (inside barrier_probe(),
+which allows PROBE_METHODS on the barrier's own thread only) whether it is
+idle and owns no native queued message, background terminal or active
+goal. Those are the only ways Codex starts a turn by itself, and nothing
+can add one while frozen, so such a thread cannot run before the kill.
+
 Stdlib-only and free of server imports so the worker can freeze before it
 ever loaded the Codex stack (no transport then means no turns to protect).
 """
 
+import contextlib
+import contextvars
 import json
 import os
 import secrets
@@ -96,6 +114,12 @@ BLOCKED_WHILE_DRAINING = frozenset({
     "turn/start", "thread/start", "thread/resume", "thread/fork",
     "thread/compact/start", "thread/goal/set", "thread/queue/add",
     "review/start",
+})
+# Read-only calls the barrier makes about threads that are already loaded,
+# so none of them can load one. Allowed only inside barrier_probe().
+PROBE_METHODS = frozenset({
+    "thread/read", "thread/queue/list", "thread/backgroundTerminals/list",
+    "thread/goal/get",
 })
 DRAIN_TTL_S = 600.0
 DRAIN_COOLDOWN_S = 1800.0
@@ -134,6 +158,33 @@ def _default_pending_job():
 
 pending_job = _default_pending_job
 
+_foreground = contextvars.ContextVar("codex_restart_gate_foreground", default=False)
+_probing = contextvars.ContextVar("codex_restart_gate_probing", default=False)
+
+
+@contextlib.contextmanager
+def foreground(enabled=True):
+    """Mark the sends made inside as typed by the owner: the drain hold
+    lets them through (the freeze does not)."""
+    token = _foreground.set(bool(enabled) or _foreground.get())
+    try:
+        yield
+    finally:
+        _foreground.reset(token)
+
+
+def is_foreground():
+    return bool(_foreground.get())
+
+
+@contextlib.contextmanager
+def barrier_probe():
+    token = _probing.set(True)
+    try:
+        yield
+    finally:
+        _probing.reset(token)
+
 
 def _now():
     return time.monotonic()
@@ -148,8 +199,11 @@ def blocks(method, now=None):
     """True if `method` must not be sent right now. Callers hold the
     app-server condition, which acquire() sets the freeze under."""
     now = _now() if now is None else now
-    if method in BLOCKED_WHILE_DRAINING and _drain_until > now:
+    if (method in BLOCKED_WHILE_DRAINING and _drain_until > now
+            and not _foreground.get()):
         return True
+    if method in PROBE_METHODS and _probing.get():
+        return False
     return method not in ALLOWED_WHILE_FROZEN and frozen(now)
 
 
@@ -164,13 +218,30 @@ def _arm_drain():
     return max(0.0, _drain_until - now)
 
 
-def refusal():
+def refusal(now=None):
+    """Why a send was held, in words the composer can show as is."""
+    now = _now() if now is None else now
+    if _committed:
+        hold, left = "restarting", 0
+        error = ("The CCC worker is restarting; this message is queued and "
+                 "goes to Codex once the worker is back.")
+    elif _frozen_until > now:
+        hold, left = "checking", int(max(0.0, _frozen_until - now)) + 1
+        error = ("A CCC worker restart is checking that no Codex turn is "
+                 "running; this message is queued and sends in a few seconds.")
+    else:
+        hold, left = "draining", int(max(0.0, _drain_until - now)) + 1
+        error = ("A CCC worker restart is waiting for running Codex turns to "
+                 "finish, so new background Codex work is held for up to "
+                 f"{left}s; this message is queued and sends when the hold "
+                 "lifts.")
     return {
         "ok": False,
         "code": "codex_restart_pending",
         "fallback": "queue",
-        "error": "The CCC worker is about to restart; Codex will take this "
-                 "once it is back.",
+        "hold": hold,
+        "retry_after_s": left,
+        "error": error,
     }
 
 
@@ -194,10 +265,15 @@ def _set_unlocked(until, reason, owner):
     _owner = owner
 
 
-def _refused(reason, live_turns=1, threads=()):
+def _refused(reason, live_turns=None, threads=()):
+    """live_turns counts turns actually running: only a live_turns proof
+    knows that, so every other refusal reports 0 (loaded threads are not
+    turns; CCC-960)."""
     threads = list(threads or [])
+    if live_turns is None:
+        live_turns = len(threads) if reason == "live_turns" else 0
     return {"ok": True, "frozen": False,
-            "live_turns": max(int(live_turns or 0), len(threads), 1),
+            "live_turns": max(int(live_turns or 0), 0),
             "threads": threads[:20], "reason": reason}
 
 

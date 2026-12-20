@@ -1848,11 +1848,22 @@ def _inject_text_into_session(session_id, text, **kwargs):
         return _annotate_inject_result(
             duplicate, requested=requested, fields=fields,
         )
+    # The HTTP handler downgrades an unverified "composer" claim to "api",
+    # so this marks only what the owner typed in the dashboard. Codex lets
+    # those sends past a worker-restart drain hold (CCC-960).
+    from ccc_server import codex_restart_gate
+    owner_typed = (str(kwargs.get("source") or "") == "composer"
+                   and not kwargs.get("wt_origin")
+                   and not kwargs.get("peer_sender_sid"))
+
+    def route():
+        with codex_restart_gate.foreground(owner_typed):
+            return _core._inject_text_into_session_router(session_id, text, **kwargs)
+
     try:
         result = _annotate_inject_result(
             attribution.during(kwargs.get("attr"), lambda: _delivery.within(
-                delivery_id, text,
-                lambda: _core._inject_text_into_session_router(session_id, text, **kwargs),
+                delivery_id, text, route,
             )),
             requested=requested,
             force_queue=bool(kwargs.get("force_queue", False)),

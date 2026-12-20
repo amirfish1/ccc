@@ -4138,9 +4138,11 @@ def _codex_app_server_restart_barrier(timeout=5.0):
     The caller holds codex_restart_gate's freeze, so no CCC request outside
     its allow-list can be sent while this runs. Safe only when CCC tracks no
     live turn and no unanswered mutating request, no untracked app-server
-    child survives, and the app-server itself reports no loaded thread:
-    Codex runs a turn on its own (queued message, goal continuation) only on
-    a loaded thread, and loading one needs a request the freeze refuses.
+    child survives, and the app-server itself reports no loaded thread, or
+    every loaded thread is provably idle with no native work of its own
+    (CCC-960): Codex runs a turn on its own (queued message, goal
+    continuation) only on a loaded thread, and loading one or adding such
+    work needs a request the freeze refuses.
     Every other outcome is unknown and refuses.
     """
     def unsafe(reason, threads=()):
@@ -4194,8 +4196,12 @@ def _codex_app_server_restart_barrier(timeout=5.0):
             break
     else:
         return unsafe("loaded_list_unbounded", loaded)
+    proved_idle = False
     if loaded:
-        return unsafe("threads_loaded", loaded)
+        busy = _codex_restart_loaded_threads_busy(transport, loaded, timeout)
+        if busy:
+            return unsafe("threads_loaded", busy)
+        proved_idle = True
     # The query released the condition while it waited; recheck that the
     # world it answered for is still the one a restart would close.
     after, pending, live = snapshot()
@@ -4203,7 +4209,52 @@ def _codex_app_server_restart_barrier(timeout=5.0):
         return unsafe("transport_changed")
     if pending or live:
         return unsafe("admitted_during_proof", live)
+    if proved_idle:
+        return {"safe": True, "reason": "loaded_threads_idle", "threads": []}
     return {"safe": True, "reason": "no_loaded_threads", "threads": []}
+
+
+_CODEX_RESTART_IDLE_PROBE_MAX = 64
+
+
+def _codex_restart_loaded_threads_busy(transport, loaded, timeout=5.0):
+    """Loaded threads that may still run a turn: [] when every one is idle.
+
+    Codex keeps a thread loaded after its turn ends, so a loaded list alone
+    never empties on a busy fleet (CCC-960). Under the restart freeze a
+    loaded thread can start a turn only from work it already owns natively
+    (a queued message, a background terminal, an active goal) or one it is
+    running now; clients cannot add any. Only CCC's own stdio child is
+    probed: other clients of a managed daemon are invisible here. Anything
+    unanswered counts as busy.
+    """
+    from ccc_server import codex_restart_gate
+    if getattr(transport, "kind", None) != "stdio":
+        return list(loaded)
+    if len(loaded) > _CODEX_RESTART_IDLE_PROBE_MAX:
+        return list(loaded)
+    busy = []
+    with codex_restart_gate.barrier_probe():
+        for thread_id in loaded:
+            state = _core._CODEX_APP_SERVER_THREAD_STATE.get(thread_id) or {}
+            if isinstance(state, dict) and state.get("thread_needs_approval"):
+                busy.append(thread_id)
+                continue
+            try:
+                response = _core._codex_app_server_request_to_transport(
+                    transport, "thread/read",
+                    {"threadId": thread_id, "includeTurns": False},
+                    timeout=timeout,
+                )
+                thread = ((response.get("result") or {}).get("thread") or {}
+                          if isinstance(response, dict) else {})
+                if (not _core._codex_response_succeeded(response)
+                        or (thread.get("status") or {}).get("type") != "idle"
+                        or _codex_restart_idle_thread_has_work(transport, thread_id)):
+                    busy.append(thread_id)
+            except Exception:
+                busy.append(thread_id)
+    return busy
 
 
 def _codex_app_server_recover_wedge(session_id, *, server_only=False):

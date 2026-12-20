@@ -2601,6 +2601,18 @@ def _codex_queued_item_already_landed(session_id, item):
     return True
 
 
+def _queued_item_owner_typed(item):
+    """True for a queue row the owner typed in the dashboard composer: its
+    delivery passes a worker-restart drain hold (CCC-960)."""
+    attr = getattr(item, "attr", None)
+    if not isinstance(attr, dict):
+        return False
+    author = attr.get("author") or {}
+    evidence = attr.get("evidence") or {}
+    return (isinstance(author, dict) and author.get("kind") == "human"
+            and isinstance(evidence, dict) and evidence.get("source") == "dashboard")
+
+
 def _codex_queued_delivery_transaction(session_id, *, idempotency_key=None):
     # The ordinary queue lock guards each persisted mutation. Hold a separate
     # delivery lock through the RPC so a second pump cannot start the next
@@ -2678,10 +2690,12 @@ def _deliver_next_codex_queued_input(session_id, *, idempotency_key=None):
                 _core._CODEX_QUEUED_DELIVERY_CONTEXT, "token_id", None,
             )
             _core._CODEX_QUEUED_DELIVERY_CONTEXT.token_id = ack[1]
+            from ccc_server import codex_restart_gate
             try:
-                return _core._resume_session_codex_native_delivery(
-                    session_id, str(item), **kwargs,
-                )
+                with codex_restart_gate.foreground(_queued_item_owner_typed(item)):
+                    return _core._resume_session_codex_native_delivery(
+                        session_id, str(item), **kwargs,
+                    )
             finally:
                 _core._CODEX_QUEUED_DELIVERY_CONTEXT.token_id = previous_token
 

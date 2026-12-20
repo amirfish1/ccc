@@ -909,6 +909,12 @@ def _control_plane_engine_call(
         bound = _delivery.bound_id()
         if bound:
             args = dict(args, delivery_id=bound)
+    if engine == "codex" and "foreground" not in args:
+        # An owner composer send passes the restart drain hold (CCC-960);
+        # the context is per process, so it rides the request across.
+        from ccc_server import codex_restart_gate
+        if codex_restart_gate.is_foreground():
+            args = dict(args, foreground=True)
     if engine == "codex" and os.environ.get("CCC_WORKER_PROCESS") == "1":
         from ccc_server.codex_accounts import route
         routed = route(operation, args if isinstance(args, dict) else {})
@@ -26079,6 +26085,14 @@ def _codex_restart_freeze(reason, *, allow_codex_interrupt=False, drain=False):
         _CODEX_RESTART_LEASE.token = str(resp["token"])
         return True, None
     held = int(resp.get("draining_s") or 0)
+    # Every refusal names its reason, so a restart that retries for an hour
+    # shows what kept it out (CCC-960).
+    _log_activity(
+        "worker", "RESTART_CODEX_REFUSED",
+        f"reason={reason} why={str(resp.get('reason') or resp.get('code') or resp.get('error') or 'unknown')[:120]} "
+        f"live_turns={int(resp.get('live_turns') or 0)} threads={len(resp.get('threads') or [])} "
+        f"held_s={held}",
+    )
     hint = (f" New Codex turns are held for up to {held}s so live ones can finish."
             if held else "")
     hint += (" Pass allow_codex_interrupt=true to restart anyway and "
