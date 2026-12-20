@@ -36947,6 +36947,19 @@ a.local-ci-job:hover { color: var(--accent); }
 .fq-recent-rows > .workers-cat[data-workers-cat="needs-you"] > .workers-cat-toggle { color: var(--orange); }
 .workers-cat.is-collapsed .workers-cat-body,
 .workers-cat-body[hidden] { display: none; }
+.workers-subcat { min-width: 0; }
+.workers-subcat-toggle {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: baseline; gap: 4px;
+  width: auto; max-width: 100%; margin: 6px 0 0 8px; padding: 1px 0;
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+  color: var(--text-secondary, var(--text-muted));
+  font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1.35;
+  text-align: left; cursor: pointer;
+}
+.workers-subcat-toggle:hover { color: var(--text); }
+.workers-subcat.is-collapsed > .workers-subcat-toggle .workers-cat-chevron { transform: rotate(-90deg); }
+.workers-subcat.is-collapsed > .workers-cat-body { display: none; }
 .workers-ticket-entry { min-width: 0; border-bottom: 1px solid var(--border); }
 .workers-ticket-entry, .workers-pending-entry { position: relative; }
 .fq-recent-rows .workers-ticket-entry, .fq-recent-rows .workers-pending-entry { padding-left: 19px; }

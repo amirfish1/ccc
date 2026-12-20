@@ -118,6 +118,36 @@ test('assigned finished tickets stay in activity beyond the recent-ten window', 
   assert.ok(!refs.includes('TEST-1'));
 });
 
+test('needs-you groups separate pure decisions from machine-bound mechanical items', () => {
+  const start = app.indexOf('  const _WORKERS_MECH_RE =');
+  const end = app.indexOf('  function _workersActivitySignature(', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const ctx = {
+    _workersCategoryCollapsed: new Set(),
+    WORKERS_TICKET_CATS: [['needs-you', 'Needs you']],
+    escapeAttr: s => String(s),
+    escapeHtml: s => String(s),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(app.slice(start, end), ctx);
+  assert.equal(ctx._workersNeedsYouGroup({ block_question: 'Should we keep PMax paused?' }), 'decision');
+  assert.equal(ctx._workersNeedsYouGroup({ block_question: 'Complete Google consent on the MacBook for team Gmail OAuth (invalid_grant).' }), 'mech-mac');
+  assert.equal(ctx._workersNeedsYouGroup({ _ownerMachine: 'Test-MacBook-Air', block_question: 'Generate a new Apify token.' }), 'mech-mac');
+  assert.equal(ctx._workersNeedsYouGroup({ block_question: 'Generate a Zoho app password for zoho_mail.py.' }), 'mech-local');
+  const html = ctx._workersCategorySections({
+    'needs-you': [
+      { group: 'decision', html: '<div>d1</div>' },
+      { group: 'mech-mac', html: '<div>m1</div>' },
+      { group: 'mech-local', html: '<div>l1</div>' },
+    ],
+  });
+  assert.ok(html.includes('Decision (anywhere)'));
+  assert.ok(html.includes('Mechanical · hermes'));
+  assert.ok(html.includes('Mechanical · Mac'));
+  assert.ok(html.includes('data-workers-cat-toggle="needs-you:mech-mac"'));
+});
+
 test('entering Workers bypasses the fresh-cache TTL and schedules an immediate repaint', async () => {
   const start = app.indexOf('  function _wtWarmActivityForWorkersLane(');
   const end = app.indexOf('  // ── picker card', start);

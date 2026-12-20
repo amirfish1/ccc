@@ -35635,18 +35635,51 @@
     ['awaiting-release', 'Awaiting release'],
     ['resolved', 'Resolved'],
   ];
+  const _WORKERS_MECH_RE = /\b(invalid_grant|oauth|login|sign[- ]in|re-?run|reauthenticate|consent|app password|api key|apify_token|exa_api_key|gh auth|claude auth|ccc-notary|notary profile|notarization|ed25519|paste .*cookies|generate a (?:new )?(?:\w+\s+)?(?:token|key)|complete google consent|run once in a terminal|in a terminal,|provision isolated)\b/i;
+  function _workersNeedsYouGroup(item) {
+    const text = String((item && (item.block_question || item._workerSessionQuestion || item.title)) || '');
+    if (!_WORKERS_MECH_RE.test(text)) return 'decision';
+    const host = String((item && (item._ownerMachine || item.wait?.host || item.claimed_machine)) || '');
+    const isMac = /mac/i.test(host) || /\b(?:on the macbook|on ami\b|signing mac|ccc-notary|gh auth refresh|claude auth login)\b/i.test(text);
+    return isMac ? 'mech-mac' : 'mech-local';
+  }
+  const _WORKERS_NEEDS_YOU_GROUPS = [
+    ['decision', 'Decision (anywhere)'],
+    ['mech-local', 'Mechanical · hermes'],
+    ['mech-mac', 'Mechanical · Mac'],
+  ];
+  function _workersNeedsYouSubsections(rows) {
+    const grouped = { decision: [], 'mech-local': [], 'mech-mac': [] };
+    for (const row of rows) grouped[row.group].push(row.html);
+    const active = _WORKERS_NEEDS_YOU_GROUPS.filter(([id]) => grouped[id].length);
+    if (active.length <= 1) return rows.map(r => r.html).join('');
+    return active.map(([id, label]) => {
+      const key = 'needs-you:' + id;
+      const collapsed = _workersCategoryCollapsed.has(key);
+      return '<div class="workers-subcat' + (collapsed ? ' is-collapsed' : '') + '" data-workers-subcat="' + escapeAttr(id) + '">'
+        + '<button type="button" class="workers-cat-toggle workers-subcat-toggle" data-workers-cat-toggle="' + escapeAttr(key)
+        + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '">'
+        + '<span class="workers-cat-chevron" aria-hidden="true">▾</span>'
+        + '<span class="workers-cat-label">' + escapeHtml(label) + '</span>'
+        + '<span class="workers-cat-count">' + grouped[id].length + '</span></button>'
+        + '<div class="workers-cat-body"' + (collapsed ? ' hidden' : '') + '>' + grouped[id].join('') + '</div></div>';
+    }).join('');
+  }
   function _workersCategorySections(buckets) {
     return WORKERS_TICKET_CATS.map(function (pair) {
       const id = pair[0];
       const entries = buckets[id];
       if (!entries || !entries.length) return '';
       const collapsed = _workersCategoryCollapsed.has(id);
+      const body = id === 'needs-you' && typeof entries[0] === 'object'
+        ? _workersNeedsYouSubsections(entries)
+        : entries.join('');
       return '<section class="workers-cat' + (collapsed ? ' is-collapsed' : '') + '" data-workers-cat="' + escapeAttr(id) + '">'
         + '<button type="button" class="workers-cat-toggle" data-workers-cat-toggle="' + escapeAttr(id) + '" aria-expanded="' + (collapsed ? 'false' : 'true') + '">'
         + '<span class="workers-cat-chevron" aria-hidden="true">▾</span>'
         + '<span class="workers-cat-label">' + escapeHtml(pair[1]) + '</span>'
         + '<span class="workers-cat-count">' + entries.length + '</span></button>'
-        + '<div class="workers-cat-body"' + (collapsed ? ' hidden' : '') + '>' + entries.join('') + '</div></section>';
+        + '<div class="workers-cat-body"' + (collapsed ? ' hidden' : '') + '>' + body + '</div></section>';
     }).join('');
   }
   function _workersActivitySignature(rows) {
@@ -35984,7 +36017,9 @@
           + escapeHtml(String(sessions.count)) + '</button></div>' + updateHtml
           + '<div class="workers-ticket-session-body"' + (expanded ? '' : ' hidden') + '>' + sessions.html + '</div></div>';
       }
-      (catBuckets[cat] || catBuckets.waiting).push(entry);
+      (catBuckets[cat] || catBuckets.waiting).push(
+        cat === 'needs-you' ? { group: _workersNeedsYouGroup(item), html: entry } : entry
+      );
     });
     const unavailable = _workersOwnerUnavailable.length
       ? '<div class="fq-recent-empty" role="status">Owner decisions unavailable on '
@@ -36015,8 +36050,8 @@
         if (catToggle) {
           ev.preventDefault(); ev.stopPropagation();
           const id = catToggle.dataset.workersCatToggle;
-          const section = catToggle.closest('.workers-cat');
-          const body = section && section.querySelector('.workers-cat-body');
+          const section = catToggle.closest('.workers-subcat, .workers-cat');
+          const body = section && section.querySelector(':scope > .workers-cat-body');
           const collapsed = !(section && section.classList.contains('is-collapsed'));
           if (section) section.classList.toggle('is-collapsed', collapsed);
           catToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
