@@ -36,3 +36,14 @@ test('phone rename opens a dialog in both modes and binds the visible row title'
   assert.match(js, /querySelectorAll\('\[data-role="title"\], \.wa-title'\)[\s\S]*?renameMobileSession\(row\);/);
   assert.match(js, /promptModal\('Rename session', currentText\)/);
 });
+
+test('copy session id is the first action in both ⋮ session menus (CCC-966)', () => {
+  const firstAction = (src) => (src.match(/data-simple-action="([^"]+)"/) || [])[1];
+  assert.equal(firstAction(menu), 'copy-session-id');
+  const paneStart = html.indexOf('data-role="pane-session-menu"');
+  const pane = html.slice(paneStart, html.indexOf('</div>', paneStart));
+  assert.equal(firstAction(pane), 'copy-session-id');
+  // The repo block no longer holds the id, so its visibility follows its own buttons.
+  const sync = js.slice(js.indexOf('function _syncSessionMenuItems('), js.indexOf('function _wireSimpleActionsMenu('));
+  assert.match(sync, /info\.hidden = !info\.querySelector\('button:not\(\[hidden\]\)'\)/);
+});

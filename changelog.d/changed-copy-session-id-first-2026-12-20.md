@@ -1,0 +1,1 @@
+- The phone and pane session menus now list "Copy session id" first.

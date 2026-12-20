@@ -10920,7 +10920,8 @@
     const repoEl = menu.querySelector('[data-role="menu-repo-path"]');
     if (sidEl) { sidEl.textContent = sid; sidEl.closest('button').hidden = !sid; }
     if (repoEl) { repoEl.textContent = repo; repoEl.closest('button').hidden = !repo; }
-    if (info) info.hidden = !sid && !repo;
+    // CCC-966: the session id is the menu's first item, outside this block.
+    if (info) info.hidden = !info.querySelector('button:not([hidden])');
   }
 
   function _wireSimpleActionsMenu() {
@@ -10971,7 +10972,7 @@
         btn.setAttribute('aria-expanded', 'false');
       }
       if (action === 'copy-session-id' || action === 'copy-repo-path') {
-        const value = (item.querySelector('.mobile-actions-info-value') || {}).textContent || '';
+        const value = (item.querySelector('[data-role="menu-session-id"], [data-role="menu-repo-path"]') || {}).textContent || '';
         const label = action === 'copy-session-id' ? 'session id' : 'repo path';
         if (value) copyTextValue(value).then((ok) => {
           showOpToast(ok ? 'Copied ' + label : 'Copy failed - try again', ok ? 'ok' : 'error');
