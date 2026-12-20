@@ -28934,6 +28934,12 @@
     // The lanes are filled now: release the held extent. A list that really
     // got shorter still clamps here, once, to its new end.
     _listScrollHold?.remove();
+    // The spacer stops a clamp, but iOS WebKit also moves the list to the top
+    // when its children are replaced, whatever their height (CCC-967). Put
+    // the position back explicitly; a no-op where the browser kept it.
+    if (_listScrollHoldPx && $convList.scrollTop !== _listScrollTopBefore) {
+      $convList.scrollTop = Math.min(_listScrollTopBefore, Math.max(0, $convList.scrollHeight - $convList.clientHeight));
+    }
     if (_sidebarTab === 'workers') _restoreSplitScrollTop($convList.querySelector('.conv-archived-list'), _workersScrollTop);
     _restoreSplitScrollTop(_currentSessionsScrollAfter, _currentSessionsScrollTop);
     _restoreSplitScrollTop(_projectTreeScrollAfter, _projectTreeScrollTop);
@@ -35906,6 +35912,21 @@
     }
   });
 
+  // iOS WebKit can move a scrolled ancestor list to the top when a block
+  // inside it is replaced with innerHTML, even when the new content is just as
+  // tall (CCC-967). Chrome keeps the position, so tests there never saw it.
+  // Write each scrolled ancestor's position back in the same task, before
+  // paint. With no scrolled ancestor nothing is re-read or written.
+  function _swapKeepingAncestorScroll(el, apply) {
+    const kept = [];
+    for (let p = el && el.parentElement; p; p = p.parentElement) {
+      if (p.scrollTop > 0) kept.push([p, p.scrollTop]);
+    }
+    apply();
+    for (const [p, top] of kept) {
+      if (p.scrollTop !== top) p.scrollTop = Math.min(top, Math.max(0, p.scrollHeight - p.clientHeight));
+    }
+  }
   function _uxqRenderRecentWork() {
     _filerCatalogEnsure();
     clearTimeout(_workersPendingRefreshTimer);
@@ -36031,15 +36052,17 @@
       const $awaiting = $el.querySelector('[data-role="workers-awaiting"]');
       if ($awaiting) {
         $awaiting.hidden = !awaiting.length;
-        if ($awaiting.innerHTML !== awaitingHtml) $awaiting.innerHTML = awaitingHtml;
+        if ($awaiting.innerHTML !== awaitingHtml) _swapKeepingAncestorScroll($awaiting, () => { $awaiting.innerHTML = awaitingHtml; });
       }
       const $rows = $el.querySelector('.fq-recent-rows');
       // Skip the write when nothing moved: this runs on every health poll, and
       // a needless innerHTML swap drops :hover and restarts the enter fade.
       if ($rows && $rows.innerHTML !== html) {
         const scrollTop = $rows.scrollTop;
-        $rows.innerHTML = html;
-        $rows.scrollTop = scrollTop;
+        _swapKeepingAncestorScroll($rows, () => {
+          $rows.innerHTML = html;
+          $rows.scrollTop = scrollTop;
+        });
       }
       // Delegate from the stable container; native buttons also support Enter
       // and Space, and the detail view hydrates the complete ticket timeline.
@@ -36273,7 +36296,7 @@
     }
     const html = chips.filter(c => !c.includes('is-quiet')).join('');
     hosts.forEach($el => {
-      if ($el.innerHTML !== html) $el.innerHTML = html;
+      if ($el.innerHTML !== html) _swapKeepingAncestorScroll($el, () => { $el.innerHTML = html; });
       $el.classList.toggle('has-alarm', !!(stuck.length || stalled.length || loopers.length));
     });
   }
@@ -36485,7 +36508,7 @@
       // head expands them (CCC-1019).
       $el.classList.toggle('is-collapsed', collapsed);
       if ($head) $head.setAttribute('aria-expanded', String(!collapsed));
-      if ($rows && $rows.innerHTML !== listHtml) $rows.innerHTML = listHtml;
+      if ($rows && $rows.innerHTML !== listHtml) _swapKeepingAncestorScroll($rows, () => { $rows.innerHTML = listHtml; });
     });
   }
   // Tickets are fetched for the Queues panel, so a user who lands straight on
