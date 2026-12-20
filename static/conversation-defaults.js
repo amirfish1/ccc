@@ -2582,6 +2582,7 @@
       { id: 'Gemini 4 Hydrogen (High)', label: 'Gemini 4 Hydrogen (High)' },
       { id: 'Gemini 4 Hydrogen (Medium)', label: 'Gemini 4 Hydrogen (Medium)' },
       { id: 'Gemini 4 Hydrogen (Low)', label: 'Gemini 4 Hydrogen (Low)' },
+      { id: 'Orchestrator', label: 'Orchestrator' },
       { id: 'Claude Sonnet 4.6 (Thinking)', label: 'Claude Sonnet 4.6 (Thinking)' },
       { id: 'Claude Opus 4.6 (Thinking)', label: 'Claude Opus 4.6 (Thinking)' },
       { id: 'GPT-OSS 120B (Medium)', label: 'GPT-OSS 120B (Medium)' },

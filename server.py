@@ -8992,6 +8992,7 @@ _ENGINE_CURATED_MODELS = {
         {"id": "Gemini 4 Hydrogen (High)", "label": "Gemini 4 Hydrogen (High)"},
         {"id": "Gemini 4 Hydrogen (Medium)", "label": "Gemini 4 Hydrogen (Medium)"},
         {"id": "Gemini 4 Hydrogen (Low)", "label": "Gemini 4 Hydrogen (Low)"},
+        {"id": "Orchestrator", "label": "Orchestrator"},
         {"id": "Gemini 3.7 Flash (High)", "label": "Gemini 3.7 Flash (High)"},
         {"id": "Gemini 3.7 Flash (Medium)", "label": "Gemini 3.7 Flash (Medium)"},
         {"id": "Gemini 3.7 Flash (Low)", "label": "Gemini 3.7 Flash (Low)"},

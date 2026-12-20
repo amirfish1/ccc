@@ -154,6 +154,27 @@ class TestModelPickerContracts(unittest.TestCase):
         self.assertEqual(server._antigravity_model_settings_label("gemini-hydrogen"),
                          "Gemini 4 Hydrogen (High)")
 
+    def test_orchestrator_is_available_across_antigravity_surfaces(self):
+        app_js = dashboard_source(APP_JS)
+        self.assertIn("Orchestrator", server._ENGINE_KNOWN_MODELS["antigravity"])
+        self.assertIn("{ id: 'Orchestrator', label: 'Orchestrator' }", app_js)
+        for alias in (
+            "Orchestrator",
+            "orchestrator",
+            "gemini-pro-orchestrator",
+            "gemini-orchestrator",
+            "Orchestrator (High)",
+            "Orchestrator (XHigh)",
+            "Orchestrator (Extra High)",
+            "Orchestrator (Medium)",
+            "Orchestrator (Low)",
+        ):
+            self.assertEqual(
+                server._antigravity_model_settings_label(alias),
+                "Orchestrator",
+                alias,
+            )
+
     def test_antigravity_xhigh_clamps_to_high_where_agy_has_no_xhigh(self):
         # CCC-942: agy 1.6.1 offers xhigh only for Neon and Helium. An unknown
         # label made agy silently fall back to Gemini 4 Carbon (Medium).
