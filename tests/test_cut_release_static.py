@@ -237,3 +237,24 @@ def test_release_rechecks_github_access_after_tests_before_mutating():
         assert "1/9" not in result.stdout
         assert not result.pending_dmgs
         assert not result.preflight_sleeps
+
+
+def test_release_fetch_retries_only_a_concurrent_ref_update(tmp_path):
+    script = (ROOT / "scripts" / "cut-release.sh").read_text(encoding="utf-8")
+    start = script.index("fetch_origin_main() {")
+    function = script[start:script.index("\n}\n", start) + 3]
+
+    def run(message, failures):
+        counter = tmp_path / "calls"
+        counter.write_text("")
+        fake = (
+            f'git() {{ echo x >> "{counter}"; '
+            f'[ $(wc -l < "{counter}") -gt {failures} ] || {{ echo "{message}" >&2; return 1; }}; }}\n'
+            "sleep() { :; }\n"
+        )
+        result = subprocess.run(["bash", "-c", fake + function + "fetch_origin_main"], capture_output=True)
+        return result.returncode, len(counter.read_text().split())
+
+    assert run("error: cannot lock ref 'refs/remotes/origin/main'", 1) == (0, 2)
+    assert run("error: cannot lock ref 'refs/remotes/origin/main'", 9) == (1, 3)
+    assert run("fatal: could not read from remote", 9) == (1, 1)

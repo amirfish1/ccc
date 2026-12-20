@@ -174,7 +174,18 @@ git rev-parse "v${VERSION}" >/dev/null 2>&1 && { echo "${RED}tag v${VERSION} alr
 # (bit v5.26.0: a bot "update star history" commit landed on origin mid-day).
 # Fast-forward if we're simply behind; refuse if histories diverged.
 step "     syncing with origin/main"
-git fetch --quiet origin main || { echo "${RED}git fetch origin main failed${NC}" >&2; exit 1; }
+# Another session fetching this shared clone can move origin/main mid-fetch
+# ("cannot lock ref"). That is benign: fetch again. Anything else fails now.
+fetch_origin_main() {
+  local attempt err=""
+  for attempt in 1 2 3; do
+    err="$(git fetch --quiet origin main 2>&1)" && return 0
+    case "$err" in *"cannot lock ref"*) sleep 1 ;; *) break ;; esac
+  done
+  printf '%s\n' "$err" >&2
+  return 1
+}
+fetch_origin_main || { echo "${RED}git fetch origin main failed${NC}" >&2; exit 1; }
 if [ -n "$SOURCE_COMMIT" ]; then
   if ! git merge-base --is-ancestor "$SOURCE_COMMIT" FETCH_HEAD; then
     echo "Pinned release source is not on origin/main: $SOURCE_COMMIT" >&2
@@ -302,7 +313,7 @@ if [ -n "$SOURCE_COMMIT" ]; then
   LAST_MAIN=""
   PUSHED=0
   for attempt in 1 2 3; do
-    git fetch --quiet origin main
+    fetch_origin_main
     UPSTREAM="$(git rev-parse FETCH_HEAD)"
     [ "$UPSTREAM" != "$LAST_MAIN" ] || break
     if ! git merge-base --is-ancestor "$SOURCE_COMMIT" "$UPSTREAM" ||
