@@ -22705,18 +22705,20 @@ def _archive_overlay_devin_cli_sessions(rows, now=None, *, existing_ids=None):
     except OSError:
         return []
     existing = _archive_overlay_existing_ids(rows) if existing_ids is None else existing_ids
+    now = time.time() if now is None else now
+    cutoff = now - _ARCHIVE_DEVIN_OVERLAY_WINDOW_S
     try:
         # Never block /list (and therefore trash POSTs queued behind it) on a
         # multi-second Devin CLI sessions.db rebuild. Serve cache/stale rows;
         # a cold miss with the rebuild lock held returns [].
+        # recent_since: rows older than the cutoff are dropped below, so skip
+        # their replay-log tails (2.6 s of a 3.8 s boot list read, CCC-964).
         devin_rows = find_devin_cli_conversations(
             include_old=True, repo_only=False, stale_ok=True,
-            exclude_session_ids=existing,
+            exclude_session_ids=existing, recent_since=cutoff,
         )
     except Exception:
         return []
-    now = time.time() if now is None else now
-    cutoff = now - _ARCHIVE_DEVIN_OVERLAY_WINDOW_S
     out = []
     for r in devin_rows:
         sid = str(r.get("session_id") or r.get("id") or "")

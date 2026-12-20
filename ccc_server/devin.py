@@ -2174,8 +2174,14 @@ _DEVIN_ACP_ROW_TAIL_CACHE = {}
 _DEVIN_ACP_ROW_TAIL_LOCK = threading.Lock()
 
 
-def _devin_acp_row_tail(raw_id):
-    """Read at most 256 KiB of CCC's replay log; ACP may outlive DB flushes."""
+def _devin_acp_row_tail(raw_id, *, unchanged_before=None):
+    """Read at most 256 KiB of CCC's replay log; ACP may outlive DB flushes.
+
+    ``unchanged_before`` (epoch seconds): when the log was last written
+    before it and no tail is cached, return None without reading. Every
+    event in the log is at least that old, so a caller that drops rows
+    older than the cutoff would discard the tail anyway (CCC-964).
+    """
     try:
         path = _core._acp_transcript_path("devin", raw_id)
         st = path.stat()
@@ -2184,6 +2190,8 @@ def _devin_acp_row_tail(raw_id):
             cached = _DEVIN_ACP_ROW_TAIL_CACHE.get(raw_id)
         if cached and cached[0] == key:
             return cached[1]
+        if unchanged_before is not None and st.st_mtime < unchanged_before:
+            return None
         with path.open("rb") as handle:
             start = max(0, st.st_size - 262144)
             handle.seek(start)
@@ -2254,7 +2262,13 @@ def _devin_acp_replay_names(limit):
     return names
 
 
-def find_devin_cli_conversations(*args, exclude_session_ids=None, **kwargs):
+def find_devin_cli_conversations(*args, exclude_session_ids=None, recent_since=None, **kwargs):
+    """Devin CLI rows with their latest ACP replay text applied.
+
+    ``recent_since`` (epoch seconds) is for callers that keep only live rows
+    or rows modified at or after it: replay logs of other rows that have not
+    been written since then are not read. On a cold boot that skipped about
+    100 tail reads and parses (CCC-964)."""
     rows = _find_devin_cli_db_conversations(*args, **kwargs)
     replay_names = None
     if exclude_session_ids is not None:
@@ -2270,7 +2284,11 @@ def find_devin_cli_conversations(*args, exclude_session_ids=None, **kwargs):
     out = []
     for row in rows:
         raw_id = _devin_cli_raw_id(row.get("session_id"))
-        tail = (_devin_acp_row_tail(raw_id)
+        tail_kw = {}
+        if (recent_since is not None and not row.get("is_live")
+                and _devin_epoch(row.get("modified")) < recent_since):
+            tail_kw["unchanged_before"] = recent_since
+        tail = (_devin_acp_row_tail(raw_id, **tail_kw)
                 if replay_names is None or _acp_transcript_name(raw_id) in replay_names else None)
         if tail and tail["ts"] > _devin_epoch(row.get("modified")):
             row = dict(row)

@@ -155,3 +155,45 @@ def test_default_discovery_keeps_all_current_tails(monkeypatch, excluded):
     assert inspected == ["one", "two"]
     assert [row["last_assistant_text"] for row in out] == inspected
     assert all(row["modified"] == 1 for row in rows)
+
+
+def test_overlay_skips_replays_unchanged_since_its_window(monkeypatch, tmp_path):
+    """CCC-964: a cold boot read ~100 old replay tails the overlay then dropped."""
+    db = tmp_path / "sessions.db"
+    db.touch()
+    directory = tmp_path / "devin"
+    directory.mkdir()
+    now = 10_000.0
+    rows = [
+        {"session_id": "devincli-old", "modified": 1},
+        {"session_id": "devincli-live", "modified": 1, "is_live": True},
+        {"session_id": "devincli-recent-replay", "modified": 1},
+    ]
+    for name, mtime in (("old", 5_000), ("live", 5_000), ("recent-replay", 9_950)):
+        path = directory / f"{name}.jsonl"
+        path.write_text(json.dumps({"type": "assistant", "ts": mtime, "text": name}) + "\n")
+        os.utime(path, (mtime, mtime))
+    original_open = devin.Path.open
+    opened = []
+
+    def tracking_open(self, *args, **kwargs):
+        opened.append(self.stem)
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(server, "_devin_cli_db_paths", lambda: [db])
+    monkeypatch.setattr(server, "_ACP_TRANSCRIPT_DIR", tmp_path)
+    monkeypatch.setattr(devin, "_find_devin_cli_db_conversations", lambda **kw: rows)
+    monkeypatch.setattr(devin, "_DEVIN_ACP_ROW_TAIL_CACHE", {})
+    monkeypatch.setattr(devin.Path, "open", tracking_open)
+    out = server._archive_overlay_devin_cli_sessions([], now=now)
+    # The old idle row's replay is never opened; the live row and the row
+    # whose replay changed inside the window still get their current tail.
+    assert sorted(opened) == ["live", "recent-replay"]
+    assert {r["session_id"]: r["last_assistant_text"] for r in out} == {
+        "devincli-live": "live", "devincli-recent-replay": "recent-replay"}
+
+    # Callers without a window keep reading every replay.
+    opened.clear()
+    monkeypatch.setattr(devin, "_DEVIN_ACP_ROW_TAIL_CACHE", {})
+    devin.find_devin_cli_conversations(stale_ok=True, exclude_session_ids=set())
+    assert sorted(opened) == ["live", "old", "recent-replay"]
