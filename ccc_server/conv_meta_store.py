@@ -6,6 +6,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 
 
@@ -23,11 +24,116 @@ def ready(conn, version):
     return conn.execute("SELECT version FROM initialized WHERE version=?", (version,)).fetchone()
 
 
+# CCC-962: full worker prompts made these two fields 387 of the store's
+# 460 MB, and decoding them was most of the 2.5 s the dashboard spends
+# loading this store before it accepts requests. Readers show at most 200
+# characters. The JSON-verdict check (_session_state_from_tail_meta) can
+# match anywhere in the prompt, so a cut prompt carries its answer as
+# ``last_prompt_json_verdict``, computed from the full text.
+TEXT_FIELD_CAP = 1200
+TEXT_FIELDS = ("last_prompt", "first_message")
+_ELISION = "\n…\n"
+JSON_ONLY_RE = re.compile(r"\b(?:return|output|respond)\s+only\s+(?:an?\s+|the\s+)?JSON\b", re.I)
+VERDICT_RE = re.compile(r"\b(?:verdict|classification|assessment)\b", re.I)
+
+
+def prompt_requests_json_verdict(prompt):
+    return bool(prompt) and bool(JSON_ONLY_RE.search(prompt)) and bool(VERDICT_RE.search(prompt))
+
+
+def is_compacted_text(value):
+    half = TEXT_FIELD_CAP // 2
+    return (isinstance(value, str) and len(value) == TEXT_FIELD_CAP + len(_ELISION)
+            and value[half:half + len(_ELISION)] == _ELISION)
+
+
+def meta_requests_json_verdict(meta):
+    """Verdict check for a meta whose prompt may have been cut (CCC-962).
+
+    The stored flag only describes the prompt it was computed from: a later
+    parse can replace ``last_prompt`` with a new, full prompt."""
+    prompt = meta.get("last_prompt") or ""
+    flag = meta.get("last_prompt_json_verdict")
+    if flag is not None and is_compacted_text(prompt):
+        return bool(flag)
+    return prompt_requests_json_verdict(prompt)
+
+
+def compact_text(value):
+    if not isinstance(value, str) or len(value) <= TEXT_FIELD_CAP or is_compacted_text(value):
+        return value
+    half = TEXT_FIELD_CAP // 2
+    return value[:half] + _ELISION + value[-half:]
+
+
+def compacted(meta):
+    """``meta`` with long prompt fields cut to head and tail (a copy if cut)."""
+    if not isinstance(meta, dict):
+        return meta
+    long_fields = [f for f in TEXT_FIELDS
+                   if isinstance(meta.get(f), str) and len(meta[f]) > TEXT_FIELD_CAP
+                   and not is_compacted_text(meta[f])]
+    if not long_fields:
+        return meta
+    out = dict(meta)
+    if "last_prompt" in long_fields:
+        out["last_prompt_json_verdict"] = prompt_requests_json_verdict(meta["last_prompt"])
+    for field in long_fields:
+        out[field] = compact_text(out[field])
+    return out
+
+
+def _encode(meta):
+    return json.dumps(compacted(meta), separators=(",", ":"))
+
+
 def decode(body):
+    # Never compact here: the verdict regexes over every full prompt took a
+    # 2.5 s load to 10 s. save() and compact_stored() shrink stored rows.
     meta = json.loads(body)
     if isinstance(meta.get("cache_key"), list):
         meta["cache_key"] = tuple(meta["cache_key"])
     return meta
+
+
+def compact_stored(legacy, version, *, batch=200, min_chars=None, pause=None):
+    """Rewrite stored rows whose prompt fields exceed the cap; return the count.
+
+    Compare-and-swap on the old body, so a concurrent save always wins.
+    """
+    database = database_path(legacy)
+    if not database.exists():
+        return 0
+    threshold = TEXT_FIELD_CAP + 64 if min_chars is None else min_chars
+    done = 0
+    with closing(sqlite3.connect(database, timeout=1)) as conn:
+        last = ""
+        while True:
+            rows = conn.execute(
+                "SELECT path, body FROM metadata WHERE version=? AND path>? AND length(body)>?"
+                " ORDER BY path LIMIT ?", (version, last, threshold, batch)).fetchall()
+            if not rows:
+                return done
+            updates = []
+            for path, body in rows:
+                last = path
+                try:
+                    meta = json.loads(body)
+                except ValueError:
+                    continue
+                small = compacted(meta)
+                if small is not meta:
+                    updates.append((_encode(small), version, path, body))
+            if updates:
+                try:
+                    with conn:
+                        cur = conn.executemany(
+                            "UPDATE metadata SET body=? WHERE version=? AND path=? AND body=?", updates)
+                        done += cur.rowcount
+                except sqlite3.OperationalError:
+                    pass  # Busy writer: the next pass picks these rows up.
+            if pause is not None:
+                pause()
 
 
 def get(conn, version, transcript_path):
@@ -101,7 +207,7 @@ def save(legacy, version, entries, *, migration=False, legacy_lineage=None):
                 return
             conn.executemany("""
                 INSERT OR REPLACE INTO metadata VALUES(?,?,?)
-            """, ((version, path, json.dumps(meta, separators=(",", ":")))
+            """, ((version, path, _encode(meta))
                   for path, meta in entries.items() if meta is not None))
             conn.executemany("DELETE FROM metadata WHERE version=? AND path=?",
                              ((version, path) for path, meta in entries.items() if meta is None))

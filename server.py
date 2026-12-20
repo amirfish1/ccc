@@ -17367,6 +17367,20 @@ def _preload_archive_response_cache():
           f"{(time.perf_counter() - t0) * 1000:.0f} ms (cpu {(time.thread_time() - c0) * 1000:.0f} ms)")
 
 
+def _compact_conv_meta_store():
+    """CCC-962: shrink stored prompt text so the next boot decodes less."""
+    from ccc_server import conv_meta_store
+    t0 = time.perf_counter()
+    try:
+        n = conv_meta_store.compact_stored(_CONV_META_CACHE_FILE, _CONV_META_SCHEMA_VERSION,
+                                           pause=lambda: time.sleep(0.05))
+    except (OSError, sqlite3.Error) as exc:
+        print(f"  [conv-meta-cache] compaction deferred: {exc}")
+        return
+    if n:
+        print(f"  [conv-meta-cache] compacted {n} rows in {time.perf_counter() - t0:.1f}s")
+
+
 def _preload_list_overlay_inputs():
     """Warm the small file-backed inputs every sidebar list read overlays.
 
@@ -56388,6 +56402,8 @@ def main():
 
         threading.Thread(target=_after_boot_delay(warm_sidebar_bases),
                          daemon=True, name="ccc-sidebar-basis-warm").start()
+        threading.Thread(target=_after_boot_delay(_compact_conv_meta_store),
+                         daemon=True, name="ccc-conv-meta-compact").start()
         threading.Thread(target=_after_boot_delay(_session_fts_warm.warm_start), daemon=True, name="ccc-session-fts-warm").start()
         threading.Thread(target=_after_boot_delay(_ship_graph_warm.warm_start), daemon=True, name="ccc-ship-graph-warm").start()
         # Sandbox-transcript harvest (multi-machine S8b): copies queue-worker

@@ -1683,14 +1683,16 @@ def _session_state_from_tail_meta(meta):
     state = _parse_session_state(text)
     if state or "<session-state>" in text:
         return state
-    prompt = meta.get("last_prompt") or ""
+    # A stored prompt over conv_meta_store.TEXT_FIELD_CAP is cut to head and
+    # tail; its verdict answer was computed from the full text (CCC-962).
+    from ccc_server.conv_meta_store import meta_requests_json_verdict
+    verdict = meta_requests_json_verdict(meta)
     if (meta.get("last_event_type") != "assistant"
             or meta.get("last_assistant_stop_reason") != "end_turn"
             or meta.get("turn_has_tools") is not False
             or meta.get("last_api_error")
             or (meta.get("goal") and meta.get("goal_status") not in ("completed", "done"))
-            or not re.search(r"\b(?:return|output|respond)\s+only\s+(?:an?\s+|the\s+)?JSON\b", prompt, re.I)
-            or not re.search(r"\b(?:verdict|classification|assessment)\b", prompt, re.I)
+            or not verdict
             or len(text) > 40000):
         return None
     try:
