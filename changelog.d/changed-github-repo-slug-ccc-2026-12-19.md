@@ -1,1 +1,0 @@
-CCC's GitHub repository is now `github.com/amirfish1/ccc` (previous `amirfish1/claude-command-center` URLs continue to redirect). Dashboard links, installers, star prompts, and documentation now point to the new canonical repository URL.

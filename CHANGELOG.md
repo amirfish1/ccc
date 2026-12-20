@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.8.0] - 2026-12-20
+
+### Added
+- Add Gemini Helium to Antigravity model selectors with High, Extra High, Medium, and Low reasoning levels and CLI aliases.
+- Add Gemini 4 Hydrogen to Antigravity model selectors with High, Medium, and Low reasoning levels and CLI aliases.
+- Add Orchestrator (`gemini-pro-orchestrator`) to Antigravity model selectors and CLI aliases.
+- Read waiting replies directly in a Clients conversation. Expand the draft above the composer and open the Inbox to edit or approve it.
+- The client strip now shows a waiting draft's attached images as thumbnails and lets you edit the draft text and save it without leaving the conversation.
+- Configured Clients tabs can open pipeline, outbox, draft reviews and conversation details in place. Approval reminders and old inbox bookmarks open Clients.
+- Waiting client drafts now show who wrote them and when they arrived ("Drafted by Becky · ticket update · Dec 19, 6:00 PM PST").
+- Tagged questions can offer one-tap replies directly in answers. Question popups link to app reviews and matching inbox drafts.
+- Session task list: agents record the separate asks of a multi-part message with `ccc tasks add` and tick them off with `ccc tasks done`; the list shows as one collapsed line above that session's composer and opens on tap.
+- Workers rows now start with a short muted label naming the routine that filed the ticket (for example "UX:" or "Prod:"). Hover it, or tap it on a phone, for details about that routine and its recent tickets. Describe your routines in `~/.claude/command-center/filers.json`; without that file, rows stay as before.
+
+### Changed
+- App load time (app_ready) now counts the app as ready once its own content shows and the agent pane is open in place; the wait for the conversation is kept as full_ms.
+- Apps can carry one larger startup data file (up to the existing 256 KiB total) in their page, so a cold open no longer waits on a separate download for it.
+- The Clients strip shows linked tickets for a combined draft and explains when drafts could not be combined.
+- A waiting client reply in the conversation strip now shows only its images, its editable text and Send, Save edit and Reject. A message with several images is one draft with one Send. Status notes, scores and "n of N" labels are gone; a single line appears only when an action fails. Approval reminders now count every waiting reply and link straight to the client in the Clients tab.
+- Compact view shows the whole latest thought, wrapped, instead of one clipped line ending in "...".
+- Dashboard restarts are about a second faster: the saved conversation metadata keeps only the start and end (1,200 characters) of each session's last prompt and first message, which cut the store the dashboard decodes at startup from 460 MB to about 117 MB. Older rows are shrunk once in the background after startup.
+- A delivered message now says which tool it is queued behind and for how long (for example "queued behind Bash (running 8m)"), instead of a plain "waiting to pick it up".
+- CCC's GitHub repository is now `github.com/amirfish1/ccc` (previous `amirfish1/claude-command-center` URLs continue to redirect). Dashboard links, installers, star prompts, and documentation now point to the new canonical repository URL.
+- Compact view shows one live thought per turn: when a turn spans several Working blocks (for example around a context compaction), only the newest block keeps its thought line.
+- The All history sidebar opens with recent and pinned sessions, retrieves older rows as you scroll, and searches the whole archive from the server.
+- On phones, sending a message now dismisses the keyboard so you can read the reply; tap the message box to type again.
+- Long agent reports read with more room: `---` dividers render as a line, consecutive `**Label:**` lines get spacing, and Antigravity thinking shows its step titles in bold instead of raw asterisks.
+- Session task list now sits in the "Waiting on" heading line while the transcript shows that block, instead of taking a second box above the composer.
+- The up arrow in a conversation now lands at the start of the reply when your prompt is long, keeping only its last lines in view, instead of the top of your prompt.
+- Searching in the Workers tab now finds tickets only, including tickets no session has worked on.
+
+### Removed
+- The separate Client conversations app and the old `/view/client-inbox` redirect are gone. Client messages and waiting drafts live in the Clients tab (`/?clients=<id>`); the `/api/client-conversations` data API is unchanged.
+
+### Fixed
+- Working Antigravity sessions in the session list now show the agent's latest thinking or reply while a turn runs, instead of a generic "Agent activity just now".
+- Steering a queued message in an Antigravity session now sends it once and clears it from the queue, instead of showing a "Queued" error and sending it again later.
+- Antigravity sessions cut off mid-turn by a CCC restart or crash now resume on their own: CCC queues a short continue note and sends it once the session is free.
+- Antigravity: an Extra High pick for a model that tops out at High (Hydrogen, Carbon, Argon, Flash) now runs at High instead of silently falling back to agy's default model.
+- The sidebar no longer stalls for up to 24 seconds right after a dashboard restart: the saved conversation list now loads during startup instead of on the first page load.
+- The first sidebar load after a dashboard restart no longer stalls for over 10 seconds: unchanged auto-title markers are reused without a file check each, the list's small inputs load before background threads start, and for two minutes after a restart a page's first sidebar read runs ahead of other reconnecting requests (each waits at most 3 s; `CCC_BOOT_LIST_PRIORITY_S=0` turns this off).
+- Chat replies keep nested bullets and all following items visible. Linked question tags retain their slug beside the ticket shortcut.
+- Messages you type in the composer are no longer held for up to 10 minutes while a worker restart waits for Codex turns to finish; held background sends now say why and for how long instead of "about to restart". Worker restarts also stop waiting forever on Codex threads that are loaded but idle.
+- Conversation opens use the dashboard's direct reader connection from the first click instead of waiting on a probe, so a busy page connection after a restart no longer stalls them for 6-25 seconds.
+- Follow-up tickets now keep the latest composer message as their title and brief when the previous ticket must stay closed.
+- The pinned "frozen ask" bubble no longer appears mid-transcript after earlier messages load, and it no longer shows the previous prompt while the current prompt is on screen.
+- Grok sessions no longer die with a bare "Turn error" when the Grok Build credit runs out. The failed turn now shows Grok's actual reason (HTTP 402, balance exhausted), and new Grok sessions are refused with a clear message so the work goes to another engine instead of being lost.
+- Review links for earlier drafts now open the combined draft in Clients.
+- A message sent while `/compact` is running is now held until the compaction finishes, instead of being dropped as undeliverable.
+- On-call no longer files "CI failed" tickets for comment-triggered runs (for example a CLA bot "recheck" on a fork pull request). GitHub reports those runs against the default branch, but they do not test its code.
+- Workers rows for a parked or blocked ticket open the worker session named in the ticket's history, and routine filer labels now use an accent color.
+- Cutting a release no longer fails when another session fetches the same clone at the same moment.
+- Spawn and resume logs that CCC writes to `<repo>/.claude/logs/` are now git-ignored automatically, so they no longer appear as untracked files in repos without their own ignore rule.
+- The secret request and forget commands explain invalid service aliases without printing the supplied name or suggesting a server outage.
+- A session you message straight out of Archived no longer offers "Move to Active" while it already sits in Active.
+- Background sidebar refreshes now retry when the browser processes response headers after the deadline, keeping the last complete list visible.
+- Sidebar refreshes now take priority over background redraws so updates appear sooner on busy dashboards.
+- Ticket details now name the routine that filed a ticket (for example ux-watcher or a production monitor) instead of the account whose GitHub token it used.
+- Workers: idle warm workers collapse into one "Idle, waiting for tickets" line instead of a row each.
+- Workers: tickets from another machine's queue carry a machine tag (for example "Mac") so it is clear their link opens that machine's CCC.
+- Workers: a session-only "Needs you" row opens its session instead of failing with "Ticket not found".
+- Workers: a ticket with no session opens its details from the title instead of ignoring the click.
+- A scrolled Workers list on a phone no longer jumps back to the top every few seconds when it refreshes.
+
 ## [7.7.0] - 2026-12-18
 
 ### Added
@@ -6396,7 +6460,8 @@ Initial public release.
 - `/api/repo/switch` validates targets against the picker allow-list.
 - See [`SECURITY.md`](SECURITY.md) for the full threat model.
 
-[Unreleased]: https://github.com/amirfish1/claude-command-center/compare/v7.7.0...HEAD
+[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.8.0...HEAD
+[7.8.0]: https://github.com/amirfish1/ccc/releases/tag/v7.8.0
 [7.7.0]: https://github.com/amirfish1/claude-command-center/releases/tag/v7.7.0
 [7.6.0]: https://github.com/amirfish1/claude-command-center/releases/tag/v7.6.0
 [7.5.0]: https://github.com/amirfish1/claude-command-center/releases/tag/v7.5.0

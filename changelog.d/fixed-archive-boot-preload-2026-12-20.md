@@ -1,1 +1,0 @@
-- The sidebar no longer stalls for up to 24 seconds right after a dashboard restart: the saved conversation list now loads during startup instead of on the first page load.

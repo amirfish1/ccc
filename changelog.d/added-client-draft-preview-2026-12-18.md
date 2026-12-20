@@ -1,1 +1,0 @@
-- Read waiting replies directly in a Clients conversation. Expand the draft above the composer and open the Inbox to edit or approve it.

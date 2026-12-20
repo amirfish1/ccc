@@ -1,1 +1,0 @@
-- Working Antigravity sessions in the session list now show the agent's latest thinking or reply while a turn runs, instead of a generic "Agent activity just now".

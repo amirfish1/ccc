@@ -1,1 +1,0 @@
-- A scrolled Workers list on a phone no longer jumps back to the top every few seconds when it refreshes.

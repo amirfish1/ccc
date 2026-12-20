@@ -1,1 +1,0 @@
-- Cutting a release no longer fails when another session fetches the same clone at the same moment.

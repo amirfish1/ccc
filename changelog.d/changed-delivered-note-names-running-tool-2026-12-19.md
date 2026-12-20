@@ -1,1 +1,0 @@
-- A delivered message now says which tool it is queued behind and for how long (for example "queued behind Bash (running 8m)"), instead of a plain "waiting to pick it up".

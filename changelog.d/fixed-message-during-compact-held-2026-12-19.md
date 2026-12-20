@@ -1,1 +1,0 @@
-- A message sent while `/compact` is running is now held until the compaction finishes, instead of being dropped as undeliverable.

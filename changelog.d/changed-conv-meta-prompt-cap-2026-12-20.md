@@ -1,1 +1,0 @@
-- Dashboard restarts are about a second faster: the saved conversation metadata keeps only the start and end (1,200 characters) of each session's last prompt and first message, which cut the store the dashboard decodes at startup from 460 MB to about 117 MB. Older rows are shrunk once in the background after startup.

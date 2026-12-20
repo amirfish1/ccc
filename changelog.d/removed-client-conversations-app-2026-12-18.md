@@ -1,1 +1,0 @@
-The separate Client conversations app and the old `/view/client-inbox` redirect are gone. Client messages and waiting drafts live in the Clients tab (`/?clients=<id>`); the `/api/client-conversations` data API is unchanged.
