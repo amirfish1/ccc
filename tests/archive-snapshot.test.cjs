@@ -642,6 +642,13 @@ test('All reload validates a complete archive larger than 32 MiB', async () => {
     await page.evaluateOnNewDocument(() => localStorage.setItem('ccc-archive-window', 'all'));
     await page.goto(origin, {waitUntil:'load'});
     page.setDefaultTimeout(5000);
+    // Building the packed fixture can block the main thread past the initial
+    // IndexedDB open deadline. Finish the empty read before doing that work.
+    assert.equal(await page.evaluate(async () => {
+      const snapshot = window.__cccArchiveSnapshot;
+      await snapshot.read;
+      return snapshot.cacheRead;
+    }), 'missing');
     const count = 27429;
     const size = await page.evaluate(count => {
       const snapshot = window.__cccArchiveSnapshot;
