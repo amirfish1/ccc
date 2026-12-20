@@ -149,6 +149,8 @@ def _run_release_with_formula_outcome(
             "FAKE_GITHUB_REPLIES": str(replies),
             "FAKE_SLEEP_LOG": str(sleep_log),
             "CCC_RELEASE_LOG_DIR": str(workspace / "release-state"),
+            # Never run this machine's own preflight (it SSHes to a real host).
+            "CCC_RELEASE_PREFLIGHT": str(workspace / "no-preflight"),
         }
         result = subprocess.run(
             [str(script), "9.9.9", "--skip-dmg"],
