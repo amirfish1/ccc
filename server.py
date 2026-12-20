@@ -26083,6 +26083,8 @@ def _codex_restart_freeze(reason, *, allow_codex_interrupt=False, drain=False):
         resp = {"ok": False, "error": "invalid worker response"}
     if resp.get("ok") and resp.get("frozen") and resp.get("token"):
         _CODEX_RESTART_LEASE.token = str(resp["token"])
+        _log_activity("worker", "RESTART_CODEX_FROZEN",
+                      f"reason={reason} proof={str(resp.get('reason') or '')[:60]}")
         return True, None
     held = int(resp.get("draining_s") or 0)
     # Every refusal names its reason, so a restart that retries for an hour
