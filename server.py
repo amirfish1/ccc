@@ -166,6 +166,7 @@ from ccc_server.file_birthtime import birthtime
 from ccc_server.http_read_keepalive import ReadKeepAliveMixin
 from ccc_server.http_admission import ConnectionAdmissionMixin
 from ccc_server.http_read_admission import ReadAdmission, ReadDeferredForRestart
+from ccc_server import boot_priority as _boot_priority
 _cpu_accounting.install_thread_exit_accounting()
 from ccc_server import idea_tickets as _idea_tickets
 from ccc_server import headroom as _headroom
@@ -37478,12 +37479,22 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
         is_background = _is_background_api_read(
             path, self.headers.get("X-CCC-Background") == "1"
         )
+        # CCC-961: in the first minutes after a restart, a page's first
+        # sidebar read runs ahead of the reconnect storm (bounded wait).
+        priority = _boot_priority.BOOT_PRIORITY.active() and path.startswith("/api/")
+        if priority and _boot_priority.is_priority_read(path, urllib.parse.urlparse(self.path).query):
+            gate = _boot_priority.BOOT_PRIORITY.priority()
+        else:
+            if priority:
+                _boot_priority.BOOT_PRIORITY.wait_turn()
+            gate = contextlib.nullcontext()
         try:
-            return _run_api_request(
-                is_background, self._do_GET,
-                route=_normalize_bg_route(path) if is_background else None,
-                deferred_write=path in _QUEUE_LIST_PATHS,
-            )
+            with gate:
+                return _run_api_request(
+                    is_background, self._do_GET,
+                    route=_normalize_bg_route(path) if is_background else None,
+                    deferred_write=path in _QUEUE_LIST_PATHS,
+                )
         except ReadDeferredForRestart:
             self._send_restart_retry()
 
