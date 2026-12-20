@@ -38303,3 +38303,10 @@ body:not(.ccc-hide-other-machines) .sidebar-machine-chip { display: none; }
 .filer-card-k { color: var(--text-muted); }
 .filer-card-v { overflow-wrap: anywhere; white-space: pre-wrap; }
 .filer-card-v.is-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; }
+
+/* Workers ticket search: one identity line and one context line per ticket. */
+.wk-search-count { padding: 6px 10px; font-size: 11px; color: var(--text-muted); }
+.wk-search-row { display: flex; flex-direction: column; gap: 2px; width: 100%; box-sizing: border-box; padding: 6px 10px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; font-size: 12px; text-align: left; text-decoration: none; cursor: pointer; }
+.wk-search-row:hover, .wk-search-row:focus-visible { background: var(--bg-hover, rgba(127, 127, 127, .12)); }
+.wk-search-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wk-search-meta { font-size: 11px; color: var(--text-muted); }

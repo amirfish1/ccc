@@ -1,0 +1,1 @@
+- Searching in the Workers tab now finds tickets only, including tickets no session has worked on.

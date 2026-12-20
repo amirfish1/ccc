@@ -28537,7 +28537,8 @@
     if (ff('app_rail') && apps.length) _tabDefs.unshift(['launchpad', 'Launchpad', 0]);
     // The selected category narrows the rendered lane while navigation stays put.
     const _showTicketFilter = _ideaTicketsOn && (_ticketViewRetiredTab(_sidebarTab)
-      || (_ticketView && _sidebarTab === 'workers'));
+      || (_ticketView && _sidebarTab === 'workers'
+        && (typeof _ipSearchActive === 'undefined' || !_ipSearchActive)));
     const clientDestination = _sidebarLanes.hasClients && _sidebarTab === 'archived' && _arcEngineFilter === 'eve';
     const _activeTab = clientDestination ? 'clients' : _showTicketFilter ? (_ticketView ? 'workers' : 'alltickets') : _sidebarTab;
     const _selectedCategory = _sidebarTab === 'workers' ? 'alltickets' : _sidebarTab;
@@ -28627,7 +28628,8 @@
       // `||` fallback keeps the empty-state text when BOTH are empty while
       // still showing ready-to-merge rows when only In-progress is empty.
       : ((_readyToMergeHtml + _forceOpen(_inProgressHtml, 'conv-inprogress-section')) || _tabEmpty('in-progress sessions'));
-    const _canShowMoreRows = _sidebarRowsOmitted && (_ipSearchActive
+    const _ticketSearch = _ipSearchActive && _sidebarTab === 'workers';
+    const _canShowMoreRows = !_ticketSearch && _sidebarRowsOmitted && (_ipSearchActive
       || ['alltickets', 'ideas', 'smallbugs', 'coding', 'archived', 'inprogress'].includes(_sidebarTab)
       // Workers pages only when one of the owner's own tickets is waiting;
       // the worker fleet itself stays bounded, as it always was.
@@ -28635,7 +28637,7 @@
     // In Ticket view, Workers counts only what its button will bring in.
     const _moreRowsCount = (_ticketView && _sidebarTab === 'workers' && !_ipSearchActive)
       ? _sidebarBounded.omittedFirst : _sidebarRowsOmitted;
-    const _showMoreRowsHtml = (_canShowMoreRows || _sidebarLoadNotice)
+    const _showMoreRowsHtml = !_ticketSearch && (_canShowMoreRows || _sidebarLoadNotice)
       ? '<div class="archive-empty-state sidebar-pagination">'
         + (_canShowMoreRows ? '<button type="button" class="conv-window-btn" data-role="sidebar-show-more">Load more sessions</button>'
           + '<div>' + _moreRowsCount + ' more matching sessions.</div>' : '')
@@ -28643,22 +28645,23 @@
         + escapeHtml(_sidebarLoadNotice || 'Sessions inside collapsed groups stay grouped.') + '</div></div>'
       : '';
     const pageState = window.CCCPagedArchive?.pageState(_ipSearchValue.toLowerCase());
-    const archiveSearchStatus = _ipSearchActive && pagedArchive
+    const archiveSearchStatus = _ipSearchActive && !_ticketSearch && pagedArchive
       ? '<div class="sidebar-pagination" role="status">' + (pageState?.failed
         ? 'Archive search is unavailable.'
         : Number.isInteger(pageState?.total) ? pageState.total.toLocaleString() + ' archive field matches'
           : 'Searching archive…') + '</div>'
       : '';
-    const archivePageHtml = pageState && pageState.cursor !== null && !_canShowMoreRows
+    const archivePageHtml = !_ticketSearch && pageState && pageState.cursor !== null && !_canShowMoreRows
       && ['inprogress', 'coding', 'archived', 'workers', 'ideas', 'smallbugs', 'alltickets'].includes(_sidebarTab)
       ? '<div class="archive-empty-state sidebar-pagination"><button type="button" class="conv-window-btn" data-role="archive-next-page"'
         + (pageState.loading ? ' disabled' : '') + '>'
         + (pageState.failed ? 'Retry loading sessions' : pageState.loading ? 'Loading sessions…' : 'Load older sessions')
         + '</button></div>'
       : '';
-    const _searchRowsHtml = _idSearchRowsHtml + _repoSearchRowsHtml + _textSearchRowsHtml;
+    const _searchRowsHtml = _ticketSearch ? _workersTicketSearchHtml(_ipSearchValue)
+      : _idSearchRowsHtml + _repoSearchRowsHtml + _textSearchRowsHtml;
     const _sessionList = _ticketLifecycleView || ['workers', 'coding', 'archived'].includes(_sidebarTab);
-    const _machineChip = _sessionList
+    const _machineChip = _sessionList && !_ticketSearch
       ? '<button type="button" class="sidebar-engine-chip sidebar-machine-chip" aria-label="Show other machines">This machine only ×</button>'
       : '';
     const _clientRow = !_ipSearchActive && _sidebarTab === 'archived' && _sidebarLanes.hasClients
@@ -28685,6 +28688,12 @@
           .map(([key, label]) => '<button type="button" class="conv-window-btn" data-search-destination="'
             + key + '">' + escapeHtml(_destinationNames[key] || simpleLabel(label)) + '</button>').join('')
         + '</div>' : '';
+    const $search = document.getElementById('convSearch');
+    const _searchLabel = _sidebarTab === 'workers' ? 'Search tickets' : 'Search sessions';
+    if ($search && $search.getAttribute('aria-label') !== _searchLabel) {
+      $search.setAttribute('aria-label', _searchLabel);
+      $search.placeholder = _searchLabel + '…';
+    }
     const _clientTools = clientDestination && _clientRow
       ? '<div class="client-panel-tools">' + _clientRow.replace('Back to Other sessions', 'Other')
         + '<button type="button" class="sidebar-client-row" data-client-panel>Pipeline &amp; outbox</button></div>'
@@ -33055,6 +33064,65 @@
 
   // Shared conversation-views.js: _uxqSyncTicketMeta.
 
+  // Workers search finds tickets, not sessions. It reads the whole queue
+  // snapshot, so a ticket no session ever worked is found too.
+  const WORKERS_TICKET_SEARCH_LIMIT = 50;
+  function _workersTicketSearchItems(items, ownerTickets, query) {
+    const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const needle = words.join(' ');
+    const refs = new Set(items.map(_uxqItemRef));
+    const all = items.concat((ownerTickets || []).filter(t => t._ownerNode && !refs.has(_uxqItemRef(t))));
+    const hits = [];
+    for (const item of all) {
+      const ref = String(_uxqItemRef(item) || '');
+      const title = String(item.title || item.note || item.text || '').split('\n')[0];
+      const hay = [ref, item.title, item.note, item.text, item.project, item.claimed_by].join(' ').toLowerCase();
+      if (!ref || !words.every(word => hay.includes(word))) continue;
+      const low = ref.toLowerCase();
+      const rank = low === needle ? 0 : low.startsWith(needle) ? 1 : title.toLowerCase().includes(needle) ? 2 : 3;
+      const at = item.closed_at || item.updated_at || item.claimed_at || item.created_at || '';
+      hits.push({item, ref, title, rank, at, ms: Date.parse(at) || 0});
+    }
+    return hits.sort((a, b) => a.rank - b.rank || b.ms - a.ms);
+  }
+  function _workersTicketSearchHtml(query) {
+    if (!_uxqItemsLoaded) {
+      _fetchUxqItems(true).then(() => { if (_uxqItemsLoaded) _scheduleSidebarRender(); });
+      return '<div class="archive-empty-state" role="status">Loading tickets…</div>';
+    }
+    const hits = _workersTicketSearchItems(_uxqItemsCache.items, _workersOwnerTickets, query);
+    if (!hits.length) return '<div class="archive-empty-state" role="status">No matching tickets.</div>';
+    const rows = hits.slice(0, WORKERS_TICKET_SEARCH_LIMIT).map(({item, ref, title, at}) => {
+      const state = item.closed_at || item.status === 'closed' ? 'Closed'
+        : item.needs_input ? 'Needs you' : item.status === 'in_progress' ? 'In progress' : 'Open';
+      const meta = [state, at ? _uxqRelTime(at) : '', item._ownerNode ? item._ownerMachine || 'another machine' : '']
+        .filter(Boolean).join(' · ');
+      const inner = '<span class="wk-search-title"><b>' + escapeHtml(ref) + '</b> ' + escapeHtml(title) + '</span>'
+        + '<span class="wk-search-meta">' + escapeHtml(meta) + '</span>';
+      const remoteUrl = item._ownerNode && _workersRemoteTicketUrl(item);
+      return remoteUrl
+        ? '<a class="wk-search-row" href="' + escapeAttr(remoteUrl) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>'
+        : '<button type="button" class="wk-search-row" data-wk-search-ref="' + escapeAttr(ref) + '">' + inner + '</button>';
+    }).join('');
+    const count = hits.length > WORKERS_TICKET_SEARCH_LIMIT
+      ? 'First ' + WORKERS_TICKET_SEARCH_LIMIT + ' of ' + hits.length + ' tickets'
+      : hits.length + (hits.length === 1 ? ' ticket' : ' tickets');
+    return '<div class="wk-search-count" role="status">' + count + '</div>' + rows;
+  }
+  function _workersOpenSearchTicket(ref) {
+    const item = _uxqItemsCache.items.find(it => _uxqItemRef(it) === ref);
+    const sid = item && _workersTicketOpenSession(item, undefined);
+    if (sid) selectConversation(sid);
+    else if (item) _uxqPickerPickTicket(ref, item);
+    else _uxqOpenItemDetail(ref);
+  }
+  // Guarded: unit tests evaluate this stretch of the file without a page.
+  if (typeof document !== 'undefined') document.addEventListener('click', ev => {
+    const row = ev.target.closest && ev.target.closest('[data-wk-search-ref]');
+    if (!row) return;
+    ev.preventDefault();
+    _workersOpenSearchTicket(row.dataset.wkSearchRef);
+  });
   async function _fetchUxqItems(allowStale, force = false) {
     // Scope changes only filter this already-complete snapshot. Let that
     // interaction repaint immediately even when the normal TTL has elapsed;
