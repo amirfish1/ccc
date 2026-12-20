@@ -19165,10 +19165,22 @@ def _archive_serve_diff(prev, rows):
             "untracked": untracked, "identical": identical}
 
 
-def _archive_list_delta_state(key, rows, window, from_cache, *, capture_tickets=False):
+def _archive_list_delta_state(key, rows, window, from_cache, *, capture_tickets=False,
+                              steps=None):
     """Current delta token for a /list response, plus what a ?since= delta
     needs. None when this response can't be expressed as a delta (rows are
-    not the stored snapshot plus appended overlay rows)."""
+    not the stored snapshot plus appended overlay rows).
+
+    ``steps`` (dict): receives wall ms per input, for the boot list read's
+    diagnostics (CCC-964: this took 2.6 s at boot with 0.2 s of CPU)."""
+    mark = [time.perf_counter()]
+
+    def step(name):
+        if steps is not None:
+            now_pc = time.perf_counter()
+            steps[name] = round((now_pc - mark[0]) * 1000, 1)
+            mark[0] = now_pc
+
     with _archive_serve_lock:
         sc = _archive_serve_cache.get(key)
         if sc is None or not sc.get("track_since") or sc.get("row_rev") is None:
@@ -19176,6 +19188,7 @@ def _archive_list_delta_state(key, rows, window, from_cache, *, capture_tickets=
         base = sc.get("rows") or []
         ver, track_since, row_rev = sc.get("ver", 0), sc["track_since"], sc["row_rev"]
         sidebar_static = sc.get("sidebar_static")
+    step("serve_lock")
     rows = rows or []
     if len(rows) < len(base) or (rows is not base and any(a is not b for a, b in zip(rows, base))):
         return None
@@ -19184,6 +19197,7 @@ def _archive_list_delta_state(key, rows, window, from_cache, *, capture_tickets=
         resumes = _load_usage_limit_resumes()
     except Exception:
         resumes = None
+    step("resumes")
     ticket_state = None
     try:
         if capture_tickets and _idea_tickets._enabled():
@@ -19193,13 +19207,17 @@ def _archive_list_delta_state(key, rows, window, from_cache, *, capture_tickets=
             ideas = _idea_tickets.idea_ticket_rows_map()
     except Exception:
         ideas = None
+    step("ideas")
     # Inputs of the row projection that are not part of the row itself.
     # Overlay rows stay out: every delta resends them whole.
     row_overlays = _archive_list_row_overlays()
+    step("row_overlays")
     from ccc_server import continuation_topics
     topic_revision = continuation_topics.revision()
     topic_tag, topic_candidates = continuation_topics.sidebar_delta_candidates(topic_revision)
+    step("topics")
     graph_revision = _session_graph.projection_revision()
+    step("graph")
     # Ticket updates run on every projection replay. They still invalidate
     # HTTP bodies/delta tokens, without reprojecting unchanged archive rows.
     # Join the shared pieces of the original JSON arrays around the idea
@@ -19220,9 +19238,11 @@ def _archive_list_delta_state(key, rows, window, from_cache, *, capture_tickets=
     projection_hash.update(topic_tag_json)
     ctx = response_hash.hexdigest()[:12]
     projection_ctx = projection_hash.hexdigest()[:12]
+    step("hash")
     _archive_delta_ctx_remember(
         ctx, key, window, resumes_json, ideas_json, overlays_json,
         topic_revision, topic_candidates, topic_tag)
+    step("ctx_remember")
     ovl = hashlib.sha1(encode(extra).encode()).hexdigest()[:8] if extra else "0"
     return {
         "token": f"{_ARCHIVE_DELTA_NONCE}.{ver}.{ctx}.{ovl}",
@@ -23199,12 +23219,18 @@ def _archive_list_initial_encoded(cache_key, rows, window, from_cache, body_ver,
     if not body_ver:
         return None
     delta_wall = time.perf_counter()
+    delta_steps = {}
     try:
-        delta = _archive_list_delta_state(cache_key, rows, window, from_cache)
+        delta = _archive_list_delta_state(cache_key, rows, window, from_cache,
+                                          steps=delta_steps)
     except Exception:
         delta = None
     if diagnostics is not None:
         diagnostics["delta_ms"] = round((time.perf_counter() - delta_wall) * 1000, 1)
+        # Only the slow steps, so a normal read adds no fields (CCC-964).
+        slow = {k: v for k, v in delta_steps.items() if v >= 50}
+        if slow:
+            diagnostics["delta_steps"] = slow
     if delta is None:
         return None
     selection_version = (cache_key, body_ver) if window == "7d" else body_ver
