@@ -209,28 +209,21 @@ def worktree(destination, ref):
         raise ValueError(f"backfill workspace does not match {ref}: {destination}")
 
 
-def remove_completed_build(build, versioned_name):
-    # Publication is committed. Remove only the files this disposable build generated.
-    expected = {
-        " M docs/appcast.xml",
-        "?? backfill-ready.json",
-        "?? ccc.dmg",
-        f"?? {versioned_name}",
-        f"!! {versioned_name}",
-    }
+def remove_generated_build(build, expected_changes):
+    # Keep the worktree if it holds anything outside this stage's disposable outputs.
     try:
         status = subprocess.check_output(
             ["git", "status", "--porcelain=v1", "-z", "--no-renames",
              "--untracked-files=all", "--ignored=matching"], cwd=build, text=True,
         )
         changes = set(status.rstrip("\0").split("\0")) - {""}
-        if not changes.issubset(expected) or run("git", "branch", "--show-current", cwd=build):
+        if not changes.issubset(expected_changes) or run("git", "branch", "--show-current", cwd=build):
             print(f"BACKFILL: preserving {build} because it contains unexpected work",
                   file=sys.stderr, flush=True)
             return
         run("git", "worktree", "remove", "--force", build)
     except (OSError, subprocess.CalledProcessError) as exc:
-        print(f"BACKFILL: could not remove completed build {build}: {exc}",
+        print(f"BACKFILL: could not remove build worktree {build}: {exc}",
               file=sys.stderr, flush=True)
 
 
@@ -242,11 +235,13 @@ def publish(tag, directory, dry=False):
         raise ValueError("DMG backfill requires the signing Mac (macOS)")
     with lock(directory / "dmg-publish.lock"):
         run("git", "fetch", "origin", "main", f"refs/tags/{tag}:refs/tags/{tag}")
-        # Workspaces survive failures, so uploads never force a different rebuild.
+        # Keep reusable workspaces across publication failures.
         build = directory / "dmg-builds" / tag
         build.parent.mkdir(parents=True, exist_ok=True)
         worktree(build, tag)
         name = f"ccc-{tag}.dmg"
+        dmg_changes = {f"?? {name}", f"!! {name}"}
+        completed_changes = dmg_changes | {" M docs/appcast.xml", "?? backfill-ready.json", "?? ccc.dmg"}
         dmg = build / name
         ready = build / "backfill-ready.json"
         existing = assets(tag)
@@ -260,7 +255,12 @@ def publish(tag, directory, dry=False):
             # A failed build can leave a partial DMG. Only a validated build is reusable.
             if dmg.exists():
                 dmg.unlink()
-            build_dmg(build, tag, directory)
+            try:
+                build_dmg(build, tag, directory)
+            except subprocess.CalledProcessError:
+                # The retry rebuilds these bytes. Keep the diagnostic outside the worktree.
+                remove_generated_build(build, dmg_changes)
+                raise
         else:
             # Re-sign the actual published/cached bytes, without rebuilding them.
             print(run("bash", "scripts/release-dmg.sh", tag[1:], cwd=build,
@@ -279,7 +279,7 @@ def publish(tag, directory, dry=False):
                 remote_item = item_for(run("git", "show", "origin/main:docs/appcast.xml"), tag)
                 if (sha256(Path(temp) / "ccc.dmg") == sha256(dmg) and remote_item is not None
                         and remote_item.find("enclosure").attrib == enclosure.attrib):
-                    remove_completed_build(build, name)
+                    remove_generated_build(build, completed_changes)
                     print(f"BACKFILL: {tag} already complete; refusing duplicate publication", flush=True)
                     return
         if name not in existing:
@@ -318,7 +318,7 @@ def publish(tag, directory, dry=False):
                 # Never force-clean a publication checkout.
                 if run("git", "status", "--porcelain", cwd=checkout) == "":
                     run("git", "worktree", "remove", checkout)
-        remove_completed_build(build, name)
+        remove_generated_build(build, completed_changes)
         print(f"BACKFILL: verified signed assets and remote appcast for {tag}", flush=True)
 
 

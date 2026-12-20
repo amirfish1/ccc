@@ -196,7 +196,7 @@ PY
     cmd("git", "add", "docs/appcast.xml", "docs/index.html", cwd=repo)
     cmd("git", "commit", "-m", "test: newer release", cwd=repo)
     cmd("git", "remote", "add", "origin", str(remote), cwd=repo)
-    cmd("git", "push", "origin", "main", "--tags", cwd=repo)
+    cmd("git", "push", "--set-upstream", "origin", "main", "--tags", cwd=repo)
     monkeypatch.setattr(backfill, "ROOT", repo)
     monkeypatch.setattr(backfill, "sys", types.SimpleNamespace(platform="darwin", stderr=sys.stderr))
     return directory, repo, remote, assets, calls
@@ -271,13 +271,14 @@ def test_push_failure_retries_without_rebuilding(publication):
 
 
 def test_failed_signing_build_is_not_reused_or_published(publication, capsys, monkeypatch):
-    directory, _, _, assets, _ = publication
+    directory, repo, _, assets, _ = publication
     monkeypatch.setattr(backfill.sys, "stderr", sys.stderr)
     (directory / "fail-build-once").touch()
     with pytest.raises(subprocess.CalledProcessError):
         backfill.publish("v1.0.0", directory)
     assert list(assets.iterdir()) == []
-    assert not (directory / "dmg-builds/v1.0.0/backfill-ready.json").exists()
+    assert not (directory / "dmg-builds/v1.0.0").exists()
+    assert cmd("bash", str(ROOT / "scripts/repo-clean-check.sh"), str(repo), cwd=repo) == ""
     receipt = directory / "dmg-notary-failures/v1.0.0.json"
     assert json.loads(receipt.read_text()) == {
         "tag": "v1.0.0",
@@ -292,6 +293,21 @@ def test_failed_signing_build_is_not_reused_or_published(publication, capsys, mo
     backfill.publish("v1.0.0", directory)
     assert (assets / "ccc-v1.0.0.dmg").read_bytes() == b"test-dmg"
     assert receipt.is_file()
+
+
+def test_failed_build_preserves_unexpected_worktree_files(publication):
+    directory, repo, _, assets, _ = publication
+    build = directory / "dmg-builds/v1.0.0"
+    cmd("git", "worktree", "add", "--detach", str(build), "v1.0.0", cwd=repo)
+    notes = build / "notes.txt"
+    notes.write_text("preserve this")
+    (directory / "fail-build-once").touch()
+
+    with pytest.raises(subprocess.CalledProcessError):
+        backfill.publish("v1.0.0", directory)
+
+    assert notes.read_text() == "preserve this"
+    assert not list(assets.iterdir())
 
 
 def test_lost_local_cache_recovers_immutable_uploaded_bytes(publication):
