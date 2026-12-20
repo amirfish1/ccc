@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CCC: Metrics</title>
+<script>
+  // Same theme preference as the dashboard (localStorage ccc-theme).
+  (function () {
+    var root = document.documentElement;
+    var mq = window.matchMedia('(prefers-color-scheme: light)');
+    function apply() {
+      var pref = null;
+      try { pref = localStorage.getItem('ccc-theme'); } catch (e) {}
+      var light = pref === 'light' || (pref === 'system' && mq.matches);
+      root.dataset.theme = light ? 'light' : 'dark';
+    }
+    apply();
+    mq.addEventListener('change', apply);
+    window.addEventListener('storage', function (e) { if (e.key === 'ccc-theme' || e.key === null) apply(); });
+  })();
+</script>
+<script src="/static/app-rail.js" defer></script>
+<script src="/static/metrics.js" defer></script>
+<style>
+  :root {
+    --bg: #0b0d11; --surface: #12161f; --border: rgba(110, 118, 129, 0.35);
+    --text: #e6edf3; --muted: #8b949e; --accent: #39d2c0;
+    --c1: #47a6ff; --c2: #39d2c0; --c3: #ab7dff; --c4: #e3b341; --c5: #f85149; --c6: #8b949e;
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f8fa; --surface: #ffffff; --border: rgba(31, 35, 40, 0.15);
+    --text: #1f2328; --muted: #59636e; --accent: #0a8f80;
+    --c1: #0969da; --c2: #0a8f80; --c3: #8250df; --c4: #9a6700; --c5: #cf222e; --c6: #6e7781;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 var(--font-ui); background: var(--bg); color: var(--text); }
+  main { max-width: 1180px; margin: 0 auto; padding: 14px 16px 40px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
+  h1 { font-size: 17px; margin: 0 6px 0 0; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .seg button { border: 0; background: transparent; color: var(--muted); padding: 4px 10px; font: inherit; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); font-weight: 600; }
+  select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+  .hosts { color: var(--muted); font-size: 12px; }
+  .hosts .bad { color: var(--c5); }
+  .now { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+  .stat b { font: 600 18px/1.2 var(--font-mono); display: block; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(520px, 1fr)); gap: 12px; }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+  h2 { font-size: 13px; margin: 0 0 2px; }
+  .sub { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--muted); font: 10px var(--font-ui); }
+  svg .grid-line { stroke: var(--border); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  td { font-family: var(--font-mono); }
+  td:first-child { font-family: var(--font-ui); }
+  .wide { grid-column: 1 / -1; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 14px; }
+  .empty { color: var(--muted); padding: 20px 0; text-align: center; }
+  #tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; display: none; z-index: 5; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Metrics</h1>
+    <div class="seg" id="bucketSeg" role="group" aria-label="Bucket size">
+      <button type="button" data-bucket="hour">Hourly</button>
+      <button type="button" data-bucket="day">Daily</button>
+    </div>
+    <select id="rangeSel" aria-label="Time range"></select>
+    <select id="hostSel" aria-label="Machine"><option value="all">All machines</option></select>
+    <select id="queueSel" aria-label="Queue"><option value="">All queues</option></select>
+    <span class="hosts" id="hosts"></span>
+  </header>
+  <div class="now" id="now"></div>
+  <div class="grid" id="grid"><div class="empty wide">Loading…</div></div>
+  <p class="note" id="note"></p>
+</main>
+<div id="tip"></div>
+<script src="/static/app-kit.js" data-app="metrics" data-layout="drawer" defer></script>
+</body>
+</html>

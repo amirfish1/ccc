@@ -153,6 +153,7 @@ from ccc_server import slow_request_stacks as _slow_request_stacks
 from ccc_server import conv_reader as _conv_reader
 from ccc_server import ephemeral_idle as _ephemeral_idle
 from ccc_server import swr_cache as _swr
+from ccc_server import ticket_metrics as _ticket_metrics
 from ccc_server import memory_release as _memory_release
 from ccc_server import cgroup_pressure as _cgroup_pressure
 from ccc_server.conversation_assets import BUNDLE_PATHS
@@ -29656,6 +29657,26 @@ def _apps_focus_state(apps=None):
     return _app_share.focus_state(cfg, apps if apps is not None else _resolve_apps())
 
 
+def _ticket_metrics_payload(bucket, days, queue, scope, tz_name):
+    """/api/metrics/tickets body: this node's series plus, for scope=all or a
+    named host, each paired peer's own local series (CCC-970)."""
+    import federation
+    from ccc_server import memory_fanout
+    ident = federation.node_identity()
+    me = {"node_id": ident.get("node_id") or "",
+          "name": ident.get("display_name") or "this machine"}
+
+    def fan(args):
+        return memory_fanout.fan_out("metrics_tickets", args, deadline_s=12.0)
+
+    try:
+        return _ticket_metrics.metrics(
+            bucket, days, queue, scope, tz_name,
+            fan_out=None if scope == "local" else fan, self_node=me), 200
+    except Exception as e:  # never take the page down with a bad row
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}, 500
+
+
 def _resolve_apps(include_disabled=False, only_id=None):
     """The ordered app list behind /api/apps and the rail.
 
@@ -29698,6 +29719,11 @@ def _resolve_apps(include_disabled=False, only_id=None):
     # switchable from the Applications page like the other satellites.
     apps.append({"id": "pipeline-canvas", "label": "Canvas",
                  "icon": "\N{BLACK FOUR POINTED STAR}", "url": "/canvas.html",
+                 "builtin": False})
+    # Metrics: hourly/daily ticket flow, Needs-you backlog and Decision Desk
+    # automation across this machine and its peers (CCC-970).
+    apps.append({"id": "metrics", "label": "Metrics",
+                 "icon": "\N{CHART WITH UPWARDS TREND}", "url": "/metrics",
                  "builtin": False})
     apps.append({"id": "allowances", "label": "Allowances", "icon": "◷",
                  "url": "/view/allowances", "builtin": False})
@@ -39447,6 +39473,32 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             )
             self.send_json(payload, status)
             return
+        elif path == "/api/metrics/tickets":
+            # CCC-970: hourly/daily ticket, Needs-you and Decision Desk history
+            # (ccc_server/ticket_metrics.py). ?bucket=hour|day&days=N&queue=Q
+            # &scope=all|local|<host>&tz=Area/City; &refresh=1 rebuilds now.
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            def _q(name, default=""):
+                return (qs.get(name, [default])[0] or default).strip()
+
+            m_bucket = _q("bucket", "day")
+            try:
+                m_days = int(_q("days", "0")) or None
+            except ValueError:
+                m_days = None
+            m_queue = _q("queue")[:80]
+            m_scope = _q("scope", "all")[:120]
+            m_tz = _q("tz", _ticket_metrics.DEFAULT_TZ)[:64]
+            m_raw = _q("raw") == "1"
+            m_force = _q("refresh").lower() in ("1", "true", "yes")
+            payload, status = _swr.cached(
+                ("metrics-tickets", m_bucket, m_days, m_queue, m_scope, m_tz),
+                lambda: _ticket_metrics_payload(m_bucket, m_days, m_queue, m_scope, m_tz),
+                fresh_s=60.0, max_stale_s=3600.0, bypass=m_force,
+            )
+            self.send_json(payload if m_raw else _ticket_metrics.public(payload), status)
+            return
         elif path == "/api/savings":
             # Savings engine: API-priced value of agent work vs plan cost and
             # free-router $0 savings. ?range=today|week|month|all, &refresh=1.
@@ -40943,6 +40995,24 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 body = (STATIC_DIR / "spawn-ledger.html").read_bytes()
             except OSError as e:
                 self.send_json({"error": "spawn-ledger.html missing", "detail": str(e)}, 500)
+                return
+            body, enc = self._maybe_gzip(body, "text/html; charset=utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, must-revalidate")
+            self.send_header("Content-Length", str(len(body)))
+            if enc:
+                self.send_header("Content-Encoding", enc)
+                self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            self.wfile.write(body)
+        elif path in ("/metrics", "/metrics.html"):
+            # Standalone ticket and Decision Desk history page (CCC-970).
+            # Self-contained, no app.js/app.css, like /savings.
+            try:
+                body = (STATIC_DIR / "metrics.html").read_bytes()
+            except OSError as e:
+                self.send_json({"error": "metrics.html missing", "detail": str(e)}, 500)
                 return
             body, enc = self._maybe_gzip(body, "text/html; charset=utf-8")
             self.send_response(200)
@@ -56517,6 +56587,8 @@ def main():
     # Managed installs on the release channel auto-update while idle by default.
     # Set CCC_AUTO_UPDATE=0 to opt out.
     _start_auto_update_thread()
+    # CCC-970: one backlog snapshot per hour for the Metrics page.
+    _ticket_metrics.start_snapshot_thread()
     # Perf-event breach-pattern self-filer — checks the last 24h of
     # archive_load/conv_open beacons every CCC_PERF_TICKET_CHECK_INTERVAL_S
     # (default 900s) and self-files a WatchTower CCC bug ticket on a real

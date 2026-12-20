@@ -541,6 +541,8 @@ _FEDERATION_ROUTE_ACTIONS = {
     "memory_brief": ("GET", "/api/memory/brief", False),
     "memory_file_history": ("GET", "/api/memory/file-history", False),
     "memory_decisions": ("GET", "/api/memory/decisions", False),
+    # Ticket / Decision Desk history (CCC-970): this node's own series only.
+    "metrics_tickets": ("GET", "/api/metrics/tickets", False),
 }
 
 _MEMORY_ROUTE_ACTIONS = frozenset(
@@ -746,6 +748,14 @@ def _federation_execute_route(envelope, peer=None):
                 {key: row[key] for key in _OWNER_WAIT_PEER_FIELDS if key in row}
                 for row in result.get("items", [])
             ]}
+        return {"ok": True, "result": result}, 200
+    if action == "metrics_tickets":
+        # Always this node's local answer: a peer must never fan out again.
+        query = {"scope": "local", "raw": "1"}
+        for key in ("bucket", "days", "queue", "tz"):
+            if isinstance(args.get(key), (str, int)) and not isinstance(args.get(key), bool):
+                query[key] = str(args[key])[:80]
+        result = _federation_self_api(method, api_path, query=query, timeout=30.0)
         return {"ok": True, "result": result}, 200
     req_id = str(args.get("idempotency_key") or (args["attr"].get("message_id") if isinstance(args.get("attr"), dict) else "") or envelope.get("req_id") or "")
     if action in ("inject", "ask") and isinstance(args.get("attr"), dict):
