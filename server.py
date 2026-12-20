@@ -17367,6 +17367,17 @@ def _preload_archive_response_cache():
           f"{(time.perf_counter() - t0) * 1000:.0f} ms (cpu {(time.thread_time() - c0) * 1000:.0f} ms)")
 
 
+def _start_boot_store_prefetch():
+    """CCC-965: read cold boot stores front to back ahead of their scattered loads."""
+    from ccc_server import archive_store, boot_prefetch, conv_meta_store
+    try:
+        archive_db = archive_store.database_path(_ARCHIVE_RESPONSE_CACHE_FILE)
+        meta_db = conv_meta_store.database_path(_CONV_META_CACHE_FILE)
+        boot_prefetch.start([archive_db, Path(f"{archive_db}-wal"), meta_db, Path(f"{meta_db}-wal")])
+    except Exception as exc:  # Best effort: the loads read on demand anyway.
+        print(f"  [boot-prefetch] not started: {type(exc).__name__}: {exc}")
+
+
 def _compact_conv_meta_store():
     """CCC-962: shrink stored prompt text so the next boot decodes less."""
     from ccc_server import conv_meta_store
@@ -17379,6 +17390,18 @@ def _compact_conv_meta_store():
         return
     if n:
         print(f"  [conv-meta-cache] compacted {n} rows in {time.perf_counter() - t0:.1f}s")
+    # CCC-965: compaction frees pages but leaves live rows scattered through
+    # the file; a cold boot load then pays one disk read per page.
+    from ccc_server import boot_prefetch
+    t0 = time.perf_counter()
+    try:
+        done = conv_meta_store.vacuum_if_sparse(_CONV_META_CACHE_FILE, warm=boot_prefetch.read_sequential)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"  [conv-meta-cache] vacuum deferred: {exc}")
+        return
+    if done:
+        print(f"  [conv-meta-cache] vacuumed {done[0] / 1e6:.0f} -> {done[1] / 1e6:.0f} MB "
+              f"in {time.perf_counter() - t0:.1f}s")
 
 
 def _preload_list_overlay_inputs():
@@ -56120,6 +56143,7 @@ def main():
     _raise_open_file_limit()
     _memory_release.start()
     migrate_state_dir()
+    _start_boot_store_prefetch()
     _preload_archive_response_cache()
     _preload_list_overlay_inputs()
     _boot_mark("preloads")
