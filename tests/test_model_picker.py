@@ -92,6 +92,44 @@ class TestModelPickerContracts(unittest.TestCase):
         self.assertEqual(server._antigravity_model_settings_label("gemini-4-neon"),
                          "Gemini 4 Neon (High)")
 
+    def test_gemini_helium_is_available_across_antigravity_surfaces(self):
+        app_js = dashboard_source(APP_JS)
+        for slug_suffix, level in (
+            ("high", "High"),
+            ("xhigh", "Extra High"),
+            ("extra-high", "Extra High"),
+            ("medium", "Medium"),
+            ("low", "Low"),
+        ):
+            label = f"Gemini Helium ({level})"
+            self.assertIn(label, server._ENGINE_KNOWN_MODELS["antigravity"])
+            self.assertEqual(
+                server._antigravity_model_settings_label(f"gemini-helium-{slug_suffix}"),
+                label,
+            )
+            self.assertEqual(
+                server._antigravity_model_settings_label(f"gemini-4-helium-{slug_suffix}"),
+                label,
+            )
+            self.assertEqual(server._antigravity_model_settings_label(label), label)
+            self.assertEqual(
+                server._antigravity_model_settings_label(f"Gemini 4 Helium ({level})"),
+                label,
+            )
+            self.assertIn(f"{{ id: '{label}', label: '{label}' }}", app_js)
+        self.assertEqual(
+            server._antigravity_model_settings_label("Gemini Helium (XHigh)"),
+            "Gemini Helium (Extra High)",
+        )
+        self.assertEqual(
+            server._antigravity_model_settings_label("Gemini 4 Helium (XHigh)"),
+            "Gemini Helium (Extra High)",
+        )
+        self.assertEqual(server._antigravity_model_settings_label("gemini-helium"),
+                         "Gemini Helium (High)")
+        self.assertEqual(server._antigravity_model_settings_label("gemini-4-helium"),
+                         "Gemini Helium (High)")
+
     def test_gemini_4_hydrogen_is_available_across_antigravity_surfaces(self):
         app_js = dashboard_source(APP_JS)
         for level in ("High", "Medium", "Low"):
@@ -132,16 +170,20 @@ class TestModelPickerContracts(unittest.TestCase):
                              f"Gemini 4 {family} (High)")
         self.assertEqual(server._antigravity_model_settings_label("Gemini 3.7 Flash (XHigh)"),
                          "Gemini 3.7 Flash (High)")
-        # Models whose agy ladder really has xhigh keep it.
+        # Models whose agy ladder really has xhigh keep it (agy --settings uses
+        # "(Extra High)" for Helium's xhigh variant).
         self.assertEqual(server._antigravity_model_settings_label("Gemini 4 Neon (XHigh)"),
                          "Gemini 4 Neon (XHigh)")
         self.assertEqual(server._antigravity_model_settings_label("Gemini Helium (XHigh)"),
-                         "Gemini Helium (XHigh)")
+                         "Gemini Helium (Extra High)")
+        self.assertEqual(server._antigravity_model_settings_label("Gemini Helium (Extra High)"),
+                         "Gemini Helium (Extra High)")
         # Old picks and catalog snapshots holding the bad label are dropped.
         self.assertTrue(server._retired_picker_model("Gemini 4 Hydrogen (XHigh)"))
         self.assertTrue(server._retired_picker_model("gemini-hydrogen-extra-high"))
         self.assertFalse(server._retired_picker_model("Gemini 4 Hydrogen (High)"))
         self.assertFalse(server._retired_picker_model("Gemini 4 Neon (XHigh)"))
+        self.assertFalse(server._retired_picker_model("Gemini Helium (Extra High)"))
         for entry in server._ENGINE_KNOWN_MODELS["antigravity"]:
             if "XHigh" in entry:
                 self.assertTrue(entry.startswith("Gemini 4 Neon"), entry)
