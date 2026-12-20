@@ -1,0 +1,1 @@
+- A dashboard restart no longer waits up to 30 s for its saved session stores when the system has dropped them from memory: cold stores are now read in one pass ahead of loading, and the metadata store is compacted on disk (512 MB to 155 MB).

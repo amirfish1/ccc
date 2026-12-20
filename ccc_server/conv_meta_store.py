@@ -136,6 +136,40 @@ def compact_stored(legacy, version, *, batch=200, min_chars=None, pause=None):
                 pause()
 
 
+# CCC-965: the CCC-962 compaction left 350 MB of free pages in a 512 MB
+# file, and the live rows scattered through them. A cold boot load then
+# took 23.7 s (73k scattered page reads); after VACUUM, 1.3 s.
+VACUUM_MIN_FREE_SHARE = 0.5
+VACUUM_MIN_FREE_BYTES = 32 << 20
+
+
+def vacuum_if_sparse(legacy, *, warm=None, timeout=1):
+    """VACUUM the store when most of the file is free pages.
+
+    Returns (before_bytes, after_bytes) when it ran, else None. ``warm`` is
+    called with the database path first: reading the file sequentially makes
+    VACUUM take ~2 s instead of ~24 s of scattered cold reads, and that is
+    how long it holds the write lock. Saves that meet the lock keep their
+    paths dirty and retry. Raises sqlite3.OperationalError if busy.
+    """
+    database = database_path(legacy)
+    if not database.exists():
+        return None
+    with closing(sqlite3.connect(database, timeout=timeout)) as conn:
+        page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+        pages = conn.execute("PRAGMA page_count").fetchone()[0]
+        free = conn.execute("PRAGMA freelist_count").fetchone()[0]
+        if not pages or free / pages < VACUUM_MIN_FREE_SHARE or free * page_size < VACUUM_MIN_FREE_BYTES:
+            return None
+        before = pages * page_size
+        if warm is not None:
+            warm(database)
+        conn.execute("VACUUM")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        after = conn.execute("PRAGMA page_count").fetchone()[0] * page_size
+    return before, after
+
+
 def get(conn, version, transcript_path):
     found = conn.execute("SELECT body FROM metadata WHERE version=? AND path=?",
                          (version, transcript_path)).fetchone()
