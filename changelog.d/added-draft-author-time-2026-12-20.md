@@ -1,0 +1,1 @@
+- Waiting client drafts now show who wrote them and when they arrived ("Drafted by Becky · ticket update · Dec 19, 6:00 PM PST").

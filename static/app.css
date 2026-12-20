@@ -38273,6 +38273,7 @@ body:not(.ccc-hide-other-machines) .sidebar-machine-chip { display: none; }
 .ccs-drafts .ccs-send:disabled { opacity: .6; cursor: default; }
 .ccs-drafts .ccs-draft { margin: 10px 0; padding-top: 10px; border-top: 1px solid var(--border); }
 .ccs-drafts textarea.ccs-body { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; line-height: 1.45; }
+.ccs-drafts .ccs-meta { margin: 0 0 8px; font-size: .85em; color: var(--text-muted); }
 .ccs-drafts .ccs-media { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .ccs-drafts .ccs-media a { padding: 0; }
 .ccs-drafts .ccs-media img { height: 84px; border: 1px solid var(--border); border-radius: 6px; display: block; }

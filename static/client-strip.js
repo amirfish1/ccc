@@ -76,10 +76,25 @@
       : '<span class="ccs-file">' + esc(m.name) + '</span>').join('') + '</div>';
   }
 
+  // Who wrote a waiting message and when it reached the inbox. The service
+  // reports the producer id (eve-pilot:deliver); Eve speaks as Becky.
+  const AUTHORS = { 'eve-pilot:deliver': 'Becky · ticket update', 'eve-pilot:reply': 'Becky · chat reply',
+    'eve-pilot:worker-update': 'Becky · worker update' };
+  function draftMeta(d) {
+    const by = String(d.drafted_by || (d.source !== 'client-comms-gate' && d.source) || '');
+    const at = Number(d.created) > 0 ? new Date(Number(d.created) * 1000) : null;
+    const when = at && !isNaN(at) ? at.toLocaleString(undefined, { month: 'short', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : '';
+    if (!by && !when) return '';
+    const who = by ? (AUTHORS[by] || (/^eve-pilot:/.test(by) ? 'Becky · ' + by.slice(10) : by)) : '';
+    return '<div class="ccs-meta"' + (by ? ' title="' + esc(by) + '"' : '') + '>' +
+      (who ? 'Drafted by ' + esc(who) : 'Drafted') + (when ? ' · <time datetime="' + esc(at.toISOString()) + '">' + esc(when) + '</time>' : '') + '</div>';
+  }
+
   function draftOne(d) {
     const shas = (d.media || []).map(m => m.sha256).join(',');
     return '<div class="ccs-draft" data-id="' + esc(d.id) + '" data-rev="' + esc(d.revision) + '" data-media="' + esc(shas) + '">' +
-      mediaMarkup(d) +
+      draftMeta(d) + mediaMarkup(d) +
       '<textarea class="ccs-body" aria-label="Message" rows="' + (shas && !d.text ? 1 : 3) + '"' +
       (shas ? ' placeholder="Caption (optional)"' : '') + '>' + esc(d.text) + '</textarea>' +
       '<p class="ccs-error" role="alert" hidden></p>' +

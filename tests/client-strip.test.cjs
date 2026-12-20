@@ -110,3 +110,15 @@ test('drafts render no hints, labels, scores or links out, whatever state the ba
 test('the strip no longer groups drafts itself or links to a separate inbox', () => {
   assert.doesNotMatch(code, /groupDrafts|ATTACH_ONLY|attachment only|Details|client-inbox\/|view\/client/);
 });
+
+test('each draft says who wrote it and when it reached the inbox', () => {
+  const html = load()._draftMarkup({ client: { client: 'demo' } }, [
+    { id: 5, revision: 1, text: 'Hi', created: 1797696019, drafted_by: 'eve-pilot:deliver', source: 'client-comms-gate' },
+    { id: 6, revision: 1, text: 'Yo', created: 1797696019, source: 'client-comms-gate' },
+    { id: 7, revision: 1, text: 'Hey', created: 1797696019, drafted_by: 'ops-1798-proof' },
+  ]);
+  assert.match(html, /class="ccs-meta" title="eve-pilot:deliver">Drafted by Becky · ticket update · <time datetime="2026-12-19T[0-9:.]+Z">/);
+  assert.match(html, /<div class="ccs-meta">Drafted · <time/);
+  assert.match(html, /Drafted by ops-1798-proof · <time/);
+  assert.doesNotMatch(html, /client-comms-gate/);
+});
