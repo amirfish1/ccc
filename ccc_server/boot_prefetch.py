@@ -11,12 +11,14 @@ front to back runs at disk speed (~300 MB/s here), so a thread that does
 that ahead of the loads brought the cold total from 30.5 s to 4.9 s.
 ``posix_fadvise(WILLNEED)`` had no measurable effect, so this reads.
 
-A residency probe (``preadv`` with ``RWF_NOWAIT`` on a few random pages)
+A residency probe (``preadv2`` with ``RWF_NOWAIT`` on a few random pages)
 skips files that are already cached, so a warm restart does no extra work.
 """
 
+import errno
 import os
 import random
+import sys
 import threading
 import time
 
@@ -27,15 +29,80 @@ CHUNK = 1 << 20
 _PAGE = 4096
 
 
+_RWF_NOWAIT_LINUX = 8
+_libc_preadv2 = False  # False: not looked up yet; None: unavailable.
+
+
+def _ctypes_preadv2():
+    """glibc preadv2 for Python builds whose os.preadv rejects flags (CCC-965)."""
+    global _libc_preadv2
+    if _libc_preadv2 is False:
+        _libc_preadv2 = None
+        if sys.platform.startswith("linux"):
+            try:
+                import ctypes
+
+                class _IOVec(ctypes.Structure):
+                    _fields_ = [("base", ctypes.c_void_p), ("len", ctypes.c_size_t)]
+
+                fn = ctypes.CDLL(None, use_errno=True).preadv2
+                fn.argtypes = [ctypes.c_int, ctypes.POINTER(_IOVec), ctypes.c_int,
+                               ctypes.c_longlong, ctypes.c_int]
+                fn.restype = ctypes.c_ssize_t
+
+                def call(fd, buf, offset):
+                    view = (ctypes.c_char * len(buf)).from_buffer(buf)
+                    vec = _IOVec(ctypes.addressof(view), len(buf))
+                    n = fn(fd, ctypes.byref(vec), 1, offset, _RWF_NOWAIT_LINUX)
+                    del view
+                    if n < 0:
+                        err = ctypes.get_errno()
+                        raise OSError(err, os.strerror(err))
+                    return n
+
+                _libc_preadv2 = call
+            except (AttributeError, OSError, ImportError):
+                _libc_preadv2 = None
+    return _libc_preadv2
+
+
+def nowait_read(fd, buf, offset):
+    """Read into bytearray ``buf`` only from the page cache.
+
+    Returns the byte count, raises BlockingIOError when the data is not
+    cached, or returns None when this platform has no non-blocking read.
+    """
+    flag = getattr(os, "RWF_NOWAIT", None)
+    if flag is not None and hasattr(os, "preadv"):
+        try:
+            return os.preadv(fd, [buf], offset, flag)
+        except NotImplementedError:
+            pass  # Built without preadv2: try libc directly.
+        except BlockingIOError:
+            raise
+        except OSError as exc:
+            if exc.errno not in (errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise
+            return None
+    call = _ctypes_preadv2()
+    if call is None:
+        return None
+    try:
+        return call(fd, buf, offset)
+    except OSError as exc:
+        if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+            raise BlockingIOError(exc.errno, exc.strerror) from None
+        if exc.errno in (errno.EINVAL, errno.EOPNOTSUPP, errno.ENOSYS):
+            return None
+        raise
+
+
 def cold_share(path, pages=PROBE_PAGES):
     """Share of ``pages`` random pages of ``path`` not in the page cache.
 
-    Returns None when the probe is unsupported (no RWF_NOWAIT) or the file
-    is missing or empty.
+    Returns None when the probe is unsupported (no non-blocking read) or
+    the file is missing or empty.
     """
-    flag = getattr(os, "RWF_NOWAIT", None)
-    if flag is None or not hasattr(os, "preadv"):
-        return None
     try:
         fd = os.open(path, os.O_RDONLY)
     except OSError:
@@ -50,11 +117,12 @@ def cold_share(path, pages=PROBE_PAGES):
         missing = 0
         for _ in range(pages):
             try:
-                os.preadv(fd, [buf], rnd.randint(0, last) * _PAGE, flag)
+                if nowait_read(fd, buf, rnd.randint(0, last) * _PAGE) is None:
+                    return None
             except BlockingIOError:
                 missing += 1
             except OSError:
-                return None  # Filesystem without NOWAIT reads.
+                return None
         return missing / pages
     finally:
         os.close(fd)
@@ -67,7 +135,7 @@ def read_sequential(path):
     that is already cached is skipped: a non-blocking read of it succeeds in
     full. A partly evicted file then costs only its cold chunks.
     """
-    nowait = getattr(os, "RWF_NOWAIT", None) if hasattr(os, "preadv") else None
+    nowait = True
     total = 0
     fd = os.open(path, os.O_RDONLY)
     try:
@@ -79,15 +147,18 @@ def read_sequential(path):
         view = memoryview(buf)
         offset = 0
         while True:
-            if nowait is not None:
+            if nowait:
                 try:
-                    if os.preadv(fd, [view], offset, nowait) == CHUNK:
+                    got = nowait_read(fd, buf, offset)
+                    if got is None:
+                        nowait = False
+                    elif got == CHUNK:
                         offset += CHUNK
                         continue
                 except BlockingIOError:
                     pass
                 except OSError:
-                    nowait = None
+                    nowait = False
             n = os.preadv(fd, [view], offset)
             if not n:
                 return total

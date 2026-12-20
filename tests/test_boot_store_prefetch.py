@@ -1,6 +1,11 @@
 """CCC-965: cold boot stores are read sequentially and the sparse conv-meta store is vacuumed."""
 import os
+import shutil
 import sqlite3
+import tempfile
+from pathlib import Path
+
+import pytest
 
 from ccc_server import boot_prefetch
 from ccc_server import conv_meta_store as store
@@ -15,16 +20,37 @@ def _evict(path):
         os.close(fd)
 
 
+def _disk_file(tmp_path, size):
+    """A file on a filesystem with non-blocking reads (tmpfs has none), or None."""
+    for base in (tmp_path, Path("/var/tmp")):
+        try:
+            folder = Path(tempfile.mkdtemp(dir=base))
+        except OSError:
+            continue
+        path = folder / "store.sqlite3"
+        path.write_bytes(os.urandom(size))
+        if boot_prefetch.cold_share(path) is not None:
+            return path
+        shutil.rmtree(folder, ignore_errors=True)
+    return None
+
+
 def test_probe_sees_cold_then_warm_file(tmp_path):
-    path = tmp_path / "store.sqlite3"
-    path.write_bytes(os.urandom(4 << 20))
+    path = _disk_file(tmp_path, 16 << 20)
+    if path is None:
+        pytest.skip("no filesystem with non-blocking reads")
+    try:
+        _check_cold_then_warm(path)
+    finally:
+        shutil.rmtree(path.parent, ignore_errors=True)
+
+
+def _check_cold_then_warm(path):
     _evict(path)
-    cold = boot_prefetch.cold_share(path)
-    if cold is None:  # Filesystem without NOWAIT reads: prefetch never runs.
-        return
+    # Probe once only: a miss starts kernel readahead, so a second probe reads warmer.
     result = boot_prefetch.prefetch([path], log=lambda _m: None)[0]
-    if cold >= boot_prefetch.COLD_SHARE:
-        assert result["bytes"] == 4 << 20 and not result.get("skipped")
+    assert result["cold_share"] >= boot_prefetch.COLD_SHARE
+    assert result["bytes"] > 0 and not result.get("skipped")
     assert boot_prefetch.cold_share(path) == 0.0
     again = boot_prefetch.prefetch([path], log=lambda _m: None)[0]
     assert again.get("skipped") and again["bytes"] == 0
