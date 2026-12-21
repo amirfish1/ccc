@@ -55090,7 +55090,8 @@
     const engines = new Set(readyEngines.filter(e => ENGINE_HUB_WORKER_ENGINES.includes(e)));
     if (pinned) engines.add(q.pins.engine);
     const wd = (_agentsOverviewQueues && _agentsOverviewQueues.worker_default) || {};
-    const select = '<select class="ao-select ao-q-select" data-ao-queue-engine="' + escapeHtml(q.queue) + '" aria-label="Engine for ' + escapeHtml(q.queue) + '">'
+    const select = '<select class="ao-select ao-q-select" data-ao-queue-engine="' + escapeHtml(q.queue) + '" aria-label="Engine for ' + escapeHtml(q.queue) + '"'
+      + (q.worker_routing_locked ? ' disabled title="Routing is locked for this queue. Change it through WatchTower."' : '') + '>'
       + '<option value=""' + (pinned ? '' : ' selected') + '>Default · ' + escapeHtml(aoEngineLabel(wd.engine) || 'worker default') + '</option>'
       + [...engines].map(e => '<option value="' + escapeHtml(e) + '"' + (pinned && q.pins.engine === e ? ' selected' : '') + '>' + escapeHtml(aoEngineLabel(e)) + '</option>').join('') + '</select>';
     const overrides = Object.values(q.pins || {}).some(Boolean);

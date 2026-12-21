@@ -1,0 +1,1 @@
+- Error toasts no longer show a green success check, and a queue whose worker routing is locked now shows its engine dropdown disabled instead of refusing the change afterwards.

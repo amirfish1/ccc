@@ -10580,6 +10580,9 @@
   }
 
   function showOpToast(msg, kind, action) {
+    // Callers also pass 'err'/'warn'/'success'; without this an error toast
+    // rendered a green success check ("✓ Could not change …").
+    kind = ({ err: 'error', warn: 'warning', success: 'ok' })[kind] || kind;
     if (!(0, sharedState.debugModeEnabled)() && kind === 'info') return;
     const toast = document.createElement('div');
     toast.className = 'op-toast';
