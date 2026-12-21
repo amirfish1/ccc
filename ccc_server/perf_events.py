@@ -741,6 +741,23 @@ def _freeze_cause(row):
     return "browser did not run the page (busy %dms of %dms)" % (busy, ms)
 
 
+def _browser_starved(row):
+    """App freeze the page's own thread did not cause (CCC-985).
+
+    busy_ms comes from a longtask observer that also sees the dashboard and
+    agent pane sharing the frame's thread, so a CCC script hang reports
+    busy ~= ms. Under half of the stall busy (or a wall-clock jump) means the
+    browser was not running the page at all: the viewer's machine was
+    starved, unlocking or suspended. That machine is not the server, so the
+    load1 exclusion cannot catch it. Such rows stay in the excluded counts
+    but never file a ticket by themselves.
+    """
+    if row.get("kind") != "app_freeze":
+        return False
+    cause = _freeze_cause(row)
+    return cause.startswith("browser did not run the page") or cause.startswith("machine suspended")
+
+
 def _row_app(row):
     detail = row.get("detail")
     app = detail.get("app") if isinstance(detail, dict) else ""
@@ -906,6 +923,8 @@ def _exclusion_reason(row):
         return "popout"
     if _app_open_boot(row):
         return "app_open"
+    if _browser_starved(row):
+        return "client"
     try:
         load1, ncpu = row.get("load1"), row.get("ncpu")
         if load1 is not None and ncpu is not None and float(load1) > float(ncpu):
@@ -936,6 +955,7 @@ def _steady_split(rows):
 
 def _extreme_sample(row):
     return (
+        not _browser_starved(row) and
         (row.get("ms") or 0) >= _SINGLE_SAMPLE_BREACH_FACTOR * (row.get("threshold_ms") or 1)
         and not _row_grossly_saturated(row)
     )
@@ -961,7 +981,8 @@ def evaluate_breach_pattern(events):
         if not rows:
             continue
         breach_rows = [
-            r for r in rows if r.get("breach") and not _row_saturated(r)
+            r for r in rows
+            if r.get("breach") and not _row_saturated(r) and not _browser_starved(r)
         ]
         if len(breach_rows) < 2 and not any(_extreme_sample(r) for r in rows):
             continue
@@ -1142,13 +1163,14 @@ def _build_note(pattern, state):
         % (pattern["kind"], pattern["count"], pattern["p50"], pattern["p95"], pattern["max"]),
         "Stats count steady-state samples only: warmup=false, load1<=ncpu, >=%dmin after a dashboard boot."
         % (BOOT_EXCLUDE_S // 60),
-        "Excluded: %d samples, p95=%sms (warmup=%d load1>ncpu=%d near-boot=%d)"
+        "Excluded: %d samples, p95=%sms (warmup=%d load1>ncpu=%d near-boot=%d browser-not-running=%d)"
         % (
             pattern.get("excluded_count", 0),
             pattern.get("excluded_p95", 0),
             (pattern.get("excluded_reasons") or {}).get("warmup", 0),
             (pattern.get("excluded_reasons") or {}).get("load", 0),
             (pattern.get("excluded_reasons") or {}).get("boot", 0),
+            (pattern.get("excluded_reasons") or {}).get("client", 0),
         ),
         "Startup archive loads use the cold-load budget (including persisted warm caches).",
     ]
