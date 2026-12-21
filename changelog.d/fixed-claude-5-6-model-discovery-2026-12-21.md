@@ -1,0 +1,1 @@
+- The model picker now offers Claude Opus 5.6 and Sonnet 5.6, and model discovery no longer freezes when Anthropic renames the models-table heading on its docs page.

@@ -92,16 +92,34 @@ def claude_alias_from_display_name(name: str) -> Optional[str]:
     return f"{m.group(1).lower()}-{m.group(2).replace('.', '-')}"
 
 
+def _alias_table(text: str) -> List[List[str]]:
+    """Rows of the first contiguous table that has a "Claude API alias" row."""
+    block: List[List[str]] = []
+    for line in str(text or "").splitlines() + [""]:
+        stripped = line.strip()
+        if stripped.startswith("|") and stripped.endswith("|"):
+            block.append([c.strip() for c in stripped.strip("|").split("|")])
+            continue
+        if any(r and _clean(r[0]).lower() == "claude api alias" for r in block[1:]):
+            return block
+        block = []
+    return []
+
+
 def parse_claude_overview(markdown: str) -> List[dict]:
     """Rich records from the "Compare models" table (superset of the alias list)."""
     text = str(markdown or "")
+    # The heading has been renamed more than once ("Latest models comparison",
+    # "Compare models", "Latest models"); when none match, fall back to the
+    # first table that carries a "Claude API alias" row, so a heading rename
+    # never silently freezes the catalog again.
     section = re.search(
-        r"(?ims)^#{2,3}\s+(?:Latest models comparison|Compare models)\s*$([\s\S]*?)(?=^#{2,3}\s+|\Z)",
+        r"(?ims)^#{2,3}\s+(?:Latest models(?: comparison)?|Compare models)\s*$([\s\S]*?)(?=^#{2,3}\s+|\Z)",
         text,
     )
-    if not section:
-        return []
-    rows = _table_rows(section.group(1))
+    rows = _table_rows(section.group(1)) if section else []
+    if not any(_clean(r[0]).lower() == "claude api alias" for r in rows[1:] if r):
+        rows = _alias_table(text)
     if len(rows) < 3:
         return []
     header = rows[0]

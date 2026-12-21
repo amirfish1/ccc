@@ -74,6 +74,14 @@ class TestClaudeParsers(unittest.TestCase):
         self.assertEqual(opus["released_at"], "2026-09-22")
         self.assertEqual(rows["haiku-4-5"]["released_at"], "2025-10-15")
 
+    def test_overview_survives_heading_rename(self):
+        # Dec 2026: the docs renamed "Compare models" to "Latest models"; the
+        # parser returned nothing and the catalog froze for 40 days.
+        for heading in ("## Latest models", "## Something new"):
+            text = OVERVIEW.replace("## Compare models", heading)
+            rows = [r["id"] for r in md.parse_claude_overview(text)]
+            self.assertEqual(rows, ["opus-5-5", "sonnet-5-5", "haiku-4-5"], heading)
+
     def test_pricing_uses_first_table_and_skips_retired_and_gated(self):
         rates = md.parse_claude_pricing(CLAUDE_PRICING)
         self.assertEqual(sorted(rates), ["opus-5-5", "sonnet-5-5"])

@@ -2538,6 +2538,8 @@
         const MODEL_OPTIONS_BY_ENGINE = {
     claude: [
       { id: 'fable-5',   label: 'fable-5',   oneM: true },
+      { id: 'opus-5-6',  label: 'opus-5-6',  oneM: true },
+      { id: 'sonnet-5-6', label: 'sonnet-5-6', oneM: true },
       { id: 'opus-5',    label: 'opus-5',    oneM: true },
       { id: 'sonnet-5',  label: 'sonnet-5',  oneM: true },
       { id: 'opus-4-8',  label: 'opus-4-8',  oneM: true },
@@ -2888,6 +2890,8 @@
         const ORCH_EXECUTORS = [
     { id: 'gpt-6-astra',   engine: 'codex',       model: 'gpt-6-astra',           label: '6 Astra',        vendor: 'Codex',       family: 'openai' },
     { id: 'sonnet-5',      engine: 'claude',      model: 'sonnet-5',              label: 'Sonnet 5',       vendor: 'Claude',      family: 'anthropic' },
+    { id: 'opus-5-6',      engine: 'claude',      model: 'opus-5-6',              label: 'Opus 5.6',       vendor: 'Claude',      family: 'anthropic' },
+    { id: 'sonnet-5-6',    engine: 'claude',      model: 'sonnet-5-6',            label: 'Sonnet 5.6',     vendor: 'Claude',      family: 'anthropic' },
     { id: 'opus-5-5',      engine: 'claude',      model: 'opus-5-5',              label: 'Opus 5.5',       vendor: 'Claude',      family: 'anthropic' },
     { id: 'opus-5',        engine: 'claude',      model: 'opus-5',                label: 'Opus 5',         vendor: 'Claude',      family: 'anthropic' },
     { id: 'gpt-5.6-terra', engine: 'codex',       model: 'gpt-5.6-terra',         label: '5.6 Terra',      vendor: 'Codex',       family: 'openai' },

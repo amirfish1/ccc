@@ -22777,6 +22777,8 @@
     const claudeGuidance = {
       'fable-5-2': 'Demanding reasoning and long-horizon agent tasks.',
       'fable-5-1': 'Demanding reasoning and long-running agent tasks.',
+      'opus-5-6': 'Long-running agentic coding and knowledge work.',
+      'sonnet-5-6': 'Balances speed and intelligence.',
       'opus-5-5': 'Complex coding agents and enterprise tasks.',
       'opus-5': 'Complex coding agents and enterprise tasks.',
       'sonnet-5': 'Balances speed and intelligence.',
