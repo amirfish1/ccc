@@ -5,6 +5,10 @@ When one message carries several asks, the agent records them with
 view shows the list as a collapsed one-line strip above the composer, only
 while a list exists. The UI never edits it: the agent owns the list.
 
+A finished list retires at the owner's next message (CCC-976): it answered an
+earlier message, so above the current one it reads as someone else's list. The
+view then carries ``retired`` and the strip hides; the next ``add`` starts over.
+
 One small JSON file per session under ``<state>/session-tasks/``. Reads are
 cached by (mtime, size), so the per-open lookup is a single ``stat``.
 """
@@ -16,6 +20,7 @@ import os
 import re
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 from ccc_server.paths import COMMAND_CENTER_STATE_DIR
@@ -40,6 +45,42 @@ def _empty(sid):
     return {"session_id": sid, "tasks": [], "updated_at": None}
 
 
+def _epoch(stamp):
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _owner_input_at(sid):
+    """Epoch of the owner's last message to this session; 0 when unknown.
+
+    Reads the transcript's own cached metadata. The list row lags an active
+    session by minutes, so it only covers engines without a transcript file.
+    """
+    from ccc_server import core
+    try:
+        path = core._find_session_jsonl(sid)
+        if path:
+            return float(core._extract_tail_meta(path).get("last_owner_input_at") or 0)
+        rollout = core._resolve_codex_rollout_path(sid)
+        if rollout:
+            return float(core._extract_codex_tail_meta(Path(rollout)).get("last_owner_input_at") or 0)
+        return float((core.compute_conversation_row(sid) or {}).get("last_owner_input_at") or 0)
+    except Exception:
+        return 0.0
+
+
+def _is_retired(payload):
+    """True once the owner has written again after every task was done."""
+    tasks = payload.get("tasks") or []
+    if not tasks or not all(t.get("done") for t in tasks):
+        return False
+    finished = max(_epoch(t.get("done_at")) for t in tasks)
+    # done_at has whole seconds; do not let its rounding retire a new list.
+    return finished > 0 and _owner_input_at(payload.get("session_id")) >= finished + 1
+
+
 def _view(payload):
     tasks = list(payload.get("tasks") or [])
     done = sum(1 for t in tasks if t.get("done"))
@@ -51,6 +92,7 @@ def _view(payload):
         "done": done,
         "next": nxt["text"] if nxt else None,
         "updated_at": payload.get("updated_at"),
+        "retired": _is_retired(payload),
     }
 
 
@@ -123,6 +165,7 @@ def apply(sid, action, texts=None, ids=None):
     if not valid_sid(sid):
         raise ValueError("invalid session id")
     action = str(action or "").strip().lower()
+    fresh = action == "add" and _is_retired(_read(sid))
     with _LOCK:
         payload = dict(_read(sid))
         tasks = [dict(t) for t in payload.get("tasks") or []]
@@ -132,6 +175,8 @@ def apply(sid, action, texts=None, ids=None):
             items = [t for t in items if t]
             if not items:
                 raise ValueError("give the text of at least one task")
+            if fresh and all(t.get("done") for t in tasks):
+                tasks = []
             if len(tasks) + len(items) > MAX_TASKS:
                 raise ValueError(f"a list holds at most {MAX_TASKS} tasks")
             next_id = max((int(t.get("id") or 0) for t in tasks), default=0) + 1
@@ -160,4 +205,4 @@ def apply(sid, action, texts=None, ids=None):
             raise ValueError("action must be add, done, undo, remove or clear")
         payload = {"session_id": sid, "tasks": tasks, "updated_at": now}
         _write(sid, payload)
-        return _view(payload)
+    return _view(payload)

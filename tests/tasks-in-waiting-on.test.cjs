@@ -43,7 +43,7 @@ test('Tasks ride in the Waiting on head and move back to the composer', async ()
     });
     await page.goto('http://ccc-tasks-waiting.test/', { waitUntil: 'load' });
     await page.waitForFunction(() => !!window.waitingOnTest && !!window.cccSessionTasks);
-    const result = await page.evaluate(() => {
+    const result = await page.evaluate(async () => {
       const h = window.waitingOnTest;
       const pane = Object.assign(window.CCCConversationState.createPane('p1'),
         { conversationId: 's1', currentSession: { id: 's1', source: 'claude' } });
@@ -88,13 +88,35 @@ test('Tasks ride in the Waiting on head and move back to the composer', async ()
       h.setStatus({ forSessionId: 's1', live: true, ticketWaits: [] });
       render();
       const back = where();
-      return { alone, merged, redrawn, back, stripHeight };
+      // CCC-976: a finished list leaves once the owner writes again.
+      const finished = { session_id: 's1', ok: true, total: 1, done: 1, next: null, retired: false,
+        tasks: [{ id: 1, text: 'First', done: true }] };
+      window.dispatchEvent(new CustomEvent('ccc:session-tasks', { detail: finished }));
+      const done = where();
+      const realFetch = window.fetch;
+      let reads = 0;
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/api/session/s1/tasks')) return realFetch(url, init);
+        reads += 1;
+        return Promise.resolve(new Response(JSON.stringify(Object.assign({}, finished, { retired: true }))));
+      };
+      render();
+      const readsAfterReply = reads;
+      h.renderConversationEvents([{ type: 'user_text', line: ++line, text: 'A new topic' }], pane.id);
+      await new Promise(resolve => setTimeout(resolve, 200));
+      const retired = where();
+      window.fetch = realFetch;
+      return { alone, merged, redrawn, back, stripHeight, done, retired, reads, readsAfterReply };
     });
     const summary = 'Tasks 1 of 2 · next: Second';
     assert.deepEqual(result.alone, { count: 1, host: 'composer', afterLabel: false, summary, open: false });
     assert.deepEqual(result.merged, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: false });
     assert.deepEqual(result.redrawn, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: true });
     assert.deepEqual(result.back, { count: 1, host: 'composer', afterLabel: false, summary, open: true });
+    assert.equal(result.done.summary, 'Tasks 1 of 1 · all done');
+    assert.equal(result.readsAfterReply, 0);
+    assert.equal(result.reads, 1);
+    assert.equal(result.retired.count, 0);
     // Head line + one ticket row: joining the head adds no line of its own.
     assert.ok(result.stripHeight < 60, 'strip height ' + result.stripHeight);
   } finally {

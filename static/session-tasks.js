@@ -5,7 +5,8 @@
 // line above the composer; a tap opens it. While the transcript shows its
 // "Waiting on" block, the line sits in that block's head instead, so the two
 // read as one panel (CCC-955). It appears only while the session has a list,
-// and it never edits the list: the agent owns it.
+// and it never edits the list: the agent owns it. A finished list goes away
+// once the owner writes again (`retired`, decided by the server; CCC-976).
 //
 // Freshness comes from the source: each change publishes a `session.tasks`
 // dashboard event (re-dispatched by app.js as `ccc:session-tasks`). Reader-only
@@ -73,7 +74,7 @@
     let strip = paneStrip.get(paneEl) || null;
     paneEl.querySelectorAll('.session-tasks').forEach(el => { if (el !== strip) el.remove(); });
     const view = lists.get(sid);
-    const host = view && view.total ? hostFor(paneEl, sid) : null;
+    const host = view && view.total && !view.retired ? hostFor(paneEl, sid) : null;
     if (!host) {
       if (strip) strip.remove();
       paneStrip.delete(paneEl);
@@ -143,6 +144,16 @@
     const paneEl = view && view.closest && view.closest('.conv-pane');
     const sid = paneEl && paneSid.get(paneEl);
     if (sid) render(paneEl, sid);
+  });
+
+  // A new user message landed in the transcript: a finished list may now
+  // belong to an earlier message. The server knows who wrote it.
+  window.addEventListener('ccc:user-message', (event) => {
+    const view = event.detail && event.detail.view;
+    const paneEl = view && view.closest && view.closest('.conv-pane');
+    const sid = paneEl && paneSid.get(paneEl);
+    const list = sid && lists.get(sid);
+    if (list && list.total && list.done === list.total && !list.retired) load(sid);
   });
 
   window.addEventListener('ccc:session-tasks', (event) => {

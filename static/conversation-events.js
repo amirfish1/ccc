@@ -303,6 +303,11 @@
     if (events.some(ev => ev.type === 'user_text' || ev.type === 'assistant')) {
       $view.querySelector('[data-jsonl-line="grok-empty-transcript"]')?.remove();
     }
+    // Lets session-tasks.js drop a finished task list (CCC-976).
+    if (!opts.cachedPreview && !opts.prepending
+        && events.some(ev => ev.type === 'user_text' && !ev.peer && !ev.pending && !ev.provisional)) {
+      try { root.dispatchEvent(new CustomEvent('ccc:user-message', { detail: { view: $view } })); } catch (_) {}
+    }
     if (!opts.cachedPreview) _refreshTokenEconomizerAnnotation(paneId);
     // Webui panes (kimi + codex) render kimi-web style: merged turns,
     // right-aligned user bubbles, ToolGroup cards. Gated here so the Claude

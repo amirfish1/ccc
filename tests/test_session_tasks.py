@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -21,7 +22,8 @@ def tasks_dir(tmp_path):
     d = tmp_path / "session-tasks"
     with mock.patch.object(st, "TASKS_DIR", d):
         st._CACHE.clear()
-        yield d
+        with mock.patch.object(st, "_owner_input_at", return_value=0.0):
+            yield d
     st._CACHE.clear()
 
 
@@ -55,6 +57,47 @@ def test_add_done_undo_remove_clear_round_trip(tasks_dir):
     view = st.apply("s1", "clear")
     assert view["total"] == 0
     assert not (tasks_dir / "s1.json").exists()
+
+
+def test_finished_list_retires_at_the_owners_next_message(tasks_dir):
+    st.apply("s1", "add", texts=["one", "two"])
+    later = time.time() + 60
+    with mock.patch.object(st, "_owner_input_at", return_value=later) as owner:
+        assert st.get("s1")["retired"] is False  # open work stays on screen
+        assert not owner.called                  # and costs no lookup
+    st.apply("s1", "done", ids=[1, 2])
+    assert st.get("s1")["retired"] is False      # finished, owner has not written since
+    with mock.patch.object(st, "_owner_input_at", return_value=later):
+        view = st.get("s1")
+        assert view["retired"] is True and view["total"] == 2  # `ccc tasks list` keeps it
+        view = st.apply("s1", "add", texts=["new ask"])
+        assert [(t["id"], t["text"]) for t in view["tasks"]] == [(1, "new ask")]
+        assert view["retired"] is False
+
+
+def test_add_in_the_same_exchange_extends_a_finished_list(tasks_dir):
+    st.apply("s1", "add", texts=["one"])
+    st.apply("s1", "done", ids=[1])
+    assert [t["id"] for t in st.apply("s1", "add", texts=["two"])["tasks"]] == [1, 2]
+
+
+def test_owner_input_time_comes_from_the_transcript(tmp_path):
+    import server  # noqa: F401  binds ccc_server.core
+    from ccc_server import core
+    path = tmp_path / "s9.jsonl"
+
+    def user(text, stamp):
+        return json.dumps({"type": "user", "timestamp": stamp, "sessionId": "s9",
+                           "message": {"role": "user", "content": text}}) + "\n"
+
+    path.write_text(user("first ask", "2026-12-21T00:30:00Z")
+                    + user("[sender: wt:notify (service) \u00b7 msg 1cac055b-df2c-4b4d-9214-e527abf84795]\nclosed",
+                           "2026-12-21T01:40:00Z"))
+    with mock.patch.object(core, "_find_session_jsonl", return_value=path):
+        assert st._owner_input_at("s9") == st._epoch("2026-12-21T00:30:00Z")
+        with path.open("a") as fh:
+            fh.write(user("which one member?", "2026-12-21T02:19:19Z"))
+        assert st._owner_input_at("s9") == st._epoch("2026-12-21T02:19:19Z")
 
 
 def test_bad_input_is_refused(tasks_dir):
