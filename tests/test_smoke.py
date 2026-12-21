@@ -3740,8 +3740,8 @@ class TestServerImports(unittest.TestCase):
         try:
             with mock.patch.object(server, "_load_claude_model_catalog_records", return_value=[
                 {
-                    "id": "opus-5-5",
-                    "label": "opus-5-5",
+                    "id": "opus-5-6",
+                    "label": "opus-5-6",
                     "oneM": True,
                     "source": "anthropic-models-overview",
                 },
@@ -3759,7 +3759,7 @@ class TestServerImports(unittest.TestCase):
             server._MODEL_CATALOG_CACHE.clear()
             server._MODEL_CATALOG_CACHE.update(old_cache)
 
-        opus = next(row for row in payload["catalog"]["claude"]["models"] if row["id"] == "opus-5-5")
+        opus = next(row for row in payload["catalog"]["claude"]["models"] if row["id"] == "opus-5-6")
         self.assertTrue(opus["oneM"])
         self.assertIn("anthropic-models-overview", opus["sources"])
         self.assertNotIn(mock.call("claude"), harness.call_args_list)
@@ -3774,8 +3774,8 @@ class TestServerImports(unittest.TestCase):
             {"engine": "claude", "id": "opus", "label": "opus", "source": "session-override"},
             {
                 "engine": "claude",
-                "id": "claude-opus-5-5",
-                "label": "claude-opus-5-5",
+                "id": "claude-opus-5-6",
+                "label": "claude-opus-5-6",
                 "source": "session-override",
             },
         ]
@@ -3793,9 +3793,9 @@ class TestServerImports(unittest.TestCase):
 
         ids = payload["engines"]["claude"]
         self.assertNotIn("opus", ids)
-        self.assertNotIn("claude-opus-5-5", ids)
-        self.assertEqual(ids.count("opus-5-5"), 1)
-        opus = next(row for row in payload["catalog"]["claude"]["models"] if row["id"] == "opus-5-5")
+        self.assertNotIn("claude-opus-5-6", ids)
+        self.assertEqual(ids.count("opus-5-6"), 1)
+        opus = next(row for row in payload["catalog"]["claude"]["models"] if row["id"] == "opus-5-6")
         self.assertIn("session-override", opus["sources"])
 
     def test_engine_update_pass_runs_confirmed_noninteractive_command(self):
