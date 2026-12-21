@@ -4203,6 +4203,10 @@ def ask_session_and_wait(session_id, text, timeout_ms=30000, cwd=None, peer_send
                     return wt_result
             # No live subprocess — spawn one. resume_session_headless writes
             # the user message itself and appends the entry to _spawned_sessions.
+            try:
+                live_offset = os.path.getsize(entry["log"]) if entry else 0
+            except OSError:
+                live_offset = 0
             spawn_result = _core.resume_session_headless(session_id, text, cwd=cwd)
             if not spawn_result.get("ok"):
                 spawn_result.setdefault("source", "resume-headless")
@@ -4219,8 +4223,9 @@ def ask_session_and_wait(session_id, text, timeout_ms=30000, cwd=None, peer_send
                     "source": "resume-headless",
                 }
             # Fresh spawn — start scanning from byte 0 since the only output
-            # in this log will be from this ask.
-            start_offset = 0
+            # in this log will be from this ask. A pending model change can
+            # still reuse the live process, whose log holds earlier answers.
+            start_offset = live_offset if spawn_result.get("reused") else 0
         else:
             # Live subprocess — record where the log is *now* before writing
             # so we don't pick up a previous turn's result event.

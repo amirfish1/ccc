@@ -115,6 +115,41 @@ def _headless_model_change_pending(entry, session_id):
     return bool(override.get("context_1m")) != bool(live_one_m)
 
 
+def _headless_last_result_hit_limit(entry):
+    """True when the process's newest completed turn ended on a usage limit."""
+    log = entry.get("log")
+    if not log:
+        return False
+    # Read the spawn's own bounded output, not an unrelated writer's
+    # transcript. Lifecycle trailers can follow the completed result.
+    for line in reversed(_core._tail_read_lines(Path(log))):
+        try:
+            event = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            if not event.get("is_error"):
+                return False
+            error = json.dumps([event.get("result"), event.get("errors")])
+            return bool(_core._USAGE_LIMIT_EXHAUSTED_RE.search(error)
+                        or re.search(r"hit your[^.\n]*limit", error, re.I))
+    return False
+
+
+def _model_switch_must_replace(entry, session_id):
+    """True when the old process must not serve even one more turn.
+
+    An exhausted model can only answer with its limit error, and a change to or
+    from a paid preset would bill the turn to the provider the user left.
+    """
+    if entry.get("_model_switch_stopping") or _headless_last_result_hit_limit(entry):
+        return True
+    prefix = _domestic_providers.MODEL_PREFIX
+    wanted = str((_core._get_session_override(session_id) or {}).get("model") or "")
+    return any(str(model or "").lower().startswith(prefix)
+               for model in (entry.get("model"), wanted))
+
+
 @_serialize_session_delivery
 def _retire_limited_model_for_session(session_id):
     """Honor a queued picker choice at a completed exhaustion boundary.
@@ -131,25 +166,7 @@ def _retire_limited_model_for_session(session_id):
         if (_headless_turn_in_progress(entry)
                 or _core._spawn_entry_active_tool_child(entry)):
             return False
-        log = entry.get("log")
-        if not log:
-            return False
-        # Read the spawn's own bounded output, not an unrelated writer's
-        # transcript. Lifecycle trailers can follow the completed result.
-        result = None
-        for line in reversed(_core._tail_read_lines(Path(log))):
-            try:
-                event = json.loads(line)
-            except (ValueError, TypeError):
-                continue
-            if isinstance(event, dict) and event.get("type") == "result":
-                result = event
-                break
-        if not result or not result.get("is_error"):
-            return False
-        error = json.dumps([result.get("result"), result.get("errors")])
-        if not (_core._USAGE_LIMIT_EXHAUSTED_RE.search(error)
-                or re.search(r"hit your[^.\n]*limit", error, re.I)):
+        if not _headless_last_result_hit_limit(entry):
             return False
         override = _core._get_session_override(session_id) or {}
         try:
@@ -9271,33 +9288,44 @@ def resume_session_headless(session_id, text, cwd=None, idempotency_key=None, ru
                     "this session already has a live process on a different "
                     "runtime — let it finish or start a new session",
                 )
-            if not runtime and _core._headless_model_change_pending(s, session_id):
+            model_pending = (not runtime
+                             and _core._headless_model_change_pending(s, session_id))
+            if model_pending:
                 with s.setdefault("_input_write_lock", threading.Lock()):
                     legacy_starting = (
                         _valid_input_command_uuids(s) is None
                         and s.get("prompt")
                         and _headless_log_result_count(s) == 0
                     )
-                    if (legacy_starting or _headless_turn_in_progress(s)
-                            or _core._spawn_entry_active_tool_child(s)):
+                    if legacy_starting or _headless_turn_in_progress(s):
                         return {"ok": False, "code": "claude_model_switch_pending",
                                 "pid": s.get("pid"),
                                 "error": "Model change waits for the current turn to finish."}
-                    try:
-                        validated_preset = _domestic_providers.resolve_spawn(
-                            preset_model, s.get("cwd") or cwd,
-                        )
-                    except _domestic_providers.DomesticProviderError as error:
-                        return error.as_payload()
-                    s["_model_switch_stopping"] = True
-                    if not _core._retire_unresponsive_spawn_entry(
-                        s, terminate=True, reason="model-switch",
-                        caller="next-message", wait_for_exit=True,
-                    ):
-                        return {"ok": False, "code": "claude_model_switch_pending",
-                                "pid": s.get("pid"),
-                                "error": "Waiting for the previous model process to exit."}
-                break
+                    # A child that outlives its turn is background work (a
+                    # watcher, a build) with no bound on its life. Holding the
+                    # message for it can hold forever, and replacing the process
+                    # would stop it. Send this turn to the live process; the
+                    # model changes on the first message after the work ends.
+                    keep_process = bool(
+                        _core._spawn_entry_active_tool_child(s)
+                        and not _model_switch_must_replace(s, session_id))
+                    if not keep_process:
+                        try:
+                            validated_preset = _domestic_providers.resolve_spawn(
+                                preset_model, s.get("cwd") or cwd,
+                            )
+                        except _domestic_providers.DomesticProviderError as error:
+                            return error.as_payload()
+                        s["_model_switch_stopping"] = True
+                        if not _core._retire_unresponsive_spawn_entry(
+                            s, terminate=True, reason="model-switch",
+                            caller="next-message", wait_for_exit=True,
+                        ):
+                            return {"ok": False, "code": "claude_model_switch_pending",
+                                    "pid": s.get("pid"),
+                                    "error": "Waiting for the previous model process to exit."}
+                if not keep_process:
+                    break
             ok = _core._write_stream_json_user_message(s, text)
             if ok:
                 _se = _core._resume_entry_started_epoch(s)
@@ -9305,7 +9333,10 @@ def resume_session_headless(session_id, text, cwd=None, idempotency_key=None, ru
                     "reuse_hit", sid=session_id, pid=s.get("pid"),
                     lifetime_s=(round(time.time() - _se, 1) if _se else None),
                 )
-                return {"ok": True, "pid": s["pid"], "resumed": True, "reused": True}
+                reused = {"ok": True, "pid": s["pid"], "resumed": True, "reused": True}
+                if model_pending:
+                    reused["model_change_pending"] = True
+                return reused
             if _headless_turn_in_progress(s) or _core._spawn_entry_active_tool_child(s):
                 return {
                     "ok": False,

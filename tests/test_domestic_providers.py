@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 import server
-from ccc_server import byok, domestic_providers as dp, free_providers
+from ccc_server import engines, byok, domestic_providers as dp, free_providers
 from ccc_server.domestic_presets import DOMESTIC_PRESETS, MODEL_ENV_VARS
 
 KEY = "sk-test-XXXX-domestic-XXXX"
@@ -255,7 +255,7 @@ def test_busy_process_cannot_silently_change_paid_provider(monkeypatch):
     monkeypatch.setattr(server, "_get_session_override", lambda sid: {"model": MODEL})
     monkeypatch.setattr(server, "_spawned_sessions", [{"session_id": "test-session-XXXX", "model": "byok/kimi-cn/kimi-k3"}])
     monkeypatch.setattr(server, "_poll_spawn_entry", lambda entry: None)
-    monkeypatch.setattr(server, "_spawn_entry_active_tool_child", lambda entry: {"pid": 123})
+    monkeypatch.setattr(engines, "_headless_turn_in_progress", lambda entry: True)
     result = server.resume_session_headless("test-session-XXXX", "Say hello.")
     assert result["code"] == "claude_model_switch_pending"
 

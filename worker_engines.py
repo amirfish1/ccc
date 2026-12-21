@@ -127,6 +127,22 @@ class EngineHost:
             parent_id=parent_work_id,
             relation=params.get("relation") or "spawned",
         )
+        if not created and operation == "inject" and args.get("from_terminal_queue"):
+            # The queue drain re-offers a message under its original id. When
+            # the last attempt provably delivered nothing, replaying its stored
+            # answer would hold the message forever (a refusal) or make the
+            # drain drop it (a "queued" answer from when it was parked).
+            count, latest = self.ledger.latest_drain_attempt(key)
+            latest = latest or item
+            if not self._undelivered(latest):
+                return self._deduplicated(latest)
+            item, created = self.ledger.submit(
+                engine=engine,
+                idempotency_key=f"{key}:drain:{count + 1}",
+                session_id=str(args.get("session_id") or args.get("sid") or ""),
+                kind=operation,
+                payload={"operation": operation, "args": args},
+            )
         if not created:
             return self._deduplicated(item)
         if self.ledger.drain_state().get("enabled"):
@@ -402,6 +418,23 @@ class EngineHost:
         if isinstance(result, dict):
             return result
         return {"ok": True, "result": result}
+
+    @staticmethod
+    def _undelivered(item):
+        """True only when the recorded inject outcome proves nothing was sent.
+
+        Running, uncertain, cancelled and exception outcomes stay replayed: a
+        second attempt there could deliver the same message twice.
+        """
+        result = item.get("result") if isinstance(item.get("result"), dict) else {}
+        if item.get("state") == "completed":
+            return result.get("effect") == "queued"
+        return (
+            item.get("state") == "failed"
+            and result.get("effect") == "failed"
+            and result.get("landed") == "none"
+            and not result.get("uncertain")
+        )
 
     def _deduplicated(self, item):
         result = item.get("result") if isinstance(item.get("result"), dict) else {}

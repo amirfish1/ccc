@@ -202,13 +202,63 @@ def test_failed_exit_keeps_process_tracked_and_never_delivers(delivery):
     assert old['proc'].poll() is None
 
 
-def test_active_tool_child_defers_even_after_turn_log_result(delivery, monkeypatch):
+def test_background_child_after_turn_end_never_holds_the_message(delivery, monkeypatch):
     start, entries, _, rows, _ = delivery
     old = start()
+    assert server._write_stream_json_user_message(old, 'first')
+    eventually(lambda: len(rows()) == 1 and not server._headless_turn_in_progress(old))
+    child = {'pid': 123}
+    monkeypatch.setattr(server, '_spawn_entry_active_tool_child', lambda e: child)
+    result = server._inject_text_into_session_router(SID, 'second', _from_terminal_queue=True)
+    assert result['ok'] and result['reused'] and result['model_change_pending']
+    eventually(lambda: len(rows()) == 2 and not server._headless_turn_in_progress(old))
+    # The background work kept its process, and the switch is still owed.
+    assert entries == [old] and old['proc'].poll() is None
+    child = None
+    result = server.resume_session_headless(SID, 'third')
+    assert result['ok'] and result['pid'] != old['pid']
+    eventually(lambda: len(rows()) == 3)
+    assert [r['text'] for r in rows()] == ['first', 'second', 'third']
+    assert rows()[2]['model'] == 'claude-sonnet-5-5'
+
+
+def test_open_turn_with_tool_child_still_defers(delivery, monkeypatch):
+    start, entries, _, rows, root = delivery
+    old = start()
+    assert server._write_stream_json_user_message(old, 'hold')
+    eventually(lambda: len(rows()) == 1)
     monkeypatch.setattr(server, '_spawn_entry_active_tool_child', lambda e: {'pid': 123})
     result = server.resume_session_headless(SID, 'must wait')
     assert result['code'] == 'claude_model_switch_pending'
-    assert entries == [old] and not rows() and old['proc'].poll() is None
+    assert entries == [old] and len(rows()) == 1 and old['proc'].poll() is None
+    (root / 'finish').touch()
+
+
+@pytest.mark.parametrize('case', ['limit', 'paid-preset'])
+def test_background_child_does_not_keep_an_unusable_or_other_provider_process(
+        delivery, monkeypatch, case):
+    start, entries, _, rows, _ = delivery
+    old = start()
+    assert server._write_stream_json_user_message(old, 'limit' if case == 'limit' else 'done')
+    eventually(lambda: len(rows()) == 1 and not server._headless_turn_in_progress(old))
+    if case == 'paid-preset':
+        old['model'] = 'byok/kimi-cn/kimi-k3'
+    monkeypatch.setattr(server, '_spawn_entry_active_tool_child', lambda e: {'pid': 123})
+    result = server.resume_session_headless(SID, 'next')
+    assert result['ok'] and result['pid'] != old['pid'] and old['proc'].poll() is not None
+    eventually(lambda: len(rows()) == 2)
+    assert rows()[1]['model'] == 'claude-sonnet-5-5'
+
+
+def test_synchronous_ask_on_a_kept_process_reads_the_new_answer(delivery, monkeypatch):
+    start, entries, _, rows, _ = delivery
+    old = start()
+    assert server._write_stream_json_user_message(old, 'error')
+    eventually(lambda: len(rows()) == 1 and not server._headless_turn_in_progress(old))
+    monkeypatch.setattr(server, '_spawn_entry_active_tool_child', lambda e: {'pid': 123})
+    result = server.ask_session_and_wait(SID, 'ask', timeout_ms=3000)
+    assert result['ok'] and result['text'] == 'claude-fable-5-2'
+    assert entries == [old] and len(rows()) == 2
 
 
 def test_same_normalized_model_reuses_process(delivery):

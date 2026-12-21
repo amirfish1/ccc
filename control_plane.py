@@ -403,6 +403,22 @@ class WorkLedger:
                 "SELECT * FROM work_items WHERE id=?", (str(work_id),)
             ).fetchone())
 
+    def latest_drain_attempt(self, idempotency_key):
+        """Return ``(count, newest item or None)`` of a key's queue retries."""
+        # A range, not LIKE: keys may contain wildcards, and this uses the index.
+        bounds = (f"{idempotency_key}:drain:", f"{idempotency_key}:drain;")
+        with self._session() as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM work_items "
+                "WHERE idempotency_key>=? AND idempotency_key<?", bounds,
+            ).fetchone()[0]
+            row = conn.execute(
+                "SELECT * FROM work_items "
+                "WHERE idempotency_key>=? AND idempotency_key<? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1", bounds,
+            ).fetchone()
+        return count, (self._row(row) if row else None)
+
     def latest_for_session(self, session_id):
         if not session_id:
             return None

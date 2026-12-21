@@ -888,6 +888,68 @@ class TestEngineHost(unittest.TestCase):
         self.assertTrue(duplicate["deduplicated"])
         self.assertEqual(first["work_id"], duplicate["work_id"])
 
+    def _drain(self, key="queued-message"):
+        return self.host.execute({
+            "engine": "claude", "operation": "inject", "idempotency_key": key,
+            "args": {"session_id": "session-claude", "text": "hello",
+                     "from_terminal_queue": True},
+        })
+
+    def _answer_injects(self, *results):
+        calls, pending = [], list(results)
+
+        def inject(session_id, text, **kwargs):
+            calls.append(text)
+            return pending.pop(0)
+
+        self.fake._inject_text_into_session = inject
+        return calls
+
+    REFUSED = {"ok": False, "code": "claude_model_switch_pending",
+               "effect": "failed", "landed": "none", "error": "wait"}
+    PARKED = {"ok": True, "queued": True, "effect": "queued", "landed": "after_turn"}
+    SENT = {"ok": True, "effect": "delivered", "landed": "unknown", "pid": 42}
+
+    def test_queue_drain_retries_undelivered_attempts_then_delivers_once(self):
+        calls = self._answer_injects(self.REFUSED, self.REFUSED, self.PARKED, self.SENT)
+        self.assertFalse(self._drain()["ok"])
+        self.assertFalse(self._drain()["ok"])
+        self.assertTrue(self._drain()["queued"])
+        delivered = self._drain()
+        self.assertTrue(delivered["ok"])
+        self.assertFalse(delivered.get("queued"))
+        replay = self._drain()
+        self.assertTrue(replay["deduplicated"])
+        self.assertEqual(replay["work_id"], delivered["work_id"])
+        self.assertEqual(len(calls), 4)
+
+    def test_queue_drain_delivers_message_the_worker_parked_under_same_key(self):
+        calls = self._answer_injects(self.PARKED, self.SENT)
+        self.host.execute({
+            "engine": "claude", "operation": "inject",
+            "idempotency_key": "queued-message",
+            "args": {"session_id": "session-claude", "text": "hello"},
+        })
+        self.assertFalse(self._drain().get("queued"))
+        self.assertEqual(len(calls), 2)
+
+    def test_queue_drain_never_repeats_an_uncertain_attempt(self):
+        calls = self._answer_injects(
+            {"ok": False, "uncertain": True, "effect": "unknown", "landed": "unknown"})
+        self._drain()
+        self.assertTrue(self._drain()["deduplicated"])
+        self.assertEqual(len(calls), 1)
+
+    def test_direct_replay_of_a_refused_send_stays_deduplicated(self):
+        calls = self._answer_injects(self.REFUSED)
+        request = {
+            "engine": "claude", "operation": "inject", "idempotency_key": "direct",
+            "args": {"session_id": "session-claude", "text": "hello"},
+        }
+        self.host.execute(request)
+        self.assertTrue(self.host.execute(request)["deduplicated"])
+        self.assertEqual(len(calls), 1)
+
     def test_claude_inject_forwards_explicit_queue_flag(self):
         response = self.host.execute({
             "engine": "claude",
