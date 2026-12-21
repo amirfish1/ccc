@@ -828,6 +828,10 @@ class TestEngineHost(unittest.TestCase):
         self.runtime._engine_host = self.host
         self.fake = self.FakeLegacy()
         self.host._module = self.fake
+        # A delivered turn starts a daemon thread that polls the ledger for its
+        # completion. It would outlive the test and recreate the SQLite files
+        # while cleanup removes the directory, so record the call instead.
+        self.host._track_async = mock.Mock()
 
     def test_mutating_engine_rpc_is_idempotent(self):
         params = {
@@ -922,6 +926,9 @@ class TestEngineHost(unittest.TestCase):
         self.assertTrue(replay["deduplicated"])
         self.assertEqual(replay["work_id"], delivered["work_id"])
         self.assertEqual(len(calls), 4)
+        self.host._track_async.assert_called_once()
+        self.assertEqual(
+            self.host._track_async.call_args.args[0], delivered["work_id"])
 
     def test_queue_drain_delivers_message_the_worker_parked_under_same_key(self):
         calls = self._answer_injects(self.PARKED, self.SENT)
@@ -932,6 +939,7 @@ class TestEngineHost(unittest.TestCase):
         })
         self.assertFalse(self._drain().get("queued"))
         self.assertEqual(len(calls), 2)
+        self.host._track_async.assert_called_once()
 
     def test_queue_drain_never_repeats_an_uncertain_attempt(self):
         calls = self._answer_injects(
