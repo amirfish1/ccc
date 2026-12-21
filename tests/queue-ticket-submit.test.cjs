@@ -3,6 +3,21 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const source = fs.readFileSync('static/queue-ticket-submit.js', 'utf8');
+test('a project task shows the result without mistaking a requested run for completion', () => {
+  const app = fs.readFileSync('static/app.js', 'utf8');
+  const start = app.indexOf('function projectTaskStatus(');
+  const end = app.indexOf('\n  }', start);
+  assert.ok(start > 0 && end > start);
+  const status = vm.runInNewContext('(' + app.slice(start, end + 4) + ')');
+  const task = {status:'open', run_requested:true};
+  assert.match(status(task, 'Missing engine'), /Waiting for a worker. Missing engine/);
+  assert.match(status({...task, run_requested:false}), /Saved for later/);
+  assert.match(status({...task, status:'in_progress'}), /Claimed/);
+  assert.match(status({...task, needs_input:true}), /Needs your answer/);
+  assert.match(status({...task, status:'in_review', resolution:'Patch attached'}), /Ready for review · Patch attached/);
+  assert.equal(status({...task, status:'closed', resolution:{summary:'Tests passed'}}), 'Closed · Tests passed');
+  assert.ok(status({status:'closed', resolution:{summary:'x'.repeat(999)}}).length < 300);
+});
 const reply = (status, data) => ({ok: status >= 200 && status < 300, status, json: async () => data});
 function fixture(fetch, storage = new Map(), expireRequests = false) {
   const calls = [], retries = [];

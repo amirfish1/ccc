@@ -39036,6 +39036,22 @@
       row.scrollIntoView({ block: 'center' });
     }
   }
+  function projectTaskStatus(item, issue) {
+    if (item.needs_input || item.status === 'awaiting_answer') return 'Needs your answer · Open the ticket to reply.';
+    if (item.status === 'closed' || item.status === 'in_review') {
+      const summary = typeof item.resolution === 'string' ? item.resolution : item.resolution?.summary;
+      const text = typeof summary === 'string' ? summary.trim() : '';
+      const state = item.status === 'closed' ? 'Closed' : 'Ready for review';
+      return state + ' · ' + (text.length > 280 ? text.slice(0, 280) + '…' : text || 'Open the ticket for details.');
+    }
+    if (item.status === 'awaiting_release') return 'Waiting for release · Open the ticket for details.';
+    if (item.status === 'blocked') return 'Blocked · Open the ticket to see why.';
+    if (item.status === 'in_progress' || item.claimed_by) return 'Claimed · Open the ticket to check progress.';
+    if (item.status !== 'open') return 'Check the ticket for the latest status.';
+    if (!item.run_requested) return 'Saved for later. No run requested.';
+    return 'Waiting for a worker. ' + (issue || 'Cancel while it’s waiting to keep it for later.');
+  }
+
   // Project tasks use their own local manual list. The ordinary ticket
   // composer remains the explicit entry point for configured queues.
   function openProjectTask(trigger) {
@@ -39142,22 +39158,9 @@
       cancel.hidden = !queued;
       save.hidden = true;
       el('[data-detail]').hidden = el('[data-done]').hidden = false;
-      const states = {
-        in_progress: 'Claimed · Open the ticket to check the worker and its progress.',
-        in_review: 'Ready for review · Open the ticket to review the work.',
-        closed: 'Closed · Open the ticket for the result.',
-        awaiting_answer: 'Needs your answer · Open the ticket to reply.',
-        awaiting_release: 'Waiting for release · Open the ticket for details.',
-        blocked: 'Blocked · Open the ticket to see why.',
-      };
       const queue = _uxqHealthCache.queues?.find(q => q.queue === item.project);
       const issue = queue?.config_issue || queue?.spawn_issue;
-      const message = item.needs_input ? states.awaiting_answer
-        : queued && issue ? 'Waiting for a worker. ' + issue
-        : queued ? 'Waiting for a worker. Cancel while it’s waiting to keep it for later.'
-        : open ? 'Saved for later. No run requested.'
-        : (states[item.status] || 'Check the ticket for the latest status.');
-      el('[data-status]').textContent = message;
+      el('[data-status]').textContent = projectTaskStatus(item, issue);
       refresh();
     }
     function updateList() {
@@ -39172,6 +39175,7 @@
       timer = setTimeout(async () => {
         if (!modal.open || busy || version !== generation) return;
         if (!document.hidden) {
+          if (item.status === 'open' && item.run_requested) _fetchUxqHealth(false).catch(() => {});
           try {
             const res = await fetch('/api/ux-fixes/item?ref=' + encodeURIComponent(item.ref),
               {cache:'no-store', signal:AbortSignal.timeout(8000)});

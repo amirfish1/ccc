@@ -38392,7 +38392,7 @@ dialog.project-task {
 .project-task p { margin: 10px 0 0; font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
 .project-task [data-note] { font-size: 15px; color: var(--text); max-height: 24dvh; overflow: auto; white-space: pre-wrap; }
 .project-task [data-ref] { color: var(--accent); overflow-wrap: anywhere; }
-.project-task [data-status] { margin-top: 18px; padding: 12px; border-left: 3px solid var(--accent); background: var(--bg); }
+.project-task [data-status] { margin-top: 18px; padding: 12px; border-left: 3px solid var(--accent); background: var(--bg); overflow-wrap: anywhere; }
 .project-task .pt-error { color: var(--text); border-left: 3px solid #e89849; padding-left: 9px; }
 .fq-qp-card .pt-new { margin: 8px 12px; font-size: 13px; flex-shrink: 0; }
 @media (max-width: 520px) {
