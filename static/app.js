@@ -41537,6 +41537,7 @@
   // Aggregate status for a ToolGroup header (kimi-web ToolGroup.vue):
   // any running → running; else any error → failed; else done.
 
+  // Shared conversation-content.js: paintToolNames.
   // Shared conversation-content.js: _kimiUpdateToolGroupHead.
   // CCC-254: provisional (live overlay) tool rows are removed outside the
   // regroup path when the rollout supersedes them. Recount every group in

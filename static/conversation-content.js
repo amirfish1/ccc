@@ -1242,6 +1242,29 @@
     return '';
   }
 
+  // Write a summary with its tool names marked, so they read at a glance.
+  function paintToolNames(el, text, names) {
+    const pending = new Set((names || []).filter(Boolean));
+    const pattern = Array.from(pending).sort((a, b) => b.length - a.length)
+      .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    // Splitting on a capture group leaves the matched names at odd indexes.
+    const parts = pattern ? String(text).split(new RegExp('\\b(' + pattern + ')\\b')) : [text];
+    el.replaceChildren(...parts.map((part, i) => {
+      if (i % 2 === 0 || !pending.delete(part)) return part;
+      const mark = document.createElement('span');
+      mark.className = 'tool-name-mark';
+      mark.textContent = part;
+      return mark;
+    }).filter(part => part !== ''));
+  }
+
+  // The tool name a one-call summary spells out. A command summary shows the
+  // command instead, so there is nothing in it to mark.
+  function summarizedToolNames(toolCall) {
+    const name = toolDisplayName(toolCallName(toolCall));
+    return isCommandActivityTool(name) && toolCallDetailText(toolCall) ? [] : [name];
+  }
+
   function updateToolGroupLabel(group) {
     if (!group) return;
     const label = group.querySelector('.tcg-label');
@@ -1286,8 +1309,8 @@
     }
     if (count === 1) {
       const only = group.querySelector('.tool-call-group-body > .event.tool-only');
-      label.textContent = only ? summarizeToolCall(only) : 'Ran 1 command';
       const onlyCall = only ? only.querySelector('.tool-call') : null;
+      paintToolNames(label, only ? summarizeToolCall(only) : 'Ran 1 command', onlyCall ? summarizedToolNames(onlyCall) : []);
       label.title = onlyCall ? toolCallDetailText(onlyCall) : '';
       if (resultEl) resultEl.textContent = onlyCall ? toolCallResultSnippet(onlyCall) : '';
     } else if (count > 1 && codeReads === count) {
@@ -1354,7 +1377,8 @@
       const namedSummary = summarizeNamedToolCalls(namedRemainder);
       if (namedSummary) parts.push(namedSummary);
       const text = parts.length ? parts.join('; ') : 'Ran ' + count + ' commands';
-      label.textContent = text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+      paintToolNames(label, text ? text.charAt(0).toUpperCase() + text.slice(1) : text,
+        namedRemainder.map(tc => readableToolName(toolCallName(tc))));
       label.title = '';
       if (resultEl) resultEl.textContent = '';
     } else {
@@ -1756,7 +1780,7 @@
         if (label && !names.includes(label)) names.push(label);
       }
       const namesSuffix = names.length ? ' (' + names.join(', ') + ')' : '';
-      title.textContent = count + ' tool call' + (count === 1 ? '' : 's') + namesSuffix;
+      paintToolNames(title, count + ' tool call' + (count === 1 ? '' : 's') + namesSuffix, names);
     }
     // CCC-254: purple wt / ccc / CCC API chips in the header, so a collapsed
     // group still shows its orchestration use outside compact view too.
@@ -1923,6 +1947,7 @@
         slot = document.createElement('div');
         slot.className = 'activity-run';
         slot.innerHTML = '<div class="activity-run-header"><button type="button" class="activity-run-toggle" aria-expanded="false">Working</button>'
+          + '<span class="activity-run-tools" dir="auto"></span>'
           + '<span class="activity-run-orchestration"></span></div>'
           + '<div class="activity-run-message"><div class="activity-run-note activity-run-opening-note" dir="auto"></div>'
           + '<span class="activity-run-timer" role="timer" aria-label="Time since opening update" hidden></span></div>'
@@ -1985,6 +2010,11 @@
       const toggle = slot.querySelector('.activity-run-toggle');
       const heading = compact ? (count ? count + (count === 1 ? ' action' : ' actions') : 'Activity') : 'Working';
       if (toggle.textContent !== heading) toggle.textContent = heading;
+      // Name the tools beside the count, so nobody has to open the block.
+      const toolNames = [...new Set(toolCalls.map(call =>
+        call.querySelector('.tool-name, .kimi-tool-name')?.textContent.trim()).filter(Boolean))].join(', ');
+      const toolsEl = slot.querySelector('.activity-run-tools');
+      if (toolsEl.textContent !== toolNames) toolsEl.textContent = toolsEl.title = toolNames;
       const firstNote = narration[0];
       const lastNote = narration[narration.length - 1];
       const openingText = firstNote && firstNote !== lastNote ? firstNote.textContent.trim() : '';

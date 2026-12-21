@@ -2053,7 +2053,8 @@
     background: var(--surface-2);
     white-space: nowrap;
   }
-  .tool-call .tool-name { color: var(--orange); font-weight: 600; }
+  .tool-name-mark { color: var(--purple); }
+  .tool-call .tool-name { color: var(--purple); font-weight: 600; }
   .tool-call.tool-call-ok .tool-name::after {
     content: ' ok';
     color: var(--green);
@@ -2538,8 +2539,13 @@
   .activity-run-orchestration { display: none; }
   body.conv-compact .conversations-view .activity-run { display: flex; flex-direction: column; }
   body.conv-compact .activity-run-message:has(.activity-run-opening-note) { order: -1; }
-  body.conv-compact .activity-run-header { display: flex; align-items: center; }
-  body.conv-compact .activity-run-toggle { flex: none; white-space: nowrap; }
+  .activity-run-header { display: flex; align-items: center; }
+  .activity-run-toggle { flex: none; white-space: nowrap; }
+  .activity-run-tools {
+    min-width: 0; margin-inline-start: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--purple); font-size: 11px; font-weight: 600;
+  }
+  .activity-run-tools:empty { display: none; }
   body.conv-compact .activity-run:not(.has-error).has-command-preview > .activity-run-message:has(.activity-run-preview):not(:has(.activity-run-cancel)),
   body.conv-compact .activity-run-message:has(> .activity-run-preview:empty):not(:has(.activity-run-cancel)) { display: none; }
   body.conv-compact .conversations-view .activity-run-orchestration .cc-orch-chip {
@@ -3019,7 +3025,7 @@
   .conv-pane.is-webui-session .kimi-tool-glyph {
     display: inline-flex; align-items: center; color: var(--kw-faint); flex: none;
   }
-  .conv-pane.is-webui-session .kimi-tool-name { font-weight: 500; flex: none; }
+  .conv-pane.is-webui-session .kimi-tool-name { font-weight: 500; flex: none; color: var(--purple); }
   .conv-pane.is-webui-session .kimi-tool-arg {
     color: var(--kw-muted); font-size: 12px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

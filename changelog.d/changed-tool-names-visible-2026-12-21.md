@@ -1,0 +1,1 @@
+- Collapsed activity in a conversation now names the tools it used next to the action count, and tool names are shown in purple.

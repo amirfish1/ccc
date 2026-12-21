@@ -507,3 +507,68 @@ test('real renderers replace consecutive thoughts in a steady slot, then preserv
     }
   } finally { await browser.close(); }
 });
+
+test('collapsed activity names its tools in purple without opening it (CCC-980)', async () => {
+  const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (request.isNavigationRequest()) return request.respond({ status: 200, contentType: 'text/html',
+        body: fs.readFileSync(require.resolve('../static/index.html'), 'utf8') });
+      if (respondConversationAsset(request)) return;
+      if (url.pathname === '/static/app.js') return request.respond({ status: 200, contentType: 'application/javascript', body: exposed });
+      if (url.pathname === '/static/app.css') return request.respond({ status: 200, contentType: 'text/css', body: css });
+      // Serve any other real script (e.g. archive helpers) the page loads.
+      const staticFile = /^\/static\/[\w.-]+\.js$/.test(url.pathname) && require('node:path').join(__dirname, '..', url.pathname);
+      if (staticFile && fs.existsSync(staticFile)) return request.respond({ status: 200, contentType: 'application/javascript', body: fs.readFileSync(staticFile, 'utf8') });
+      return request.respond({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await page.goto('http://ccc-thinking.test/', { waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.thinkingTest);
+    for (const width of [1280, 390]) for (const theme of ['dark', 'light']) for (const mode of ['compact', 'normal']) {
+      await page.setViewport({ width, height: 850 });
+      await page.evaluate(() => window.cccMobileNav.show());
+      await page.waitForFunction(() => !document.querySelector('.main').getAnimations().some(a => a.playState === 'running'));
+      const result = await page.evaluate(({theme, mode}) => {
+        document.documentElement.dataset.theme = theme;
+        const h = window.thinkingTest, paneId = h.activePaneId(), view = h.getConvViewForPane(paneId);
+        view.closest('.conv-pane').classList.remove('is-webui-session', 'is-codex-session');
+        view.style.cssText = 'display:block;position:fixed;inset:60px 16px 100px;overflow:auto;z-index:9999;background:var(--bg)';
+        h.setConvViewMode(mode);
+        view.replaceChildren();
+        const tool = (line, name, detail) => ({type:'assistant',line,blocks:[{kind:'tool_use',name,id:'t' + line,detail}]});
+        h.renderConversationEvents([
+          {type:'user_text',line:1,text:'Who teaches today?'},
+          tool(2,'ask_becky','Jimmy, who is teaching today?'),
+          {type:'result',line:3},
+          {type:'user_text',line:4,text:'And my requests?'},
+          tool(5,'ask_becky','Any ask_becky news?'), tool(6,'ask_becky','Again'), tool(7,'list_my_requests',''), tool(8,'Bash','git status'),
+          {type:'result',line:9},
+        ], paneId, {initialLoad:true});
+        const probe = document.createElement('i');
+        probe.style.color = 'var(--purple)'; view.append(probe);
+        const purple = getComputedStyle(probe).color; probe.remove();
+        const slots = [...view.querySelectorAll('.activity-run')];
+        const tools = slots.map(slot => slot.querySelector('.activity-run-tools'));
+        const oneLine = slots.every(slot => slot.querySelector('.activity-run-header').getBoundingClientRect().height
+          <= slot.querySelector('.activity-run-toggle').getBoundingClientRect().height + 1);
+        const collapsed = tools.map(el => el.checkVisibility() && getComputedStyle(el).color === purple && el.textContent);
+        const fits = view.scrollWidth <= view.clientWidth + 1;
+        slots.forEach(slot => slot.querySelector('button').click());
+        const labels = [...view.querySelectorAll('.tcg-label')];
+        return {collapsed, oneLine, fits, labels:labels.map(el => el.textContent),
+          marks:labels.map(el => [...el.querySelectorAll('.tool-name-mark')].filter(m => getComputedStyle(m).color === purple).map(m => m.textContent))};
+      }, {theme, mode});
+      assert.deepEqual(result, {collapsed:['ask_becky','ask_becky, list_my_requests, Bash'], oneLine:true, fits:true,
+        labels:['Ran ask_becky: Jimmy, who is teaching today?', result.labels[1]],
+        marks:[['ask_becky'],['ask becky','list my requests']]}, JSON.stringify({width,theme,mode}));
+      if (process.env.CCC_THINKING_SCREENSHOTS) {
+        await page.screenshot({path:process.env.CCC_THINKING_SCREENSHOTS + '/open-' + width + '-' + theme + '-' + mode + '.png'});
+        await page.evaluate(() => document.querySelectorAll('.activity-run-toggle').forEach(b => b.click()));
+        await page.screenshot({path:process.env.CCC_THINKING_SCREENSHOTS + '/shut-' + width + '-' + theme + '-' + mode + '.png'});
+      }
+    }
+  } finally { await browser.close(); }
+});
