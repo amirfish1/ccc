@@ -49,7 +49,11 @@ async function open(browser, viewport) {
     }
     if (url.pathname === '/api/session-sections') {
       if (r.method() === 'POST') {
-        if (store.fail) return json({ ok: false, error: 'disk full' }, 500);
+        if (store.fail) {
+          // Long enough for the optimistic move to be seen first.
+          await new Promise(resolve => setTimeout(resolve, 600));
+          return json({ ok: false, error: 'disk full' }, 500);
+        }
         const picks = JSON.parse(r.postData() ?? await r.fetchPostData()).sections;
         store.posts.push(picks);
         for (const [sid, section] of Object.entries(picks)) {

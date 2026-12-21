@@ -25434,7 +25434,7 @@
             +     quickTrashBtn
             +     '<button type="button" class="conv-kebab-btn" data-role="kebab" title="Actions" aria-label="Row actions" aria-expanded="false"><span class="conv-kebab-dot"></span><span class="conv-kebab-dot"></span><span class="conv-kebab-dot"></span></button>'
             +   '</span>'
-            +   '<div class="conv-row-actions">' + lifecycleButtons + startBtn + pinBtn + moveSectionBtn + sessionIdChipHtml
+            +   '<div class="conv-row-actions">' + lifecycleButtons + startBtn + pinBtn + sessionIdChipHtml + moveSectionBtn
             +     (extraRowActions ? '<details class="conv-row-more-actions"><summary>More actions</summary>' + extraRowActions + '</details>' : '')
             +   '</div>'
             + '</div>'
