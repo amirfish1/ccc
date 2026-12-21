@@ -51,11 +51,32 @@ if commits="$(g rev-list @{u}..HEAD 2>/dev/null)"; then
 else
   p "? unpushed commit(s) on main"
 fi
-extra="$(g worktree list --porcelain | grep '^worktree ' | tail -n +2)"
-[ -z "$extra" ] || w "open worktree(s): $(echo "$extra" | sed 's/^worktree //' | tr '\n' ' ')"
-# Unpushed = reachable from the branch but from no remote ref. Branches already
-# pushed (even if squash-merged, so "not merged" by ancestry) are fine.
-unpushed="$(g for-each-ref --format='%(refname:short)' refs/heads | while read -r b; do
-  [ "$(g rev-list --count "$b" --not --remotes 2>/dev/null)" != 0 ] && echo "$b"; done)"
-[ -z "$unpushed" ] || w "local branch(es) with commits on no remote: $(echo "$unpushed" | tr '\n' ' ')"
+# Record reviewed holds only in local Git config. Use one value per tip:
+# git config --local --add releaseCheck.hold '<full SHA> refs/heads/topic'
+# Append ' /absolute/worktree/path' in a separate value for a clean checkout.
+# Remove with git config --local --unset-all releaseCheck.hold
+holds="$(g config --local --get-all releaseCheck.hold || true)"
+held() { grep -Fxq -- "$1" <<< "$holds"; }
+extra="$(g worktree list --porcelain | grep '^worktree ' | tail -n +2 | sed 's/^worktree //')"
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  if [ -n "$holds" ] && ref="$(g -C "$path" symbolic-ref -q HEAD)" &&
+     tip="$(g -C "$path" rev-parse HEAD)" && held "$tip $ref $path" &&
+     changes="$(g -C "$path" status --porcelain -uall)" && [ -z "$changes" ]; then
+    echo "INFO $r: reviewed worktree $path at $tip"
+  else
+    w "open worktree(s): $path"
+  fi
+done <<< "$extra"
+# Only local commits unreachable from every remote need review.
+unpushed=""
+while read -r tip ref; do
+  [ "$(g rev-list --count "$tip" --not --remotes 2>/dev/null)" != 0 ] || continue
+  if held "$tip $ref"; then
+    echo "INFO $r: reviewed branch $ref at $tip"
+  else
+    unpushed="$unpushed ${ref#refs/heads/}"
+  fi
+done < <(g for-each-ref --format='%(objectname) %(refname)' refs/heads)
+[ -z "$unpushed" ] || w "local branch(es) with commits on no remote:$unpushed"
 finish "${2:-}"

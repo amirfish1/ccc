@@ -133,3 +133,32 @@ def test_separate_driver_inspects_canonical_checkout(gate):
     assert release.returncode == 0, release
     assert f"BLOCK {checkout}" in release.stdout
     assert json.loads(store.read_text()) == []
+
+
+def test_local_holds_require_exact_tip_and_clean_worktree(gate):
+    checkout, _, _, _ = gate
+    tree = checkout.parent / "review tree"
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
+
+    def check():
+        result = subprocess.run([checkout / "scripts/repo-clean-check.sh", checkout],
+                                text=True, capture_output=True)
+        assert result.returncode == 1 and "BLOCK " in result.stdout  # dirty main
+        return result.stdout
+
+    git("worktree", "add", "-b", "topic", str(tree))
+    commit = ("-C", str(tree), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+              "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Change")
+    git(*commit)
+    assert check().count("WARN ") == 2
+    hold = git("rev-parse", "topic") + " refs/heads/topic"
+    for value in (hold, f"{hold} {tree}"):
+        git("config", "--local", "--add", "releaseCheck.hold", value)
+    assert "WARN " not in check()
+    (tree / "new").touch()
+    assert "open worktree" in check()
+    (tree / "new").unlink()
+    git(*commit)
+    assert check().count("WARN ") == 2
