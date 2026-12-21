@@ -35875,6 +35875,7 @@ body.ccc-spawn-cwd-collapsed .conv-input-context.visible.is-new-session { grid-t
 .session-lifecycle-content[hidden] { display: none !important; }
 .session-lifecycle-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 [data-session-section="needs-you"] .session-lifecycle-dot { background: var(--orange, #d9a441); }
+[data-session-section="autopilot"] .session-lifecycle-dot { background: var(--green, #3fb950); }
 [data-session-section="finished"] .session-lifecycle-dot { background: var(--text-muted); }
 .session-lifecycle-count { padding: 0 6px; border-radius: 5px; background: var(--surface-2); letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .session-lifecycle-empty { padding: 8px 8px 12px; color: var(--text-muted); font-size: 12px; }

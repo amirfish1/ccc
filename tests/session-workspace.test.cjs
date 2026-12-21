@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { loadRowOutcomeView } = require('./row_outcome_view_harness.cjs');
 const source = require('./legacy-dashboard-source.cjs');
 function load(stubs = {}) {
-  const start = source.indexOf('  function ticketSessionSection(');
+  const start = source.indexOf('  function sessionOnAutopilot(');
   const end = source.indexOf('  // Completion and explicit archiving', start);
   const helpers = ['_archiveWindowTsSec', '_archiveWindowRowTs', '_ultraFreshTime', 'sidebarSessionWorking'].map(name => {
     const begin = source.indexOf('  function ' + name + '(');
@@ -154,6 +154,52 @@ test('an agent-owned pending step stays active without becoming a user decision'
   assert.equal(section(row('pending', { ...pending, archived: true, trashed: true })), 'archived');
 });
 
+const MIN = 60;
+const ago = minutes => Date.now() / 1000 - minutes * MIN;
+test('a turn joins On autopilot only after it outlasts the owner exchange', () => {
+  const { ticketSessionSection: section } = load();
+  const working = (extra) => row('w', { state: 'working', last_event_type: 'assistant', ...extra });
+  const typed = minutes => ({ last_owner_input_at: ago(minutes), turn_driver: { kind: 'human', at: ago(minutes) } });
+  assert.equal(section(working(typed(3))), 'active');
+  assert.equal(section(working(typed(11))), 'autopilot');
+  assert.equal(section(working()), 'active', 'an unknown owner time is not evidence');
+  assert.equal(section(working({ ...typed(11), needs_approval: true })), 'needs-you');
+  assert.equal(section(working({ ...typed(90), _ownerInputAt: Date.now() - 1000 })), 'active');
+});
+test('a turn started by a ticket or another session is On autopilot unless the owner owes an answer', () => {
+  const { ticketSessionSection: section } = load();
+  const woken = { state: 'working', last_event_type: 'user', modified: ago(1),
+    last_owner_input_at: ago(5), turn_driver: { kind: 'service', at: ago(1) } };
+  assert.equal(section(row('a', woken)), 'autopilot');
+  assert.equal(section(row('a', { ...woken, last_event_type: 'assistant',
+    session_state: { next_step_user: 'Choose a region.' } })), 'active');
+  assert.equal(section(row('a', { ...woken, last_owner_input_at: ago(0.2) })), 'active');
+});
+test('a new live prompt counts as the owner until the row attributes it', () => {
+  const at = ago(0.1);
+  const { ticketSessionSection: section } = load({
+    _applyLiveOverlayToRow: c => ({ ...c, state: 'working', last_event_type: 'user', last_event_ts: at }),
+  });
+  const base = { modified: ago(30), last_owner_input_at: ago(60) };
+  assert.equal(section(row('a', { ...base, turn_driver: { kind: 'service', at: ago(30) } })), 'active');
+  assert.equal(section(row('a', { ...base, turn_driver: { kind: 'service', at } })), 'autopilot');
+});
+test('an idle session waits On autopilot only for something other than the owner', () => {
+  const { ticketSessionSection: section, stableTicketSessionGroups: groups } = load();
+  const plan = (text, next = 'None.') => row('p', { state: 'idle', last_event_type: 'assistant', session_state: {
+    next_step_user: next, completion: { valid: true, ready_to_close: false, remaining_actions: [{ text }] } } });
+  const waiting = plan('Agent: when TASK-7 closes, check the result');
+  assert.equal(section(waiting), 'autopilot');
+  assert.equal(section(plan('External: vendor sends the file')), 'autopilot');
+  assert.equal(section(plan('Agent: build the importer')), 'active', 'nobody is working on it');
+  assert.equal(section(plan('Agent: when TASK-7 closes, check', 'Choose a region.')), 'needs-you');
+  assert.equal(section({ ...waiting, last_event_type: 'user' }), 'active');
+  assert.equal(section({ ...waiting, explicitly_archived: true }), 'archived');
+  assert.deepEqual(Array.from(groups([waiting]).autopilot, r => r.session_id), ['p']);
+  const { ticketSessionSection: handed } = load({ rowOutcomeView: () => ({ kind: 'handoff' }) });
+  assert.equal(handed(row('h', { state: 'idle' })), 'autopilot');
+});
+
 test('Active renders Needs You and working rows as one time-ordered list in every ticket tab', () => {
   const start = source.indexOf('const sectionHtml = (key, label, hint) => {');
   const body = source.slice(start, source.indexOf('if (!_sessionsByState)', start));
@@ -179,5 +225,5 @@ test('Active puts today-starred clusters in a Today group', () => {
   const start = source.indexOf('const renderSectionRows = (rows, opts = {}) => {');
   const body = source.slice(start, source.indexOf('const renderClusterList', start));
   assert.ok(body.includes('todayStarActive(cl.rows[0] && cl.rows[0].card)'));
-  assert.ok(source.includes("renderSectionRows(rows, { todayFirst: key === 'active' })"));
+  assert.ok(source.includes("renderSectionRows(rows, { todayFirst: key === 'active' || key === 'autopilot' })"));
 });

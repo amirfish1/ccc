@@ -10,7 +10,7 @@ const marker = '\n})();\n\n/* === Hero: Fleet Pulse === */';
 assert.ok(app.includes(marker));
 const exposed = app.replace('const _renderRow = (c, opts = {}) => {',
   'const _renderRow = (c, opts = {}) => { window.projectGroupRowsBuilt++;').replace(marker, `
-  window.projectGroupTest = {openSelection: () => currentConversation, seed(grouping='project', starred=true, tab='alltickets', withArchive=false, search='', withFinished=false) {
+  window.projectGroupTest = {openSelection: () => currentConversation, seed(grouping='project', starred=true, tab='alltickets', withArchive=false, search='', withFinished=false, withAutopilot=false) {
     // API fixtures are empty; keep their background refresh from replacing
     // the explicit rows under test while exercising the real list renderer.
     renderArchiveList=()=>renderConversationList(conversationsData);
@@ -32,6 +32,8 @@ const exposed = app.replace('const _renderRow = (c, opts = {}) => {',
     if(withArchive)Object.assign(rows[2],{archived:true,explicitly_archived:true});
     if(withFinished)rows.push(row('finished-topic',5,{is_live:false,
       idea_ticket:{ref:'IDEAS-5',queue:'IDEAS',closed:true}}));
+    if(withAutopilot)rows.push(row('autopilot-topic',6,{state:'working',last_event_type:'assistant',
+      last_owner_input_at:now-3600,turn_driver:{kind:'human',at:now-3600}}));
     _todayStars=starred ? {'starred-topic':now} : {};
     conversationsData=rows; archiveData=rows; archiveLoaded=true; archiveDataWindow="all";
     window.projectGroupRowsBuilt=0;
@@ -190,6 +192,14 @@ test('Today stars keep a project together while chronological mode retains its T
     const finished='[data-session-section="finished"]';
     await page.evaluate(()=>projectGroupTest.seed('time',false,'alltickets',true,'',true));
     assert.ok(await page.$(finished+' [data-session-id="finished-topic"]'));
+    const autopilot='[data-session-section="autopilot"]';
+    assert.equal(await page.$(autopilot),null,'an empty On autopilot section takes no space');
+    await page.evaluate(()=>projectGroupTest.seed('time',false,'alltickets',true,'',true,true));
+    assert.deepEqual(await page.$$eval('#convList [data-session-section]',els=>els.map(el=>el.dataset.sessionSection)),
+      ['finished','active','autopilot','archived']);
+    assert.equal(await page.$eval(autopilot+' [data-session-id="autopilot-topic"]',el=>el.checkVisibility()),true);
+    assert.equal(await page.$(active+' [data-session-id="autopilot-topic"]'),null);
+    if(process.env.CCC_SESSION_FAMILY_SCREENSHOTS)await page.screenshot({path:process.env.CCC_SESSION_FAMILY_SCREENSHOTS+'/autopilot.png'});
     const chooseGrouping = async grouping => {
       const menu = '[data-role="archived-overflow"]';
       const option = menu+' [data-grouping="'+grouping+'"]';
@@ -202,6 +212,7 @@ test('Today stars keep a project together while chronological mode retains its T
     assert.equal(await page.$eval(project+' [data-session-id="finished-topic"]',el=>
       !!el.closest('.conv-folder-group').querySelector('[data-session-id="regular-topic"]')),true,
     'active and finished sessions share a single project group');
+    assert.ok(await page.$(project+' [data-session-id="autopilot-topic"]'),'project groups keep autopilot sessions');
     assert.equal(await page.$eval(archiveToggle,el=>el.getAttribute('aria-expanded')),'false');
     await chooseGrouping('time');
     assert.ok(await page.$(finished+' [data-session-id="finished-topic"]'));

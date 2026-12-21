@@ -11,8 +11,8 @@ const fn = name => {
 const outcome = loadRowOutcomeView();
 const context = { _ultraFreshCurrent: c => c, _applyLiveOverlayToRow: c => c,
   sessionIsOptimisticallySending: () => false, sidebarSessionWorking: () => false,
-  rowOutcomeView: outcome };
-const section = vm.runInNewContext(fn('ticketSessionSection') + '\nticketSessionSection;', context);
+  _ultraFreshTime: v => Number(v) || 0, rowOutcomeView: outcome };
+const section = vm.runInNewContext(fn('sessionOnAutopilot') + fn('ticketSessionSection') + '\nticketSessionSection;', context);
 const row = { session_id: 'verdict-test', last_event_type: 'assistant', state: 'waiting',
   last_assistant_text: '{"verdict": "pass"}',
   session_state: { did: 'Returned the requested JSON verdict.', response_complete: true } };

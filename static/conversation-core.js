@@ -955,7 +955,7 @@
     const hasNext = next && !/^(?:none|nothing|no action(?: is)? needed|n\/a|not applicable)[.!]?(?:\s+[—–-]\s+.*)?$/i.test(next);
     const hasAnswer = !!text;
     const did = String(summary.did || '').trim();
-    const base = { hasAnswer, ready, offerClose, attn: null };
+    const base = { hasAnswer, ready, offerClose, attn: null, ownerStep: !!hasNext };
     const completion = summary.completion;
     const planned = !hasNext && completion && completion.valid === true && !completion.ready_to_close
       && Array.isArray(completion.remaining_actions) && completion.remaining_actions[0];
@@ -1389,22 +1389,44 @@
     return false;
   }
 
+  // The owner has handed over the instructions and the work goes on without
+  // them. A running turn alone is no proof: right after an owner message it is
+  // still a conversation, so it counts only once the turn has outlasted a quick
+  // exchange, or when something other than the owner started it.
+  function sessionOnAutopilot(c, live, outcome, now = Date.now()) {
+    if (outcome.kind !== 'working') {
+      // An agent step without a trigger has nobody working on it: keep Active.
+      return outcome.kind === 'handoff' || (outcome.kind === 'plan'
+        && (outcome.planOwner === 'external' || (outcome.planOwner === 'agent' && outcome.eventDriven)));
+    }
+    const driver = c.turn_driver || {};
+    // Live updates do not say who wrote a new prompt, so it counts as the
+    // owner's until the list row attributes it. A wake-up from a ticket or
+    // another session then carries the same time on both sides.
+    const ownerAt = Math.max(_ultraFreshTime(c.last_owner_input_at), _ultraFreshTime(c._ownerInputAt),
+      live.last_event_type === 'user' ? _ultraFreshTime(live.last_event_ts) : 0);
+    if (['session', 'service', 'background'].includes(driver.kind)
+        && _ultraFreshTime(driver.at) + 2000 >= ownerAt) return !outcome.ownerStep;
+    return ownerAt > 0 && now - ownerAt >= 10 * 60 * 1000;
+  }
+
   function ticketSessionSection(c) {
     if (c.trashed) return 'archived';
     c = _ultraFreshCurrent(c);
     const live = _applyLiveOverlayToRow(c);
     if (sessionIsOptimisticallySending(c.session_id || c.id)) return 'active';
     if (c.explicitly_archived ?? c.idea_ticket?.explicitly_archived) return 'archived';
-    if (c.last_event_type === 'user'
+    const working = sidebarSessionWorking(c, live);
+    if (!working && (c.last_event_type === 'user'
         || (live.last_event_type === 'user'
-          && _ultraFreshTime(live.last_event_ts) > _ultraFreshTime(c.modified || c.mtime))
-        || sidebarSessionWorking(c, live)) return 'active';
-    if (live.needs_approval || live.question_waiting) return 'needs-you';
+          && _ultraFreshTime(live.last_event_ts) > _ultraFreshTime(c.modified || c.mtime)))) return 'active';
+    if (!working && (live.needs_approval || live.question_waiting)) return 'needs-you';
     const outcome = rowOutcomeView(c);
-    if (outcome.kind === 'plan') return 'active';
+    if (working) return sessionOnAutopilot(c, live, outcome) ? 'autopilot' : 'active';
+    if (outcome.kind === 'plan') return sessionOnAutopilot(c, live, outcome) ? 'autopilot' : 'active';
     if (c.archived) return 'finished';
     if (outcome.kind === 'next') return 'needs-you';
-    if (outcome.kind === 'working') return 'active';
+    if (sessionOnAutopilot(c, live, outcome)) return 'autopilot';
     if (c.session_state?.response_complete === true && outcome.ready) return 'finished';
     return c.idea_ticket?.closed ? 'finished' : 'active';
   }
@@ -13789,7 +13811,7 @@
     const cards = sessions ? sessions.cards : [];
     if (cards.some(c => rowOutcomeView(_ultraFreshCurrent(_applyLiveOverlayToRow(c))).kind === 'working')) return {label:'Working', rank:0, css:'is-working'};
     const sections = cards.map(ticketSessionSection);
-    if (sections.includes('active')) return {label:'Open', rank:2, css:'is-open'};
+    if (sections.includes('active') || sections.includes('autopilot')) return {label:'Open', rank:2, css:'is-open'};
     if (item.status === 'closed' || item.closed_at) return {label:'Resolved', rank:4, css:'is-resolved'};
     if (sections.includes('finished')) return {label:'Finished', rank:4, css:'is-resolved'};
     return cards.length ? {label:'Archived', rank:5, css:'is-resolved'} : {label:'Open', rank:2, css:'is-open'};

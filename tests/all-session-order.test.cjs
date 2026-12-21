@@ -27,7 +27,7 @@ function render(rows, { lane = 'alltickets', mode = 'state', grouping = 'time' }
     todayStarActive: () => false,
     stableTicketSessionGroups: items => ({
       'needs-you': items.filter(r => r.question_waiting),
-      active: items.filter(r => !r.question_waiting), finished: [], archived: [],
+      active: items.filter(r => !r.question_waiting), autopilot: [], finished: [], archived: [],
     }),
     _allTabTreeRowsFor: items => items.map(card => ({ card, depth: 0 })),
     _allTabRowsToClusters: items => items.map(item => ({ rows: [item] })),

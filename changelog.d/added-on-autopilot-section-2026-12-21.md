@@ -1,0 +1,1 @@
+- The session list has a new **On autopilot** section below Active. It holds sessions that carry on without you: still working 10 minutes after your last message, started by a ticket or another session, or waiting on something other than you. A session returns to Active when it needs you or you write to it.

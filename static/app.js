@@ -6569,6 +6569,7 @@
   // belongs in Finished, along with delivered JSON-only verdicts. An idle
   // turn and a recommendation to close ordinary work stay Active.
 
+  // Shared conversation-core.js: sessionOnAutopilot.
   // Shared conversation-core.js: ticketSessionSection.
   // Activity determines order; equal timestamps use ticket identity so polls
   // cannot shuffle ties. Selection never freezes a session's current category.
@@ -6577,7 +6578,7 @@
     const ordered = rows.slice().sort((a, b) =>
       _archiveWindowRowTs(b) - _archiveWindowRowTs(a)
       || String(keyFor(a)).localeCompare(String(keyFor(b))));
-    const groups = { 'needs-you': [], active: [], finished: [], archived: [] };
+    const groups = { 'needs-you': [], active: [], autopilot: [], finished: [], archived: [] };
     ordered.forEach(c => {
       groups[ticketSessionSection(c)].push(c);
     });
@@ -28110,6 +28111,7 @@
     let _trashHtml = '';
     let _ideaArchivedHtml = '';
     let _finishedSessionsHtml = '';
+    let _autopilotSessionsHtml = '';
     const _sessionsByState = (() => {
       try { return localStorage.getItem('ccc-session-state-grouping') !== 'list'; }
       catch (_) { return true; }
@@ -28180,9 +28182,9 @@
       };
       const sectionHtml = (key, label, hint) => {
         const rows = key === 'active' ? groups['needs-you'].concat(groups.active) : groups[key];
-        // An empty Finished section adds a heading and empty-state message
-        // without offering any work to browse.
-        if (key === 'finished' && !rows.length) return '';
+        // An empty Finished or On autopilot section adds a heading and
+        // empty-state message without offering any work to browse.
+        if ((key === 'finished' || key === 'autopilot') && !rows.length) return '';
         const storageKey = 'ccc-session-section-' + _allTabView + '-' + key + '-collapsed';
         let collapsed = key === 'archived';
         try {
@@ -28204,7 +28206,7 @@
           + (deferredIds ? ' data-deferred-row-ids="' + deferredIds + '"' : '') + '>'
           // Active is one time-ordered list in every ticket tab; the yellow
           // dot marks Needs You rows without lifting stale ones to the top.
-          + (rows.length ? (collapsed ? '' : renderSectionRows(rows, { todayFirst: key === 'active' }))
+          + (rows.length ? (collapsed ? '' : renderSectionRows(rows, { todayFirst: key === 'active' || key === 'autopilot' }))
             : '<div class="session-lifecycle-empty">' + ({ 'needs-you': 'Nothing needs your attention.', active: 'No active sessions in this view.', finished: 'No finished sessions in this view.', archived: 'No archived sessions in this view.' }[key]) + '</div>')
           + '</div></section>';
       };
@@ -28217,13 +28219,14 @@
         const byProject = _arcGrouping === 'project';
         if (!_ipSearchActive) {
           if (byProject) {
-            const rows = groups['needs-you'].concat(groups.active, groups.finished);
+            const rows = groups['needs-you'].concat(groups.active, groups.autopilot, groups.finished);
             _arcRows = renderSectionRows(rows, { todayFirst: true }) || _arcRows;
           } else {
             _arcRows = sectionHtml('active', 'Active', 'Most recently active sessions first');
           }
         }
         if (!byProject) {
+          _autopilotSessionsHtml = sectionHtml('autopilot', 'On autopilot', 'Working or waiting without you; returns to Active when it needs you or you write to it');
           _finishedSessionsHtml = sectionHtml('finished', 'Finished', 'Completed work; a new message returns it to Active');
         }
         _ideaArchivedHtml = sectionHtml('archived', 'Archived', 'Sessions explicitly put away; restore one to resume work');
@@ -28470,6 +28473,7 @@
         + _allHermesTabBarHtml
         + _finishedSessionsHtml
         + '<div class="conv-archived-list">' + _arcRows + '</div>'
+        + _autopilotSessionsHtml
         + _ideaArchivedHtml
         + _trashHtmlForAllTabView
         + '</div>';
