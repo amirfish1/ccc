@@ -113,6 +113,9 @@ test('streamed attention changes reorder within Active despite a permanent hover
       window.EventSource = class {close(){}};
       ${fn('_scheduleSidebarRender')}
       ${fn('sessionOnAutopilot')}
+      const _sessionSections = new Map();
+      ${fn('automaticSessionSection')}
+      ${fn('movedSessionSection')}
       ${fn('ticketSessionSection')}
       ${block}
       window.uf = {accept:_ultraFreshAccept,state:_ultraFresh};

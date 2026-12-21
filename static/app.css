@@ -35877,6 +35877,19 @@ body.ccc-spawn-cwd-collapsed .conv-input-context.visible.is-new-session { grid-t
 [data-session-section="needs-you"] .session-lifecycle-dot { background: var(--orange, #d9a441); }
 [data-session-section="autopilot"] .session-lifecycle-dot { background: var(--green, #3fb950); }
 [data-session-section="finished"] .session-lifecycle-dot { background: var(--text-muted); }
+.session-lifecycle-section.is-section-drop {
+  border-radius: 8px; outline: 1px dashed var(--accent); outline-offset: 2px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+/* Shown only while a row is dragged; zero height, so no row shifts. */
+.session-section-drop { position: sticky; top: 0; z-index: 40; height: 0; }
+.session-section-drop > span {
+  position: absolute; inset: 0 4px auto; padding: 10px; text-align: center;
+  border: 1px dashed var(--accent); border-radius: 8px; color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font-size: 13px; font-weight: 600;
+}
+.session-section-drop.is-section-drop > span { background: color-mix(in srgb, var(--accent) 32%, var(--surface)); }
 .session-lifecycle-count { padding: 0 6px; border-radius: 5px; background: var(--surface-2); letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .session-lifecycle-empty { padding: 8px 8px 12px; color: var(--text-muted); font-size: 12px; }
 #convList { padding-inline: 12px; }

@@ -264,6 +264,7 @@
     '/api/archive/loading-status': { active: false, title: '', message: '', phase: 'ready', started_at: 0, updated_at: 0, steps: [] },
     '/api/history/status': { ok: true, ready: true, indexing: false },
     '/api/today-stars': { ok: true, stars: {} },
+    '/api/session-sections': { ok: true, sections: {} },
     '/api/question-tags': { ok: true, questions: [], scanning: false, refreshing: false },
     '/api/telemetry/status': { opt_in: false, opted_in: false, retired: true, asked_at: '2026-01-01', install_id_present: false, env_disabled: true },
     '/api/config-consent': { ok: true, items: [], needs_review: 0, auto_review: 0, engines_present: {}, notice: { pending: false, items: [] } },

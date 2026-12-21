@@ -196,7 +196,7 @@ test('Today stars keep a project together while chronological mode retains its T
     assert.equal(await page.$(autopilot),null,'an empty On autopilot section takes no space');
     await page.evaluate(()=>projectGroupTest.seed('time',false,'alltickets',true,'',true,true));
     assert.deepEqual(await page.$$eval('#convList [data-session-section]',els=>els.map(el=>el.dataset.sessionSection)),
-      ['finished','active','autopilot','archived']);
+      ['finished','autopilot','active','archived']);
     assert.equal(await page.$eval(autopilot+' [data-session-id="autopilot-topic"]',el=>el.checkVisibility()),true);
     assert.equal(await page.$(active+' [data-session-id="autopilot-topic"]'),null);
     if(process.env.CCC_SESSION_FAMILY_SCREENSHOTS)await page.screenshot({path:process.env.CCC_SESSION_FAMILY_SCREENSHOTS+'/autopilot.png'});

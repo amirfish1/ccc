@@ -13,6 +13,7 @@ function load(stubs = {}) {
   }).join('\n');
   return vm.runInNewContext(helpers + '\n' + source.slice(start, end) + '\n({ ticketSessionSection, stableTicketSessionGroups });', {
     _applyLiveOverlayToRow: c => c,
+    _sessionSections: new Map(),
     _ultraFreshCurrent: c => c,
     sessionIsOptimisticallySending: () => false,
     rowOutcomeView: loadRowOutcomeView({ _applyLiveOverlayToRow: stubs._applyLiveOverlayToRow || (c => c) }),
@@ -210,6 +211,30 @@ test('an idle session waits On autopilot only for something other than the owner
   assert.deepEqual(Array.from(groups([waiting]).autopilot, r => r.session_id), ['p']);
   const { ticketSessionSection: handed } = load({ rowOutcomeView: () => ({ kind: 'handoff' }) });
   assert.equal(handed(row('h', { state: 'idle' })), 'autopilot');
+});
+
+test('a section picked by hand holds until the owner writes or something new needs them', () => {
+  const pick = (id, section, minutes) => ({ _sessionSections: new Map([[id, { section, at: ago(minutes) }]]) });
+  const { ticketSessionSection: moved } = load(pick('m', 'autopilot', 5));
+  const idle = extra => row('m', { state: 'idle', last_event_type: 'assistant', last_event_ts: ago(8), ...extra });
+  const ask = { session_state: { next_step_user: 'Choose a region.' } };
+  const done = { idea_ticket: { closed: true } };
+  assert.equal(load().ticketSessionSection(idle()), 'active');
+  assert.equal(moved(idle()), 'autopilot');
+  assert.equal(moved(idle(ask)), 'autopilot', 'the owner had seen this question when moving it');
+  assert.equal(moved(idle({ ...ask, last_event_ts: ago(1) })), 'needs-you');
+  assert.equal(moved(idle(done)), 'autopilot');
+  assert.equal(moved(idle({ ...done, last_event_ts: ago(1) })), 'finished');
+  assert.equal(moved(idle({ last_event_ts: ago(1) })), 'autopilot');
+  assert.equal(moved(idle({ last_owner_input_at: ago(6) })), 'autopilot');
+  assert.equal(moved(idle({ last_owner_input_at: ago(1) })), 'active');
+  assert.equal(moved(idle({ _ownerInputAt: Date.now() })), 'active');
+  assert.equal(moved(idle({ last_event_type: 'user', last_event_ts: ago(1) })), 'active', 'engines without an owner time');
+  assert.equal(moved(idle({ explicitly_archived: true })), 'archived');
+  assert.equal(moved({ ...idle(), session_id: 'other' }), 'active');
+  const running = row('m', { state: 'working', last_event_type: 'assistant', last_owner_input_at: ago(30) });
+  assert.equal(load().ticketSessionSection(running), 'autopilot');
+  assert.equal(load(pick('m', 'active', 5)).ticketSessionSection(running), 'active');
 });
 
 test('Active renders Needs You and working rows as one time-ordered list in every ticket tab', () => {
