@@ -4901,6 +4901,14 @@
       if (recent && recent.startTime <= callAt) detail.recent_sessions_ms = Math.round(recent.startTime);
       const parser = performance.getEntriesByName?.('ccc-document-parser-start', 'mark')?.[0];
       if (parser && parser.startTime <= callAt) detail.html_parser_ms = Math.round(parser.startTime);
+      // CCC-983: a gap before the read is the page itself paused; a long read
+      // is the browser's storage. Both delay the document's end.
+      const readStart = performance.getEntriesByName?.('ccc-storage-read-start', 'mark')?.[0];
+      const readEnd = performance.getEntriesByName?.('ccc-storage-read-end', 'mark')?.[0];
+      if (readStart && readEnd && readEnd.startTime <= callAt) {
+        detail.storage_start_ms = Math.round(readStart.startTime);
+        detail.storage_read_ms = Math.round(readEnd.startTime - readStart.startTime);
+      }
 
       if (popout) detail.popout = popout.slice(0, 40);
       try {

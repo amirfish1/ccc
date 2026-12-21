@@ -181,7 +181,8 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
     navigator:{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',maxTouchPoints:5,
       serviceWorker:{controller:null}},
     performance:{now:()=>now+=100,getEntriesByType:t=>t==='navigation'?[nav]:scripts,
-      getEntriesByName:name=>name==='ccc-document-parser-start'?[{startTime:3804}]:[]},
+      getEntriesByName:name=>({'ccc-document-parser-start':[{startTime:3804}],
+        'ccc-storage-read-start':[{startTime:3810}],'ccc-storage-read-end':[{startTime:4180}]})[name]||[]},
     URLSearchParams,AbortController,setTimeout:()=>0,clearTimeout(){},
     _archiveWindow:()=> '7d',_clientLog(){},
     _perfActiveElapsed:(a,b)=>b-a,_perfLongTaskMs:()=>0,_convResourceTiming:()=>null,
@@ -193,6 +194,7 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
   assert.equal(d.html_ms,3800); assert.equal(d.ttfb_ms,0);
   assert.equal(d.html_fetch_ms,420); assert.equal(d.html_request_ms,550);
   assert.equal(d.html_parser_ms,3804);
+  assert.deepEqual([d.storage_start_ms,d.storage_read_ms],[3810,370]);
   assert.equal(d.html_server_ms,4); assert.equal(d.html_server_cache,'html-304');
   assert.equal(d.html_kb,0); assert.equal(d.html_status,304);
   assert.equal(d.sw_ms,400); assert.equal(d.conn_ms,500);

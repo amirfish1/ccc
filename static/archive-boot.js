@@ -604,10 +604,15 @@
   // the saved snapshot then, with requests held for the active sidebar.
   if (appShell && typeof window.__cccEnsureDashboard !== 'function') return;
   let windowName = '7d';
+  // The page's first localStorage read blocks parsing until the browser has
+  // loaded this origin's storage. In WebKit it also queues behind IndexedDB
+  // work, so a slow one looks like a slow document (CCC-983). Time it.
+  window.performance?.mark?.('ccc-storage-read-start');
   try {
     const saved = localStorage.getItem('ccc-archive-window');
     if (['8h', '1d', '7d', 'all'].includes(saved)) windowName = saved;
   } catch (_) {}
+  window.performance?.mark?.('ccc-storage-read-end');
   const url = '/api/conversations/list?window=' + windowName + '&stale_ok=1&initial=1';
   function canShowRecentTitles() {
     if (app && app !== 'sessions') return false;
