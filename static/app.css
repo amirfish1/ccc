@@ -33971,14 +33971,13 @@ body.conv-compact.conv-compact .conversations-view .event.assistant:has(> .assis
   padding-top: 20px !important;
 }
 @media (hover: hover) {
-  body.conv-compact.conv-compact .conversations-view .event.assistant:has(> .assistant-text) .msg-ts,
   body.conv-compact.conv-compact .conversations-view .event.assistant:has(> .assistant-text) .assistant-message-actions { opacity: 0; }
-  body.conv-compact.conv-compact .conversations-view .event.assistant:has(> .assistant-text):hover .msg-ts,
   body.conv-compact.conv-compact .conversations-view .event.assistant:has(> .assistant-text):hover .assistant-message-actions,
   body.conv-compact.conv-compact .conversations-view .event.assistant:has(> .assistant-text):focus-within .assistant-message-actions { opacity: 0.85; }
 }
-/* Codex turn ages stay readable without hovering. */
-.conv-pane.is-codex-session .conversations-view .event.assistant:has(> .assistant-text) .msg-ts {
+/* Reply times stay readable without hovering, on every engine; only the
+   action icons wait for hover (CCC-978). */
+.conv-pane .conversations-view .event.assistant:has(> .assistant-text) .msg-ts {
   opacity: 0.7 !important;
 }
 /* The newest reply keeps its per-turn token summary and model line; the
