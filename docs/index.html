@@ -1702,6 +1702,25 @@ ccc ask queue-drain "what's your status?"   <span class="comment"># blocks for t
 </script>
 <script>
 (() => {
+  // A link promising the browser demo should lead with it, including on
+  // phones where the navigation hides the demo link. Keep installation
+  // and the computer handoff available below the sample.
+  if (new URLSearchParams(location.search).get('try') === 'demo') {
+    const row = document.createElement('div');
+    row.className = 'cta-row';
+    const demo = document.createElement('a');
+    demo.className = 'btn btn-primary';
+    demo.href = '/demo/';
+    demo.textContent = 'Try the demo · No install';
+    row.appendChild(demo);
+    document.getElementById('hero-story').after(row);
+    document.querySelectorAll('.hero-actions .btn-primary').forEach((button) => {
+      button.classList.replace('btn-primary', 'btn-soft');
+    });
+    document.querySelector('#mobileCta [data-ccc-cta="star"]')?.remove();
+    document.getElementById('mobileCtaNote').textContent =
+      'The demo uses sample sessions. Install CCC on your computer to see your own agents.';
+  }
   // Phones cannot run CCC. Swap the download buttons for a star and a
   // "send to my computer" share so a phone visit is not a dead end.
   const mobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
