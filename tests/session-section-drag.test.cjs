@@ -95,12 +95,24 @@ async function hover(page, selector) {
   await drag(page, 'dragOver', x, y);
   return [x, y];
 }
+// The DOM moves optimistically, before the intercepted POST has even been
+// read. Wait for the save before checking the store or closing the browser.
+async function savedMove(page, gesture) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' &&
+      new URL(r.url()).pathname === '/api/session-sections'),
+    gesture(),
+  ]);
+  assert.equal(response.status(), 200);
+}
 async function dropOn(page, selector) {
   const at = await hover(page, selector);
   await page.waitForSelector('.is-section-drop', { timeout: 5000 });
   if (shots) await page.screenshot({ path: shots + '/drag-' + Date.now() + '.png' });
-  await drag(page, 'drop', ...at);
-  await page.mouse.up();
+  await savedMove(page, async () => {
+    await drag(page, 'drop', ...at);
+    await page.mouse.up();
+  });
 }
 
 test('rows drag into On autopilot and back to Active', async () => {
@@ -175,10 +187,10 @@ test('the phone row sheet moves a session; project folders offer no move', async
       await page.waitForSelector('.row-action-sheet');
       if (shots) { await new Promise(r => setTimeout(r, 400)); await page.screenshot({ path: shots + '/sheet-' + Date.now() + '.png' }); }
     };
-    const pick = label => page.evaluate(text => {
+    const pick = label => savedMove(page, () => page.evaluate(text => {
       const btn = [...document.querySelectorAll('.row-action-sheet button')].find(b => b.textContent.includes(text));
       btn.click();
-    }, label);
+    }, label));
     await more(row('active', 1));
     await pick('Move to On autopilot');
     await page.waitForSelector(row('autopilot', 1));

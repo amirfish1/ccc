@@ -32,7 +32,9 @@ const SEARCH = between(APP, '  function openCmdk()', '  function closeCmdk()');
 const SEARCH_BIND = between(APP, "  const $settingsCmdkBtn = document.getElementById('settingsCmdkBtn');", '  // Init');
 const FLEET = between(APP, "  const $fleetBtn = document.getElementById('fleetViewBtn');", '  // If we just finished restarting');
 const TOUR = between(APP, "  const $runOnboardingBtn = document.getElementById('runOnboardingBtn');", '  // ── Car Mode');
-const TOUR_ALIAS = between(APP, "  const $takeTourBtn = document.getElementById('takeTourBtn');", '  if (!CONV_POPOUT_MODE)');
+// Include only the manual replay binding. The fixture mounts its own
+// settings actions below, without the rest of the dashboard bootstrap.
+const TOUR_ALIAS = between(APP, "  const $takeTourBtn = document.getElementById('takeTourBtn');", '  // Relocate actions only after native listener binding');
 const TERMINAL_AT = HTML.indexOf("  const $panel = document.getElementById('termPanel');");
 const TERMINAL = HTML.slice(HTML.lastIndexOf('<script>', TERMINAL_AT) + 8, HTML.indexOf('</script>', TERMINAL_AT));
 const SYS_OPEN = between(APP, '  function sysOpenModal(', '  function sysCloseModal(');
