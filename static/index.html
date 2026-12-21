@@ -663,11 +663,11 @@
         } catch (_) {}
         // Conversation-list collapse (CCC-132). Desktop only — on mobile the
         // list IS the screen, so never hide it there. Restored before paint to
-        // avoid a flash. Start collapsed unless the user saved an open list.
+        // avoid a flash. Show existing sessions unless the user hid the list.
         try {
           const _isMobileViewport2 = (typeof window.matchMedia === 'function')
             && window.matchMedia('(max-width: 950px)').matches;
-          if (!_isMobileViewport2 && localStorage.getItem('ccc-conv-list-collapsed') !== '0') {
+          if (!_isMobileViewport2 && localStorage.getItem('ccc-conv-list-collapsed') === '1') {
             document.body.classList.add('conv-list-collapsed');
           }
         } catch (_) {}
@@ -1578,6 +1578,7 @@
                Annotate remains one-click, while recording controls live in
                the adjacent overflow menu. -->
           <span class="conv-pane-actions" data-role="pane-actions">
+            <button type="button" class="conv-pane-action" data-project-task title="Give a task to an agent" aria-label="Give a task to an agent">+ Task</button>
             <button type="button" class="conv-pane-action conv-pane-icon-action" data-role="pane-annotate" aria-label="Annotate visible page" title="Annotate the visible page and save a local note for agent context">&#9998;</button>
             <details class="conv-pane-more">
               <summary class="conv-pane-action conv-pane-more-trigger" data-role="pane-more" aria-label="Reading options" title="Reading options">
@@ -1640,13 +1641,18 @@
         <div class="conversations-view" id="conversationsView">
           <section class="ccc-start-view" id="cccStartView" aria-labelledby="cccStartTitle">
             <p class="ccc-start-eyebrow">Get started</p>
-            <h1 id="cccStartTitle">What would you like to set up?</h1>
-            <p class="ccc-start-intro">Choose where to start. You can come back to the other options later.</p>
+            <h1 id="cccStartTitle">Where would you like to start?</h1>
+            <p class="ccc-start-intro">Open a session to continue your work, or give an agent a separate task.</p>
             <div class="ccc-start-options">
               <div class="ccc-start-card is-primary">
                 <span class="ccc-start-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M8 13h8M8 16.5h5"/></svg></span>
                 <span class="ccc-start-text"><strong>Work with agents on your machine</strong><span data-start-desc>See all your sessions in one place. Connect an engine if you haven’t set one up yet.</span></span>
-                <button type="button" class="ccc-start-btn" data-start-action="agents">Open All</button>
+                <button type="button" class="ccc-start-btn" data-start-action="agents">Open sessions</button>
+              </div>
+              <div class="ccc-start-card">
+                <span class="ccc-start-icon" aria-hidden="true">+</span>
+                <span class="ccc-start-text"><strong>Give a task to an agent</strong><span>Run one task in the background or save it for later.</span></span>
+                <button type="button" class="ccc-start-btn" data-project-task>New task</button>
               </div>
               <div class="ccc-start-card" id="iflowStarter">
                 <span class="ccc-start-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H12L11 22l8.5-11.5H12L13 2Z"/></svg></span>
@@ -1899,6 +1905,7 @@
                       <div class="fq-qp-filter">
                         <input type="text" class="fq-qp-filter-input" placeholder="Filter queues and tickets…" aria-label="Filter queues and tickets" autocomplete="off" spellcheck="false">
                       </div>
+                      <button type="button" class="pt-new" data-project-task>+ New project task</button>
                       <div class="fq-qp-results" role="listbox" aria-label="Queues and tickets"></div>
                       <div class="fq-qp-footer">
                         <span class="fq-qp-hint">↑↓ move</span>
@@ -2099,6 +2106,7 @@
                 <button type="button" class="conv-actions-item" data-act="attach" role="menuitem">Attach file or photo</button>
                 <button type="button" class="conv-actions-item" data-act="continue" role="menuitem">Continue in new session</button>
                 <div class="conv-actions-heading">Work with other agents</div>
+                <button type="button" class="conv-actions-item" data-act="task" data-project-task role="menuitem">Give a task to an agent</button>
                 <button type="button" class="conv-actions-item" data-act="spawn" role="menuitem">Start a task in another session</button>
                 <button type="button" class="conv-actions-item" data-act="critique" role="menuitem">Get a second opinion</button>
               </div>

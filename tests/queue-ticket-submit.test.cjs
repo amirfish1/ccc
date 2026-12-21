@@ -13,8 +13,21 @@ function fixture(fetch, storage = new Map(), expireRequests = false) {
   });
   ctx.window = ctx;
   vm.runInContext(source, ctx);
-  return {submit: payload => ctx.cccSubmitQueueTicket(payload, s => retries.push(s)), calls, retries, storage};
+  return {submit: payload => ctx.cccSubmitQueueTicket(payload, s => retries.push(s)),
+    task: payload => ctx.cccSubmitQueueTicket(payload, {projectTask:true}), calls, retries, storage};
 }
+test('a project task retries only the manual save, independently of queue submissions', async () => {
+  const payload = {repo_path:'/demo', note:'Fix the link'};
+  const h = fixture(async () => reply(502, null));
+  await assert.rejects(h.task(payload), e => e.pending);
+  assert.ok(h.calls.every(c => c.url === '/api/queue/task'));
+  const reload = fixture(async () => reply(200, {ok:true, item:{ref:'DEMO-TASKS-1'}}), h.storage);
+  await reload.submit(payload);
+  await reload.task(payload);
+  assert.equal(reload.calls[0].url, '/api/ux-fixes/enqueue');
+  assert.notEqual(reload.calls[0].opts.body, h.calls[0].opts.body);
+  assert.equal(reload.calls[1].opts.body, h.calls[0].opts.body);
+});
 for (const lost of ['502', 'timeout', 'empty', 'pending']) {
   test(`lost ${lost} confirmation retries the exact same key and returns the saved ref`, async () => {
     const h = fixture(async n => {

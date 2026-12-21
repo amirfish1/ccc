@@ -38358,3 +38358,44 @@ body:not(.ccc-hide-other-machines) .sidebar-machine-chip { display: none; }
 .wk-search-row:hover, .wk-search-row:focus-visible { background: var(--bg-hover, rgba(127, 127, 127, .12)); }
 .wk-search-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wk-search-meta { font-size: 11px; color: var(--text-muted); }
+
+/* Keep the manual task and the receipt together, including on small phones. */
+dialog.project-task {
+  position: fixed; inset: 0; margin: auto; box-sizing: border-box;
+  width: min(490px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
+  border: 1px solid var(--border); border-radius: 14px; padding: 20px;
+  background: var(--surface, #161b22); color: var(--text); overflow: auto;
+  box-shadow: 0 18px 80px #0004; font-size: 14px; line-height: 1.45;
+}
+.project-task::backdrop { background: #060b12a8; }
+.project-task [hidden] { display: none !important; }
+.project-task .pt-head, .project-task .pt-actions { display: flex; align-items: center; gap: 8px; }
+.project-task .pt-head { justify-content: space-between; margin-bottom: 12px; }
+.project-task .pt-actions { flex-wrap: wrap; margin-top: 18px; }
+.project-task h2 { margin: 0; font-size: 19px; line-height: 1.25; }
+.project-task label { display: block; margin: 13px 0 6px; font-weight: 600; }
+.project-task button, .fq-qp-card .pt-new, .project-task textarea, .project-task input {
+  background: var(--bg); color: var(--text); padding: 9px 12px; min-height: 44px;
+  font: inherit; border: 1px solid var(--border); border-radius: 8px;
+}
+.project-task button, .fq-qp-card .pt-new { cursor: pointer; font-weight: 600; }
+.project-task button:disabled { opacity: .55; cursor: default; }
+.project-task button:hover:not(:disabled), .fq-qp-card .pt-new:hover { border-color: var(--accent); }
+.project-task button.pt-main { background: #80e2c0; color: #09271e; border-color: transparent; }
+.project-task button.pt-link, .project-task button[data-close] { background: transparent; border: 0; color: var(--accent); }
+.project-task button.pt-link { padding: 0; }
+.project-task [data-folder] { margin-left: 5px; color: var(--accent); overflow-wrap: anywhere; }
+.project-task button[data-reply]:not([hidden]) + label { margin-top: 0; }
+.project-task button[data-close] { min-width: 44px; font-size: 22px; line-height: 1; }
+.project-task textarea, .project-task input { box-sizing: border-box; width: 100%; font-size: 16px; display: block; }
+.project-task textarea { resize: vertical; }
+.project-task p { margin: 10px 0 0; font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+.project-task [data-note] { font-size: 15px; color: var(--text); max-height: 24dvh; overflow: auto; white-space: pre-wrap; }
+.project-task [data-ref] { color: var(--accent); overflow-wrap: anywhere; }
+.project-task [data-status] { margin-top: 18px; padding: 12px; border-left: 3px solid var(--accent); background: var(--bg); }
+.project-task .pt-error { color: var(--text); border-left: 3px solid #e89849; padding-left: 9px; }
+.fq-qp-card .pt-new { margin: 8px 12px; font-size: 13px; flex-shrink: 0; }
+@media (max-width: 520px) {
+  dialog.project-task { padding: 14px; }
+  .project-task .pt-actions button { flex: 1 0 100%; }
+}

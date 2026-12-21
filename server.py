@@ -39488,19 +39488,19 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             # &scope=all|local|<host>&tz=Area/City; &refresh=1 rebuilds now.
             qs = urllib.parse.parse_qs(parsed.query)
 
-            def _q(name, default=""):
+            def _metric_param(name, default=""):
                 return (qs.get(name, [default])[0] or default).strip()
 
-            m_bucket = _q("bucket", "day")
+            m_bucket = _metric_param("bucket", "day")
             try:
-                m_days = int(_q("days", "0")) or None
+                m_days = int(_metric_param("days", "0")) or None
             except ValueError:
                 m_days = None
-            m_queue = _q("queue")[:80]
-            m_scope = _q("scope", "all")[:120]
-            m_tz = _q("tz", _ticket_metrics.DEFAULT_TZ)[:64]
-            m_raw = _q("raw") == "1"
-            m_force = _q("refresh").lower() in ("1", "true", "yes")
+            m_queue = _metric_param("queue")[:80]
+            m_scope = _metric_param("scope", "all")[:120]
+            m_tz = _metric_param("tz", _ticket_metrics.DEFAULT_TZ)[:64]
+            m_raw = _metric_param("raw") == "1"
+            m_force = _metric_param("refresh").lower() in ("1", "true", "yes")
             payload, status = _swr.cached(
                 ("metrics-tickets", m_bucket, m_days, m_queue, m_scope, m_tz),
                 lambda: _ticket_metrics_payload(m_bucket, m_days, m_queue, m_scope, m_tz),
@@ -45874,6 +45874,9 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 return
             cancel = bool(payload.get("cancel"))
             try:
+                if "task_repo" in payload:
+                    from ccc_server import project_tasks
+                    project_tasks.check_request(sys.modules[__name__], ref, payload["task_repo"], cancel)
                 item, warning = _uxq_set_run_requested(ref, not cancel)
             except Exception as e:
                 self.send_json({"ok": False, "error": str(e)}, 400)
@@ -46133,7 +46136,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             except Exception as e:
                 self.send_json({"ok": False, "error": str(e)}, 400)
             return
-        if path == "/api/ux-fixes/enqueue":
+        if path in ("/api/ux-fixes/enqueue", "/api/queue/task"):
             from ccc_server import queue_submit
             # Add a ticket to the queue straight from the UI (CCC-145 — the
             # queue panel's "+ Add" affordance). Same-origin is already enforced
@@ -46154,6 +46157,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 self.send_json({"ok": False, "error": "note required"}, 400)
                 return
             try:
+                if path == "/api/queue/task":
+                    from ccc_server import project_tasks
+                    self.send_json(project_tasks.save(sys.modules[__name__], payload))
+                    return
                 item = queue_submit.enqueue(
                     _q, payload, COMMAND_CENTER_STATE_DIR / "ticket-submissions.sqlite3")
                 # Confirm the durable save without waiting for reconciliation.

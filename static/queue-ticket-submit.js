@@ -16,8 +16,8 @@
     else { delete entries[signature]; memory.delete(signature); }
     try { root.sessionStorage.setItem(storageKey, JSON.stringify(entries)); } catch (_) {}
   }
-  async function submit(payload) {
-    const signature = JSON.stringify(payload);
+  async function submit(payload, {projectTask = false} = {}) {
+    const signature = (projectTask ? 'task:' : '') + JSON.stringify(payload);
     const key = memory.get(signature) || read()[signature]
       || (root.crypto && typeof root.crypto.randomUUID === 'function' ? root.crypto.randomUUID()
         : 'ticket-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
@@ -26,7 +26,7 @@
     const body = JSON.stringify(Object.assign({}, payload, {idempotency_key: key}));
     const note = String(payload.note || payload.text || '').replace(/\s+/g, ' ').trim();
     const preview = note.length > 80 ? note.slice(0, 80) + '…' : note;
-    const context = (payload.project || 'default queue') + ' (“' + preview + '”)';
+    const context = (projectTask ? 'your project' : payload.project || 'default queue') + ' (“' + preview + '”)';
     const started = Date.now();
     const elapsed = () => Math.round((Date.now() - started) / 1000) + 's';
     let reason = 'Connection lost';
@@ -39,7 +39,7 @@
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
       try {
-        const response = await fetch('/api/ux-fixes/enqueue', {
+        const response = await fetch(projectTask ? '/api/queue/task' : '/api/ux-fixes/enqueue', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body, signal: controller.signal, cccRetryHandled: true,
         });

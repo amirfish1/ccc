@@ -159,3 +159,110 @@ def test_http_confirmation_does_not_wait_for_dispatch(isolated, monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         thread.join(5)
+
+
+@pytest.fixture
+def project_api(isolated, tmp_path, monkeypatch):
+    """Use a disposable store, real local HTTP and no worker dispatch."""
+    import urllib.request
+    import urllib.error
+    repo = tmp_path / 'shop'
+    (repo / '.git').mkdir(parents=True)
+    cfg = tmp_path / 'data' / 'queue-config.json'
+    monkeypatch.setattr(server, 'COMMAND_CENTER_STATE_DIR', tmp_path)
+    monkeypatch.setenv('WATCHTOWER_CONFIG_FILE', str(cfg))
+    monkeypatch.setattr(server._wt_config, 'CONFIG_FILE', cfg)
+    monkeypatch.setattr(server, '_known_repo_paths', lambda: [str(repo)])
+    monkeypatch.setattr(server, '_record_recent_repo', lambda *_: None)
+    monkeypatch.setattr(server, '_wt_log_queue_config_change', lambda *a, **kw: None)
+    monkeypatch.setattr(server, '_WT_WORKERS_AVAILABLE', False)
+    monkeypatch.setattr(server, '_ux_fixes_list_items_cached', lambda *a, **kw: [])
+    httpd = server.http.server.ThreadingHTTPServer(('127.0.0.1', 0), server.CommandCenterHandler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+
+    def call(route, payload=None):
+        url = f'http://127.0.0.1:{httpd.server_address[1]}/api/' + route
+        req = urllib.request.Request(url, data=None if payload is None else json.dumps(payload).encode(),
+                                     headers={'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400:
+                raise
+            return json.load(exc)
+
+    try:
+        yield call, cfg, dict(repo_path=str(repo), note='Fix link', idempotency_key='test-project-task-1')
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(5)
+
+
+def test_project_task_manual_run_cancel_and_immediate_read(project_api):
+    call, cfg, payload = project_api
+    saved = call('queue/task', payload)
+    assert saved['ok'], saved
+    first = saved['item']
+    assert not first.get('run_requested')
+    assert call('queue/task', payload)['item']['ref'] == first['ref']
+    second = call('queue/task', dict(payload, idempotency_key='test-project-task-2'))['item']
+    assert first['project'] == second['project'] and first['ref'] != second['ref']
+    assert len(server._q.list_items(project=first['project'])) == 2
+    stored = json.loads(cfg.read_text())
+    assert len(stored) == 1 and stored[first['project']]['auto_drain'] is False
+
+    def read(ref):
+        data = call('ux-fixes/item?ref=' + ref)
+        assert data['ok'] and not data.get('stale')
+        return data['item']
+
+    request = dict(task_repo=payload['repo_path'], ref=first['ref'])
+    assert read(first['ref'])['note'] == 'Fix link'
+    assert call('ux-fixes/run', request)['queued']
+    assert read(first['ref'])['run_requested']
+    assert not read(second['ref']).get('run_requested')
+    assert not call('ux-fixes/run', dict(request, cancel=True))['queued']
+    assert not read(first['ref']).get('run_requested')
+    assert json.loads(cfg.read_text()) == stored
+
+
+def test_project_task_never_replaces_existing_routing(project_api):
+    call, cfg, payload = project_api
+    existing = {'SHOP-TASKS': dict(backend='github', auto_drain=True, repo_path=payload['repo_path']),
+                'SHOP-TASKS2': dict(archived=True)}
+    cfg.write_text(json.dumps(existing))
+    item = call('queue/task', dict(payload, project='SHOP-TASKS'))['item']
+    stored = json.loads(cfg.read_text())
+    assert all(stored[name] == entry for name, entry in existing.items())
+    assert item['project'] == 'SHOP-TASKS3'
+    assert call('ux-fixes/item?ref=' + item['ref'])['item']['ref'] == item['ref']
+    assert stored[item['project']]['backend'] == 'file'
+    stored[item['project']]['auto_drain'] = True
+    cfg.write_text(json.dumps(stored))
+    result = call('ux-fixes/run', dict(task_repo=payload['repo_path'], ref=item['ref']))
+    assert not result['ok']
+    assert not server._q.get(item['ref']).get('run_requested')
+
+
+def test_rejected_project_task_creates_nothing(project_api):
+    call, cfg, payload = project_api
+    for changes in [dict(repo_path='ALL'), dict(repo_path=''), dict(note='  '), dict(idempotency_key='bad')]:
+        assert not call('queue/task', dict(payload, **changes))['ok']
+    assert json.loads(cfg.read_text()) == {}
+
+
+def test_numbered_project_round_trips_and_concurrent_first_use(project_api, tmp_path):
+    call, cfg, payload = project_api
+    repo = tmp_path / 'site-2026-preview'
+    (repo / '.git').mkdir(parents=True)
+    payload['repo_path'] = str(repo)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: call('queue/task', payload), range(2)))
+    assert all(r['ok'] for r in results), results
+    ref = results[0]['item']['ref']
+    assert results[1]['item']['ref'] == ref
+    assert call('ux-fixes/item?ref=' + ref)['item']['ref'] == ref
+    assert len(json.loads(cfg.read_text())) == 1

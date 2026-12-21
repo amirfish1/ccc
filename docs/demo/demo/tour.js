@@ -3,8 +3,11 @@
 // real CCC interface.
 (function () {
   'use strict';
-  const INSTALL_URL = 'https://github.com/amirfish1/claude-command-center#quickstart';
+  const INSTALL_URL = 'https://github.com/amirfish1/ccc#quickstart';
   const demo = window.__tryDemo;
+  // Sample sessions are ready. Skip install setup before the phone layout
+  // selects its first pane on DOMContentLoaded.
+  document.getElementById('cccStartView')?.remove();
   const ribbon = document.createElement('div');
   ribbon.id = 'tryDemoRibbon';
   ribbon.innerHTML = '<span class="tag">DEMO</span><span class="note">Invented data, nothing leaves your browser.</span><span class="hint"></span>'
@@ -60,7 +63,9 @@
     stats.innerHTML = '<b>' + c.total + '</b> agents · <b>' + c.working + '</b> working · '
       + '<span class="needs"><b>' + needs + '</b> need you</span>';
     const next = nextStep();
-    hint.textContent = next ? next.hint : (needs ? HINTS.done : HINTS.cleared);
+    const compact = window.matchMedia('(max-width: 720px)').matches;
+    const shortHint = { decision: 'Tap “Round on total”', approval: 'Try a demo approval', reply: 'Send a demo reply', install: 'Try your own agents' };
+    hint.textContent = next ? (compact ? shortHint[next.key] : next.hint) : (needs ? HINTS.done : HINTS.cleared);
     ribbon.classList.toggle('at-install', !!next && next.key === 'install');
   }
   paint();

@@ -83,7 +83,7 @@ def publish(path, value, before, source_check=None):
             os.unlink(temporary)
 
 
-def save_queue_form(core, payload, normalized, session_link):
+def save_queue_form(core, payload, normalized, session_link, *, create_only=False):
     """Prepare the entire native form and session link before one publication.
 
     Mirror native WT setter semantics without invoking any writing setter. WT's
@@ -98,6 +98,8 @@ def save_queue_form(core, payload, normalized, session_link):
         matches = [k for k in config if k.strip().upper() == name]
         if len(matches) > 1:
             raise ValueError('Queue name is ambiguous; repair duplicate entries first')
+        if create_only and matches:
+            raise Stale('Queue already exists. Check the destination and try again.')
         matched = matches[0] if matches else None
         previous = config.get(matched, {})
         if not isinstance(previous, dict):

@@ -1562,7 +1562,7 @@
   });
 
 
-  const { installConversationInteraction1, installConversationInteraction2, installConversationInteraction3, installConversationInteraction4, installConversationInteraction5, installConversationInteraction6, installConversationInteraction7, installConversationInteraction8, installConversationInteraction9, installConversationInteraction10, installConversationInteraction11, installConversationInteraction12, installConversationInteraction13, installConversationInteraction14, installConversationInteraction15, installConversationInteraction16, installConversationInteraction17, installConversationInteraction18, installConversationInteraction19, installConversationInteraction20, installConversationInteraction21, installConversationInteraction22, installConversationInteraction23, installConversationInteraction24, installConversationInteraction25, installConversationInteraction26, installConversationInteraction27, installConversationInteraction28, installConversationInteraction29, installConversationInteraction30, installConversationInteraction31, installConversationInteraction32, installConversationInteraction33, installConversationInteraction34, installConversationInteraction36, installConversationInteraction37, installConversationInteraction38, installConversationInteraction39, installConversationInteraction40, installConversationInteraction41, installConversationInteraction42, installConversationInteraction43, installConversationInteraction44, installConversationInteraction45, installConversationInteraction48, installConversationInteraction49, installConversationInteraction50, installConversationInteraction56, installConversationInteraction58, installConversationInteraction62, installConversationInteraction63, installConversationInteraction64, installConversationInteraction65, installConversationInteraction66, installConversationInteraction67, installConversationInteraction68, installConversationInteraction69, installConversationInteraction70, installConversationInteraction71, installConversationInteraction72, installConversationInteraction73, installConversationInteraction74, installConversationInteraction75, installConversationInteraction76, installConversationInteraction77, installConversationInteraction78, installConversationInteraction79, installConversationInteraction80, installConversationInteraction81, installConversationInteraction82, f2ManualOpen, _pollInterruptAsks, startConvReplay, handOverToCodexDesktop, _renderConvOverflowMenu, handleLiveQuestionActionClick, _codexRequestResultForDecision, _handleUxQueueNudge, handleBreadcrumbSpawnedByClick, handleSidebarSessionIdCopyClick, agentAnswerTextBeforeResult, trayConversationView, readyQueuedSteerRows, markSteerInFlight, clearQueuedSteerError, clearSteerInFlight, revertOptimisticSteerMove, setQueuedSteerError, settleSteeredServerCard, steeredToastText, subagentRelayToastText, sendConversationGoalAction, _selectionSingleEventInfo, _hideAnnotateTrigger, _showAnnotateTrigger, _deleteAnnotation, openConversationPopout, rowDecisionReportSnapshot, captureRowDecisionScreenshot, openRowDecisionReportEditor, followRowReportReceipt, ccPostJson, restartServerRun, _pathLinkSessionContext, tagBlocksForRtl, _renderMermaidBlocks, watchtowerTicketUrl, stepMediaLightbox, _isWebRoutePath, _bareMediaBaseDir, handleOpenUnavailable, _advanceConvReplayToNextMeaningful, _convReplayLoadTypedTurns, openHandoffModal, focusLiveQuestionComposer, submitLiveQuestionAnswer, _nudgeFixerBySid, steerTextKeys, conversationGoalActionCommand, _closestAnnotatableEvent, _openAnnotatePopover, _saveAnnotationsForSession, conversationPopoutUrl, repoPathForConversationPopout, popoutPositionFeature, tryOpenNativeMacPopout, annEstimateScreenRect, annCaptureDomRegionB64, _setOpenSessionLifecycle, closeSettingsModal, sysCloseModal, restartServerShowOverlay, restartServerSetPort, restartWaitForGeneration, _bidiMajorityDir, _loadMermaid, _lightboxGallery, _isAbsoluteFilesystemPath, openFolderViewer, handoffSetError, handoffLoadPeers, _closeAnnotatePopover, _saveAnnotation, _annotatePopoverOutsideHandler, annContextElement, annInlineCloneStyles, setOptimisticOverride, archivePayloadForRow, returnToConversationList, _showArchivedUndoToast, finishEnginesFirstRun, sysCancelDashArm, _sysTrapTab, _ffvSize, fedEsc, fedShortId, _annotationComposerText, _annotationExcerpt, withRepoPath, endTailscaleStep, maybeStartFirstFlight, sysRowSay, sysSay, sysApplyRestartLocks, _sysFocusables, _etsStop, loadFirstFlightTour, _sysServiceMap, sysPaintRestartButton, sysRestartBlockReason } = window.CCCConversationInteractions.createController({
+  const { installConversationInteraction1, installConversationInteraction2, installConversationInteraction3, installConversationInteraction4, installConversationInteraction5, installConversationInteraction6, installConversationInteraction7, installConversationInteraction8, installConversationInteraction9, installConversationInteraction10, installConversationInteraction11, installConversationInteraction12, installConversationInteraction13, installConversationInteraction14, installConversationInteraction15, installConversationInteraction16, installConversationInteraction17, installConversationInteraction18, installConversationInteraction19, installConversationInteraction20, installConversationInteraction21, installConversationInteraction22, installConversationInteraction23, installConversationInteraction24, installConversationInteraction25, installConversationInteraction26, installConversationInteraction27, installConversationInteraction28, installConversationInteraction29, installConversationInteraction30, installConversationInteraction31, installConversationInteraction32, installConversationInteraction33, installConversationInteraction34, installConversationInteraction36, installConversationInteraction37, installConversationInteraction38, installConversationInteraction39, installConversationInteraction40, installConversationInteraction41, installConversationInteraction42, installConversationInteraction43, installConversationInteraction44, installConversationInteraction45, installConversationInteraction48, installConversationInteraction49, installConversationInteraction50, installConversationInteraction56, installConversationInteraction58, installConversationInteraction62, installConversationInteraction63, installConversationInteraction64, installConversationInteraction65, installConversationInteraction66, installConversationInteraction67, installConversationInteraction68, installConversationInteraction69, installConversationInteraction70, installConversationInteraction71, installConversationInteraction72, installConversationInteraction73, installConversationInteraction74, installConversationInteraction75, installConversationInteraction76, installConversationInteraction77, installConversationInteraction78, installConversationInteraction79, installConversationInteraction80, installConversationInteraction81, installConversationInteraction82, f2ManualOpen, _pollInterruptAsks, startConvReplay, handOverToCodexDesktop, _renderConvOverflowMenu, handleLiveQuestionActionClick, _codexRequestResultForDecision, _handleUxQueueNudge, handleBreadcrumbSpawnedByClick, handleSidebarSessionIdCopyClick, agentAnswerTextBeforeResult, trayConversationView, readyQueuedSteerRows, markSteerInFlight, clearQueuedSteerError, clearSteerInFlight, revertOptimisticSteerMove, setQueuedSteerError, settleSteeredServerCard, steeredToastText, subagentRelayToastText, sendConversationGoalAction, _selectionSingleEventInfo, _hideAnnotateTrigger, _showAnnotateTrigger, _deleteAnnotation, openConversationPopout, rowDecisionReportSnapshot, captureRowDecisionScreenshot, openRowDecisionReportEditor, followRowReportReceipt, ccPostJson, restartServerRun, _pathLinkSessionContext, tagBlocksForRtl, _renderMermaidBlocks, watchtowerTicketUrl, stepMediaLightbox, _isWebRoutePath, _bareMediaBaseDir, handleOpenUnavailable, _advanceConvReplayToNextMeaningful, _convReplayLoadTypedTurns, openHandoffModal, focusLiveQuestionComposer, submitLiveQuestionAnswer, _nudgeFixerBySid, steerTextKeys, conversationGoalActionCommand, _closestAnnotatableEvent, _openAnnotatePopover, _saveAnnotationsForSession, conversationPopoutUrl, repoPathForConversationPopout, popoutPositionFeature, tryOpenNativeMacPopout, annEstimateScreenRect, annCaptureDomRegionB64, _setOpenSessionLifecycle, closeSettingsModal, sysCloseModal, restartServerShowOverlay, restartServerSetPort, restartWaitForGeneration, _bidiMajorityDir, _loadMermaid, _lightboxGallery, _isAbsoluteFilesystemPath, openFolderViewer, handoffSetError, handoffLoadPeers, _closeAnnotatePopover, _saveAnnotation, _annotatePopoverOutsideHandler, annContextElement, annInlineCloneStyles, setOptimisticOverride, archivePayloadForRow, returnToConversationList, _showArchivedUndoToast, finishEnginesFirstRun, sysCancelDashArm, _sysTrapTab, _ffvSize, fedEsc, fedShortId, _annotationComposerText, _annotationExcerpt, withRepoPath, endTailscaleStep, sysRowSay, sysSay, sysApplyRestartLocks, _sysFocusables, _etsStop, loadFirstFlightTour, _sysServiceMap, sysPaintRestartButton, sysRestartBlockReason } = window.CCCConversationInteractions.createController({
     state: {
       get popoutRepoPath() { return popoutRepoPath; },
       get currentSession() { return window.currentSession; },
@@ -12891,7 +12891,7 @@
 
   // Use the existing phone reader/back navigation for the initial choices.
   const showStartView = () => {
-    if (isMobile() && !isSimpleMode() && !READER_ONLY_POPOUT && document.getElementById('cccStartView')
+    if (isMobile() && !isSimpleMode() && !READER_ONLY_POPOUT && document.querySelector('#cccStartView:not([data-has-sessions])')
         && !$sidebarSearchRow?.classList.contains('is-search-open')) mobileShowMain(true);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showStartView, { once: true });
@@ -12909,6 +12909,11 @@
     mobileShowMain(false);
     mobileShowConv(false);
     _activateSidebarTabFromMobileNav('alltickets');
+    if ($convList.querySelector('.conv-item[data-id]')) {
+      const desc = button.closest('.ccc-start-card')?.querySelector('[data-start-desc]');
+      if (desc) desc.textContent = 'Pick a session from the list to open it.';
+      return;
+    }
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     try {
@@ -28893,6 +28898,14 @@
     _parkPortableRailPanes();
     _readTiming?.mark('before_dom');
     $convList.innerHTML = _convListHtml;
+    // A phone with existing sessions should open on its list. Only switch
+    // while the initial choices are still on screen, once per page load.
+    const starter = document.getElementById('cccStartView');
+    if (starter && !starter.dataset.hasSessions && $convList.querySelector('.conv-item[data-id]')) {
+      starter.dataset.hasSessions = '1';
+      if (isMobile() && !isSimpleMode() && !READER_ONLY_POPOUT && !currentConversation
+          && !document.querySelector('dialog[open], .upd-overlay.open')) mobileShowMain(false);
+    }
     // A spacer, not padding: this list's box grows with its padding, which
     // left no scroll room. Appended before any layout read, removed below.
     let _listScrollHold = null;
@@ -39023,6 +39036,226 @@
       row.scrollIntoView({ block: 'center' });
     }
   }
+  // Project tasks use their own local manual list. The ordinary ticket
+  // composer remains the explicit entry point for configured queues.
+  function openProjectTask(trigger) {
+    if (document.querySelector('dialog.project-task,.fq-ticket-composer')) return;
+    const pane = trigger?.closest('.conv-pane') || document.querySelector('.conv-pane.is-active');
+    const paneId = pane?.dataset.paneId || activePaneId();
+    const active = rowRepoPath(convRowForPane(paneId)) ||
+      (paneId === activePaneId() ? activeConvRepoPath() : '');
+    const input = pane?.querySelector('.conv-input-row-top textarea');
+    const selected = window.getSelection();
+    const draft = (pane && selected?.anchorNode && pane.contains(selected.anchorNode)
+      ? selected.toString().trim() : '') || input?.value.trim() || '';
+    const modal = document.createElement('dialog');
+    modal.className = 'project-task fq-ticket-composer';
+    modal.setAttribute('aria-labelledby', 'projectTaskTitle');
+    modal.innerHTML = `
+      <div class="pt-head"><h2 id="projectTaskTitle">Give a task to an agent</h2>
+        <button type="button" data-close aria-label="Close task">×</button></div>
+      <div data-draft>
+        <label for="fqTicketNote">What should the agent do?</label>
+        <textarea id="fqTicketNote" rows="4" autofocus placeholder="Fix the broken link in the footer and add a test."></textarea>
+        <button type="button" class="pt-link" data-reply hidden>Include the last reply</button>
+        <label for="ptRepo">Project folder <strong data-folder></strong></label>
+        <input id="ptRepo" list="ptFolders" placeholder="Choose a project or paste its full path" autocomplete="off" spellcheck="false">
+        <datalist id="ptFolders"></datalist>
+        <p>CCC saves this in the project’s local task list. Other tasks stay put.</p>
+        <button type="button" class="pt-link" data-recent hidden></button>
+      </div>
+      <div data-receipt hidden>
+        <strong data-ref></strong><p data-note></p>
+        <div data-status role="status"></div>
+      </div>
+      <p class="pt-usage" data-usage></p>
+      <p class="pt-error" role="alert" hidden></p>
+      <div class="pt-actions">
+        <button type="button" data-once class="pt-main">Run this task once</button>
+        <button type="button" data-save>Save for later</button>
+        <button type="button" data-cancel hidden>Cancel request</button>
+        <button type="button" data-detail hidden>Open ticket</button>
+        <button type="button" data-done hidden>Done</button>
+      </div>`;
+    const el = selector => modal.querySelector(selector);
+    const note = el('#fqTicketNote'), folder = el('#ptRepo');
+    const once = el('[data-once]'), save = el('[data-save]'), cancel = el('[data-cancel]');
+    const recent = el('[data-recent]'), error = el('.pt-error'), usage = el('[data-usage]');
+    usage.textContent = 'Running uses your worker settings and account. The agent can edit files and run commands.';
+    const reply = el('[data-reply]');
+    const last = pane?.querySelectorAll('.event.assistant .assistant-text');
+    const lastMessage = last?.length && last[last.length - 1].closest('.event.assistant');
+    reply.hidden = !lastMessage;
+    reply.onclick = () => {
+      const text = assistantNodeTextForCopy(lastMessage);
+      if (!text) return;
+      note.value = (note.value.trimEnd() + '\n\nContext from the conversation\n' + text).trim();
+      reply.hidden = true;
+      refresh();
+      note.focus();
+      note.setSelectionRange(0, 0);
+    };
+    let busy = false, item = null, timer, generation = 0;
+    note.value = draft;
+    folder.value = active || '';
+    function folders(repos) {
+      const paths = new Set([active, ...repos.map(r => r.path)].filter(Boolean));
+      el('#ptFolders').replaceChildren(...Array.from(paths, path => new Option(path, path)));
+    }
+    folders(repoListState?.repos || []);
+    if (!repoListState?.repos?.length) loadRepoList({foreground:true}).then(r => folders(r.repos)).catch(() => {});
+    const recentKey = () => 'ccc-project-task:' + folder.value.trim();
+    function refresh() {
+      el('[data-folder]').textContent = _pathLeaf(folder.value.trim());
+      const ready = !!(note.value.trim() && folder.value.trim());
+      reply.disabled = note.disabled = folder.disabled = busy;
+      once.disabled = busy || !ready;
+      save.disabled = busy || !ready;
+      cancel.disabled = busy;
+      el('[data-close]').disabled = el('[data-done]').disabled = el('[data-detail]').disabled = busy;
+      recent.hidden = true;
+      if (!busy && !item && !note.value.trim()) {
+        try {
+          const ref = localStorage.getItem(recentKey());
+          if (ref) {
+            recent.hidden = false;
+            recent.textContent = 'Last task · ' + ref;
+            recent.onclick = () => { modal.close(); _uxqOpenItemDetail(ref); };
+          }
+        } catch (_) {}
+      }
+    }
+    function problem(message) {
+      error.textContent = message;
+      error.hidden = !message;
+    }
+    function renderReceipt(next) {
+      item = next;
+      el('[data-draft]').hidden = true;
+      el('[data-receipt]').hidden = false;
+      el('#projectTaskTitle').textContent = 'Project task';
+      el('[data-ref]').textContent = item.ref;
+      el('[data-note]').textContent = item.note;
+      const open = item.status === 'open' && !item.needs_input && !item.claimed_by;
+      const queued = open && item.run_requested;
+      once.hidden = usage.hidden = !open || queued;
+      cancel.hidden = !queued;
+      save.hidden = true;
+      el('[data-detail]').hidden = el('[data-done]').hidden = false;
+      const states = {
+        in_progress: 'Claimed · Open the ticket to check the worker and its progress.',
+        in_review: 'Ready for review · Open the ticket to review the work.',
+        closed: 'Closed · Open the ticket for the result.',
+        awaiting_answer: 'Needs your answer · Open the ticket to reply.',
+        awaiting_release: 'Waiting for release · Open the ticket for details.',
+        blocked: 'Blocked · Open the ticket to see why.',
+      };
+      const queue = _uxqHealthCache.queues?.find(q => q.queue === item.project);
+      const issue = queue?.config_issue || queue?.spawn_issue;
+      const message = item.needs_input ? states.awaiting_answer
+        : queued && issue ? 'Waiting for a worker. ' + issue
+        : queued ? 'Waiting for a worker. Cancel while it’s waiting to keep it for later.'
+        : open ? 'Saved for later. No run requested.'
+        : (states[item.status] || 'Check the ticket for the latest status.');
+      el('[data-status]').textContent = message;
+      refresh();
+    }
+    function updateList() {
+      _uxqItemsCache.ts = 0;
+      _uxqHealthCache.ts = 0;
+      _renderQueuePanel();
+    }
+    function follow() {
+      clearTimeout(timer);
+      if (!modal.open || !item || item.status === 'closed') return;
+      const version = generation;
+      timer = setTimeout(async () => {
+        if (!modal.open || busy || version !== generation) return;
+        if (!document.hidden) {
+          try {
+            const res = await fetch('/api/ux-fixes/item?ref=' + encodeURIComponent(item.ref),
+              {cache:'no-store', signal:AbortSignal.timeout(8000)});
+            const data = await res.json();
+            if (!modal.open || version !== generation) return;
+            if (!res.ok || !data.ok || data.stale || data.item?.ref !== item.ref) throw Error();
+            renderReceipt(data.item);
+          } catch (_) {
+            if (modal.open && version === generation) el('[data-status]').textContent = 'Status unavailable. Open the ticket to check before retrying.';
+          }
+        }
+        if (version === generation) follow();
+      }, 4000);
+    }
+    async function submit(action) {
+      if (busy || !folder.value.trim() || !note.value.trim()) return;
+      if (!item && !guardComposerSend(note)) return;
+      busy = true;
+      generation++;
+      clearTimeout(timer);
+      refresh();
+      problem('');
+      const button = action === 'save' ? save : action === 'cancel' ? cancel : once;
+      const label = button.textContent;
+      button.textContent = action === 'cancel' ? 'Cancelling…' : item ? 'Requesting…' : 'Saving…';
+      let warnings = [];
+      try {
+        if (!item) {
+          const result = await window.cccSubmitQueueTicket({
+            note: note.value.trim(), repo_path: folder.value.trim(),
+          }, {projectTask:true});
+          warnings = result.warnings || [];
+          renderReceipt(result.item);
+          if (!item.repo_path) throw Error('Check the project in the saved ticket before running.');
+          try { localStorage.setItem(recentKey(), item.ref); } catch (_) {}
+        }
+        if (action !== 'save') {
+          const response = await fetch('/api/ux-fixes/run', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({ref:item.ref, task_repo:item.repo_path || folder.value.trim(), cancel:action === 'cancel'}),
+            signal:AbortSignal.timeout(15000), cccRetryHandled:true,
+          });
+          const data = await response.json();
+          if (!response.ok || !data.ok || data.item?.ref !== item.ref) throw Error(data.error || 'Check the ticket for its current state.');
+          renderReceipt(data.item);
+          if (data.warning) warnings.push(data.warning);
+        }
+        problem(warnings.join(' '));
+      } catch (err) {
+        if (item) {
+          el('[data-status]').textContent = 'Task saved. ' + (action === 'cancel' ? 'Cancellation' : 'Run') + ' not confirmed.';
+          once.hidden = cancel.hidden = true;
+        }
+        problem(err.message || 'Check the task and try again.');
+      } finally {
+        busy = false;
+        button.textContent = label;
+        refresh();
+        if (item) { follow(); updateList(); el('[data-done]').focus(); }
+      }
+    }
+    function dismiss() {
+      if (!busy && (item || !note.value.trim() || note.value === draft || confirm('Discard this task draft?'))) modal.close();
+    }
+    modal.addEventListener('cancel', ev => { ev.preventDefault(); dismiss(); });
+    modal.addEventListener('close', () => { generation++; clearTimeout(timer); modal.remove(); }, {once:true});
+    modal.addEventListener('keydown', ev => ev.stopPropagation());
+    once.onclick = () => submit('once');
+    save.onclick = () => submit('save');
+    cancel.onclick = () => submit('cancel');
+    el('[data-close]').onclick = el('[data-done]').onclick = dismiss;
+    el('[data-detail]').onclick = () => { modal.close(); _uxqOpenItemDetail(item.ref); };
+    folder.oninput = note.oninput = refresh;
+    document.body.appendChild(modal);
+    refresh();
+    modal.showModal();
+  }
+  document.addEventListener('click', ev => {
+    const trigger = ev.target.closest('[data-project-task]');
+    if (!trigger) return;
+    if (_uxqPicker.open) _uxqPickerClose();
+    openProjectTask(trigger);
+  });
+
   // Opening a draft needs queue names, not expensive worker health checks.
   async function _ticketQueueNames() {
     let queues = _uxqHealthCache.queues || [];
@@ -39069,6 +39302,7 @@
   async function _addQueueTicket() {
     const scoped = _uxqLastResolvedProject || _uxqWorkerProject();
     const names = await _ticketQueueNames();
+    if (!names.length) return openProjectTask();
     const note = await openQueueTicketComposer(names.length ? { queues: names, defaultQueue: scoped } : {});
     if (!note) return;
     const proj = openQueueTicketComposer.lastQueue || scoped;
@@ -39106,7 +39340,7 @@
   // opening it. Reuses the queue ticket composer with its Queue picker.
   async function _newGlobalTicket() {
     const names = await _ticketQueueNames();
-    if (!names.length) { showOpToast('No queues yet - create one from the Queue tab', 'error'); return; }
+    if (!names.length) return openProjectTask();
     const railOnQueue = !!document.querySelector('.status-rail-tab.is-active[data-rail-tab="queue"]');
     const scoped = railOnQueue ? String(_uxqLastResolvedProject || '').trim() : '';
     const note = await openQueueTicketComposer({ queues: names, defaultQueue: scoped });
@@ -39179,11 +39413,12 @@
     bar.className = 'uxq-worker-offer';
     bar.dataset.queue = queue;
     bar.setAttribute('role', 'alert');
-    bar.style.cssText = 'position:fixed;bottom:20px;right:20px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);padding:8px 12px;border-radius:6px;font-size:12px;color:var(--text);z-index:9999;box-shadow:0 4px 12px rgba(0,0,0,0.4);max-width:460px;';
+    bar.style.cssText = 'position:fixed;bottom:20px;right:20px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);padding:8px 12px;border-radius:6px;font-size:12px;color:var(--text);z-index:9999;box-shadow:0 4px 12px rgba(0,0,0,0.4);max-width:min(460px,calc(100vw - 40px));box-sizing:border-box;flex-wrap:wrap;';
     const btnCss = 'flex:0 0 auto;cursor:pointer;border-radius:4px;padding:2px 8px;font-size:11px;line-height:1.4;';
-    bar.innerHTML = '<span style="flex:1 1 auto;min-width:0;">' + escapeHtml(queue) + ' has ' + open
-      + ' ticket' + (open === 1 ? '' : 's') + '. Start ' + n + ' worker' + (n === 1 ? '' : 's') + '?</span>'
-      + '<button type="button" data-offer="start" style="' + btnCss + 'background:var(--accent, #5b8def);border:1px solid var(--accent, #5b8def);color:var(--button-text, #fff);">Start ' + n + '</button>'
+    bar.innerHTML = '<span style="flex:1 1 100%;min-width:0;overflow-wrap:anywhere;">' + escapeHtml(queue) + ' has ' + open
+      + ' ticket' + (open === 1 ? '' : 's') + '. Enable ' + n + ' worker' + (n === 1 ? '' : 's')
+      + ' to automatically pick up current and future tickets? Use ▶ on a ticket to run just that one.</span>'
+      + '<button type="button" data-offer="start" style="' + btnCss + 'background:var(--accent, #5b8def);border:1px solid var(--accent, #5b8def);color:var(--button-text, #fff);">Enable automatic pickup</button>'
       + '<button type="button" data-offer="decline" style="' + btnCss + 'background:transparent;border:1px solid var(--border);color:var(--text-muted);">Not now</button>'
       + '<button type="button" data-offer="hide" aria-label="Dismiss" style="flex:0 0 auto;cursor:pointer;background:transparent;border:0;color:var(--text-muted);font-size:16px;line-height:1;padding:0 2px;">&times;</button>';
     bar.addEventListener('click', async (e) => {
@@ -57208,16 +57443,12 @@
   const FFT_DONE_KEY = conversationInitializers.FFT_DONE_KEY();
   // Shared conversation-interactions.js: loadFirstFlightTour.
 
-  // Shared conversation-interactions.js: maybeStartFirstFlight.
-
   const $takeTourBtn = document.getElementById('takeTourBtn');
   if ($takeTourBtn) $takeTourBtn.addEventListener('click', () => {
     if (typeof window._cccCloseSettingsModal === 'function') window._cccCloseSettingsModal();
     loadFirstFlightTour(true);
   });
-  if (!CONV_POPOUT_MODE) {
-    setTimeout(() => maybeStartFirstFlight(0), 2500);
-  }
+  // Opening a session should never interrupt it with the optional tour.
 
   // Relocate actions only after native listener binding has completed.
   window.cccSettingsActions?.mount({
