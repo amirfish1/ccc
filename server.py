@@ -52746,6 +52746,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             self.send_header("Connection", "keep-alive")
             self.end_headers()
             last_key = None
+            shown = None
             last_keepalive = time.time()
             try:
                 while True:
@@ -52756,10 +52757,18 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                         cur_key = None
                     if cur_key is not None and cur_key != last_key:
                         last_key = cur_key
-                        result = _parse_eve_conversation(conversation_id, after_line=after_line)
-                        events = result.get("events") or []
+                        result = _parse_eve_conversation(conversation_id)
+                        parsed = result.get("events") or []
+                        # An export can add or change rows above the last one
+                        # sent. A line cursor cannot express that: reload.
+                        if shown is not None and shown != [e for e in parsed if e["line"] <= after_line]:
+                            self.wfile.write(b"event: source_reset\ndata: {}\n\n")
+                            self.wfile.flush()
+                            return
+                        events = [e for e in parsed if e["line"] > after_line]
+                        after_line = max(after_line, result.get("last_line") or 0)
+                        shown = parsed
                         if events:
-                            after_line = result.get("last_line") or after_line
                             payload = {"events": events, "last_line": after_line}
                             self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
                             self.wfile.flush()

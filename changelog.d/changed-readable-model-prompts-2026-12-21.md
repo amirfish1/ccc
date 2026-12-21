@@ -1,0 +1,1 @@
+- **Saved model prompts are readable.** Opening "Prompt sent to…" now shows the chat message, earlier messages and added instructions separately, and lays out tool inputs and results as fields. Older turns stay collapsed, and formatted parts keep a Raw view.

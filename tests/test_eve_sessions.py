@@ -194,6 +194,48 @@ def test_eve_write_endpoints_refuse_and_stream_tails(tmp_path, monkeypatch):
         thread.join(timeout=2)
 
 
+def test_eve_stream_reloads_when_an_export_changes_earlier_rows(tmp_path, monkeypatch):
+    import urllib.request
+
+    server = _fresh_server()
+    monkeypatch.setattr(server, "EVE_SESSIONS_DIR", tmp_path)
+
+    def row(role, text):
+        return {"type": role, "message": {"role": role, "content": [{"type": "text", "text": text}]}}
+
+    def export(*rows):
+        tmp = tmp_path / "next.tmp"
+        tmp.write_text("".join(json.dumps(r) + "\n" for r in
+                               ({"type": "eve_session_meta", "session_id": SID}, *rows)))
+        tmp.replace(tmp_path / (SID + ".jsonl"))
+
+    def next_event(resp):
+        lines = []
+        while True:
+            line = resp.readline().decode().strip()
+            if line:
+                lines.append(line)
+            elif lines and "keepalive" not in lines[0]:
+                return lines
+            else:
+                lines = []
+
+    export(row("user", "One"))
+    httpd, thread, base = _serve(server)
+    try:
+        with urllib.request.urlopen(base + f"/api/conversations/{SID}/stream?after=0", timeout=10) as resp:
+            assert "One" in next_event(resp)[0]
+            export(row("user", "One"), row("assistant", "Three"))
+            appended = next_event(resp)[0]
+            assert "Three" in appended and "One" not in appended
+            export(row("user", "One"), row("user", "Two"), row("assistant", "Three"))
+            assert next_event(resp)[0] == "event: source_reset"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)
+
+
 def test_eve_send_block_only_accepts_loopback(tmp_path):
     server = _fresh_server()
     secret = str(tmp_path / "secret")

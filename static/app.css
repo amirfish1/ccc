@@ -38226,6 +38226,27 @@ body:not(.ccc-hide-other-machines) .sidebar-machine-chip { display: none; }
   font: 12px/1.5 ui-monospace, monospace;
 }
 .model-call-reply { margin: 12px 0 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.model-call-content { margin: 4px 0 0; padding: 10px 12px; max-height: 32rem; overflow: auto; background: var(--surface-2); border-radius: 6px; }
+.model-call-part > summary { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.model-call-preview, .model-call-none, .model-call-label { color: var(--text-muted); font-weight: 400; }
+.model-call-preview { margin-inline-start: 6px; opacity: .8; }
+.model-call details[open] > summary > .model-call-preview { display: none; }
+.model-call-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.model-call-tool > summary { color: var(--accent); }
+.model-call-earlier, .model-call-note { margin-bottom: 10px; padding-inline-start: 10px; border-inline-start: 2px solid var(--border); }
+.model-call-earlier .model-call-text { margin-top: 6px; }
+.model-call-note > summary { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.model-call-note > .model-call-text { margin-top: 6px; color: var(--text-muted); }
+.model-call-message { font-size: 14px; }
+.model-call-fields { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+.model-call-fields dt { color: var(--text-muted); font: 12px/1.6 ui-monospace, monospace; }
+.model-call-fields dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.model-call-card { padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.model-call-card + .model-call-card { margin-top: 8px; }
+.model-call-raw { margin-top: 4px; font-size: 12px; }
+.model-call-prose > :first-child { margin-top: 0; }
+.model-call-prose > :last-child { margin-bottom: 0; }
+@media (max-width: 520px) { .model-call-fields { grid-template-columns: minmax(0, 1fr); gap: 0; } .model-call-fields dd { margin-bottom: 8px; } }
 
 .client-route-icon {
   display: inline-flex;

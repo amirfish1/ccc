@@ -172,6 +172,114 @@
     }
   }
 
+  // Tool inputs and results as fields and cards. Keys stay exact; "\n" becomes a real line break.
+  function modelCallValueHtml(value, escapeHtml) {
+    if (Array.isArray(value)) {
+      if (!value.length) return '<span class="model-call-none">None</span>';
+      return value.map(v => v && typeof v === 'object'
+        ? '<div class="model-call-card">' + modelCallValueHtml(v, escapeHtml) + '</div>'
+        : '<div class="model-call-text" dir="auto">• ' + modelCallValueHtml(v, escapeHtml) + '</div>').join('');
+    }
+    if (value && typeof value === 'object') {
+      const keys = Object.keys(value);
+      if (!keys.length) return '<span class="model-call-none">None</span>';
+      return '<dl class="model-call-fields">' + keys.map(k => '<dt>' + escapeHtml(k) + '</dt><dd dir="auto">'
+        + modelCallValueHtml(value[k], escapeHtml) + '</dd>').join('') + '</dl>';
+    }
+    const raw = value === null ? 'null' : String(value);
+    if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(raw))
+      return '<span title="' + escapeHtml(raw) + '">' + escapeHtml(modelCallTime(raw)) + '</span>';
+    return raw === '' ? '<span class="model-call-none">Empty</span>' : escapeHtml(raw);
+  }
+
+  function modelCallTime(at) {
+    const date = new Date(at);
+    return isNaN(date) ? String(at) : date.toLocaleString(undefined,
+      { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  // A chat turn arrives as "[context] [instructions] Name: message". Split it so the
+  // message itself is not buried. Anything that does not match stays in the message.
+  function splitModelCallTurn(text) {
+    let rest = String(text || '');
+    const notes = [];
+    let earlier = [];
+    while (rest[0] === '[') {
+      const line = rest.split('\n', 1)[0];
+      const context = /^\[Earlier chat messages[^[]*(\[.*\])\]$/.exec(line);
+      if (context) {
+        try {
+          const rows = JSON.parse(context[1]);
+          if (rows.every(row => row && typeof row.text === 'string')) {
+            earlier = earlier.concat(rows);
+            rest = rest.slice(line.length).trimStart();
+            continue;
+          }
+        } catch (_) { /* shown as written below */ }
+      }
+      let depth = 0, end = -1;
+      for (let i = 0; i < rest.length && end < 0; i++) {
+        if (rest[i] === '[') depth++;
+        else if (rest[i] === ']' && --depth === 0) end = i;
+      }
+      if (end < 60) break; // short brackets are usually part of the message
+      notes.push(rest.slice(1, end));
+      rest = rest.slice(end + 1).trimStart();
+    }
+    return { earlier, notes, message: rest };
+  }
+
+  function modelCallPartHtml(entry, open, { escapeHtml, renderMarkdown }) {
+    const role = String(entry.role || ''), text = String(entry.text || '');
+    const tool = /^tool (call|result) · (.*)$/.exec(role);
+    const label = tool ? (tool[1] === 'call' ? 'Tool call · ' : 'Tool result · ') + tool[2]
+      : { system: 'Instructions', user: 'Message in', assistant: 'Reply' }[role] || role;
+    const plain = value => '<div class="model-call-text" dir="auto">' + escapeHtml(value) + '</div>';
+    let body, preview = text, formatted = true;
+    let data;
+    if (tool || /^\s*[[{]/.test(text)) { try { data = JSON.parse(text); } catch (_) { /* plain text */ } }
+    if (data && typeof data === 'object') {
+      const empty = !Object.keys(data).length;
+      body = empty ? '<span class="model-call-none">' + (tool && tool[1] === 'call' ? 'No inputs' : 'Nothing returned') + '</span>'
+        : modelCallValueHtml(data, escapeHtml);
+      preview = empty ? '' : Array.isArray(data) ? data.length + (data.length === 1 ? ' item' : ' items') : Object.keys(data).join(', ');
+    } else if (role === 'user') {
+      const turn = splitModelCallTurn(text);
+      preview = turn.message || turn.notes[0] || '';
+      formatted = turn.earlier.length > 0 || turn.notes.length > 0;
+      body = (turn.earlier.length ? '<div class="model-call-earlier"><div class="model-call-label">Earlier in the chat, for context</div>'
+        + turn.earlier.map(row => '<div class="model-call-text" dir="auto"><b>' + escapeHtml(String(row.speaker || 'Unknown')) + '</b> '
+          + (row.at ? '<span class="model-call-none">' + escapeHtml(modelCallTime(row.at)) + '</span> ' : '')
+          + '<br>' + escapeHtml(row.text) + '</div>').join('') + '</div>' : '')
+        + turn.notes.map(note => '<details class="model-call-note"><summary>Instructions added to this message <span class="model-call-preview">'
+          + escapeHtml(note.slice(0, 140)) + '</span></summary>' + plain(note) + '</details>').join('')
+        + (turn.message ? '<div class="model-call-message">' + plain(turn.message) + '</div>' : '');
+    } else if (role === 'system' || role === 'assistant') {
+      body = '<div class="model-call-prose" dir="auto">' + renderMarkdown(text, null) + '</div>';
+    } else {
+      body = plain(text);
+      formatted = false;
+    }
+    return '<details class="model-call-part model-call-' + (tool ? 'tool' : escapeHtml(role)) + '"' + (open ? ' open' : '') + '><summary>'
+      + escapeHtml(label) + ' <span class="model-call-preview">' + escapeHtml(preview.replace(/\s+/g, ' ').trim().slice(0, 160)) + '</span></summary>'
+      + '<div class="model-call-content">' + body + '</div>'
+      + (formatted ? '<details class="model-call-raw"><summary>Raw</summary><pre dir="auto">' + escapeHtml(text) + '</pre></details>' : '')
+      + '</details>';
+  }
+
+  // The newest message and what followed it start open; older history is one line each.
+  function modelCallBodyHtml(data, text) {
+    const { escapeHtml } = text;
+    const prompt = data.prompt || [], tools = data.tools || [];
+    const latest = prompt.map(p => p.role).lastIndexOf('user');
+    return prompt.map((p, i) => modelCallPartHtml(p, i >= latest && p.role !== 'system', text)).join('')
+      + (tools.length ? '<details class="model-call-part"><summary>Tools available (' + tools.length
+        + ')</summary>' + tools.map(t => '<details class="model-call-part"><summary>' + escapeHtml(t.name)
+          + '</summary><pre dir="auto">' + escapeHtml(t.text) + '</pre></details>').join('') + '</details>' : '')
+      + '<div class="model-call-reply">Model response</div>'
+      + ((data.response || []).map(p => modelCallPartHtml(p, true, text)).join('') || '<p>No response was saved.</p>');
+  }
+
   function createRenderer({ state, text, helpers }) {
     const { escapeAttr, escapeHtml, linkifyPastedImages, truncate, parseTaskNotificationBlock, renderTaskNotificationBlock, renderMarkdown, renderDevinSummaryBlock, _linkifyEscapedUrls } = text;
     const { activePaneId, paneByPaneId, _ultraFreshFeed, getConvViewForPane, _refreshTokenEconomizerAnnotation, _viewIsWebUiPane, isConversationAtBottom, resetTtsOnNewTurn, formatModelEffort, rowReasoningEffort, _freeServedText, _kimiRegroupTools, isRoutineCodexCoordination, _confirmedResultForTurn, _removeStaleProvisionalsForTurn, queuedRowDeliveryId, _turnOrdinalBefore, eventStamp, nowStamp, _isOriginalAskText, convRowForPane, cleanIssuePrompt, originalAskTextForEvent, syncMobileOriginalAsk, _uxFixesHandledTicketsForRow, _uxFixesQueueProgressForRow, splitFirstSentence, renderImageDescriptors, breadcrumbSpawnedByChipHtml, pastedImageThumbsHtml, _applyStatusRailLayout, _dynAskSchedule, _updateStickyAskSlots, renderSessionTimelineIntoSticky, renderSessionWorkspaceIntoSticky, renderIssueInConvPane, repoPathForIssueNumber, tsSpan, _formatCompactDuration, _formatTokens, _compactEngineLabel, clearSessionSending, syncPendingSendsMapForConv, _stripKimiControlXml, syncPaneLastUserMessage, renderCompactResumeCard, completeCompactRun, _compactRunAnchorTo, userMessageSteerHtml, renderSkillLoadedCard, renderDevinHandoffCard, renderCodexUserText, formatPeerMessageHtml, debugModeEnabled, _convPaneSeedTaskInfo, _kimiToolRowHtml, _kimiThinkingHtml, renderCodexSkillLoadedCard, _planEntriesHtml, _turnDiffBlockHtml, _imageGenerationBlockHtml, assistantMessageActionsHtml, _formatAntigravityTokenChips, _cacheAdjustedInlineHtml, _kimiAppendAssistantEvent, attachPresentationArtifactToAssistant, toolDisplayName, toolBlockSource, formatToolCallDetail, renderToolInputDisclosure, renderToolCommandDisclosure, renderEditDisclosure, _ccOrchScan, isFileToolName, inlineToolImageHtml, _compactRunAdoptDevinSummary, _cacheMissCallout, _recordCacheMissLog, _isNoopAckText, loadToolInputDisclosure, _resultOutcomeInfo, _convPaneMarkTaskCompleted, eventTextString, _ccOrchResultLabels, _kimiUpdateToolGroupHead, _loadCompleteToolOutput, _kimiToolPeekHtml, _toolResultImageKey, _toolResultImagesCardHtml, toolCallForResult, isSuccessfulCommandToolResult, isRoutineSuccessfulToolResult, stampCurrentToolGroup, updateToolGroupLabel, renderToolCodePreview, toolResultOutputLabel, _codexRequestCardHtml, convVerboseOn, _lastRealTranscriptChild, toolGroupCarriesConversationContext, toolCallLooksLikeCodeRead, _upsertProvisionalNode, _findMatchingProvisionalNode, _convLiveRevealNewText, _kimiFlushRegroups, _convPaneSyncJsonlTaskTabs, updateLiveToolStrip, updateCodexStateBadge, clearOptimisticAgentIndicator, clearLiveGeneratingIndicator, fetchSessionUsage, _compactRunClaimSummary, _compactRunMount, _compactRunAdoptBoundary, _foldCompactRecords, _reanchorToTailUnlessOnlyTransientBetween, syncQueuedSteerTray, takeQueuedSendAcknowledgement, _anchorWakeBreakdown, updateSessionOutcomeBanner, _syncThinkingRuns, _ccMarkRuns, anchorCodexStateBadge, updateConversationEndAffordance, scrollConversationToEnd, ffcRefreshForCurrent, _firePhoneModeReadIfDone, _ensureFirstUserPinned, _syncLiveQuestionDuplicateHide, syncUserMessageSteerButtons, _convReplaySweepNewItems, refreshPresentationForPane, _reconcileAnnotationsForPane, markSpawnAssistantPaint, convPaneElById } = helpers;
@@ -226,17 +334,6 @@
         + escapeHtml(model) + '</span> <span class="model-call-facts">' + escapeHtml(facts.join(' · '))
         + '</span></summary><div class="model-call-body">Loading…</div></details>';
     }).join('');
-  }
-
-  function modelCallBodyHtml(data, { escapeHtml }) {
-    const part = (label, text, open) => '<details class="model-call-part"' + (open ? ' open' : '')
-      + '><summary>' + escapeHtml(label) + '</summary><pre dir="auto">' + escapeHtml(text) + '</pre></details>';
-    const tools = data.tools || [];
-    return (data.prompt || []).map(p => part(p.role, p.text, true)).join('')
-      + (tools.length ? '<details class="model-call-part"><summary>tools available (' + tools.length
-        + ')</summary>' + tools.map(t => part(t.name, t.text, false)).join('') + '</details>' : '')
-      + '<div class="model-call-reply">Model response</div>'
-      + ((data.response || []).map(p => part(p.role, p.text, true)).join('') || '<p>No response was saved.</p>');
   }
 
   async function loadModelCall(details, text) {
@@ -2493,7 +2590,7 @@
   }
     return { renderConversationEvents };
   }
-  root.CCCConversationEvents = Object.freeze({ createRenderer, peelCompactSenderHeader, showEveReceipt, refreshEveReceipts });
+  root.CCCConversationEvents = Object.freeze({ createRenderer, modelCallBodyHtml, peelCompactSenderHeader, showEveReceipt, refreshEveReceipts });
   const noticeDoc = typeof document === 'undefined' ? null : document;
   if (noticeDoc && !noticeDoc.documentElement.dataset.wtNoticeToggle) {
     noticeDoc.documentElement.dataset.wtNoticeToggle = '1';
