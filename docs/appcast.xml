@@ -8,6 +8,19 @@
         <description>Sparkle update feed for CCC.app.</description>
         <language>en</language>
         <item>
+            <title>v7.8.0</title>
+            <pubDate>Mon, 21 Dec 2026 07:10:06 +0000</pubDate>
+            <sparkle:version>7.8.0</sparkle:version>
+            <sparkle:shortVersionString>7.8.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink>https://github.com/amirfish1/ccc/releases/tag/v7.8.0</sparkle:releaseNotesLink>
+            <enclosure
+                url="https://github.com/amirfish1/ccc/releases/download/v7.8.0/ccc-v7.8.0.dmg"
+                length="3708464"
+                type="application/octet-stream"
+                sparkle:edSignature="KdCJD91Ein6En9nBJqgnqdzCx4IOelEkBDuHRocFuUJsqsbZBhgtXnf7g8n1ANDVRN39PezUCo4ow2F/aFXuBw==" />
+        </item>
+<item>
             <title>v7.7.0</title>
             <pubDate>Mon, 21 Dec 2026 07:08:38 +0000</pubDate>
             <sparkle:version>7.7.0</sparkle:version>
