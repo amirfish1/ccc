@@ -22,3 +22,13 @@ def test_release_labels_and_download_follow_release_but_capture_stays_honest():
     assert MODULE.update_page(updated, "5.41.1", "5.39.0").count("v5.41.1") == 1
     published = MODULE.update_page(updated, "5.41.0", "5.41.0")
     assert 'releases/download/v5.41.0/ccc-v5.41.0.dmg' in published
+
+
+def test_backfill_migrates_legacy_download_links_and_preserves_relative_links():
+    old = "https://github.com/amirfish1/claude-command-center/releases/latest/download/ccc.dmg"
+    relative = "releases/download/v1.0.0/ccc-v1.0.0.dmg"
+    page = f'<a href="{old}"></a><a href="{relative}"></a>'
+    updated = MODULE.update_download(page, "2.0.0")
+    target = "releases/download/v2.0.0/ccc-v2.0.0.dmg"
+    assert updated == f'<a href="https://github.com/amirfish1/ccc/{target}"></a><a href="{target}"></a>'
+    assert MODULE.update_download(updated, "2.0.0") == updated

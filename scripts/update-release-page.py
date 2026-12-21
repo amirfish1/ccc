@@ -25,8 +25,11 @@ def update_page(page, version, dmg_version):
 def update_download(page, dmg_version, *, source_version=None):
     # A source-only release may have no DMG. Follow the signed appcast.
     page = re.sub(
+        r'(https://github\.com/amirfish1/claude-command-center/)?'
         r'releases/(?:latest/download|download/v[0-9.]+)/ccc(?:-v[0-9.]+)?\.dmg',
-        f'releases/download/v{dmg_version}/ccc-v{dmg_version}.dmg', page,
+        lambda m: ('https://github.com/amirfish1/ccc/' if m[1] else '')
+        + f'releases/download/v{dmg_version}/ccc-v{dmg_version}.dmg',
+        page,
     )
     return re.sub(
         r'(?:v([0-9.]+) macOS app, source, and Homebrew release|macOS app v[0-9.]+ &middot; source and Homebrew v([0-9.]+))',
