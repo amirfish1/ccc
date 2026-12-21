@@ -29,7 +29,7 @@ async function open(t, width = 1280, mobile = false) {
   });
   await page.goto('http://ccc-credential.test/', {waitUntil:'load'});
   await page.waitForSelector('#credential-first');
-  return {page, posts, fail:() => {status = 500;}, remove:() => {requests = [];}};
+  return {page, posts, fail:() => {status = 500;}, remove:() => {requests = [];}, requests:() => requests};
 }
 
 test('dragging the credential header moves the panel and keeps it reachable', async t => {
@@ -152,4 +152,31 @@ test('denying a revealed request never sends its value and clears the detached f
   await page.evaluate(() => {window.detachedCredential=document.getElementById('credential-second');window.dispatchEvent(new Event('pagehide'));});
   assert.equal(await page.evaluate(() => detachedCredential.value), '');
   assert.equal(await page.$eval('#credentialBroker', el => el.querySelectorAll('.credential-card').length), 0);
+});
+
+for (const width of [1280, 390]) test(`a request links to its session and steps aside at ${width}px`, async t => {
+  const {page, posts, requests} = await open(t, width, width === 390);
+  const link = '[data-request-id="first"] .credential-more a';
+  assert.equal(await page.$(link), null, 'no session, no link');
+  requests().push({id:'third', name:'Example third', reason:'Authorize the local example tool.', kind:'password', session_id:'session-third', store_only:true, expires_at:Date.now()/1000+300});
+  await page.evaluate(() => {
+    window.opened = [];
+    window.cccOpenSession = id => window.opened.push(id);
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await page.waitForSelector('#credential-third');
+  const third = '[data-request-id="third"] .credential-more';
+  assert.equal(await page.$eval(third, el => el.textContent), 'For more info, talk to the session');
+  assert.equal(await page.$eval(`${third} a`, el => el.getAttribute('href')), '/?session=session-third');
+  await page.type('#credential-third', fake);
+  await page.$eval(third, el => el.scrollIntoView({block:'center'}));
+  if (process.env.CCC_CREDENTIAL_SCREENSHOTS) await page.screenshot({path:path.join(process.env.CCC_CREDENTIAL_SCREENSHOTS, `link-${width}.png`)});
+  await page.click(`${third} a`);
+  assert.deepEqual(await page.evaluate(() => window.opened), ['session-third']);
+  assert.ok(await page.$eval('#credentialBroker', el => el.getBoundingClientRect().height) < 80);
+  if (process.env.CCC_CREDENTIAL_SCREENSHOTS) await page.screenshot({path:path.join(process.env.CCC_CREDENTIAL_SCREENSHOTS, `min-${width}.png`)});
+  await page.click('.credential-restore');
+  await page.waitForSelector('#credential-third', {visible:true});
+  assert.equal(await page.$eval('#credential-third', el => el.value), fake);
+  assert.deepEqual(posts, []);
 });

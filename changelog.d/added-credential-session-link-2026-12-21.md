@@ -1,0 +1,1 @@
+- Credential requests now include "For more info, talk to the session". It opens the requesting conversation and shrinks the prompt to a small bar; Show brings it back.

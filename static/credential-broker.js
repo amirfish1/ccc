@@ -13,7 +13,11 @@
   heading.setAttribute('aria-live', 'polite');
   const grip = element('span', '', 'credential-grip');
   grip.setAttribute('aria-hidden', 'true');
-  header.append(heading, grip);
+  const restore = element('button', 'Show', 'credential-restore');
+  restore.type = 'button';
+  restore.hidden = true;
+  restore.addEventListener('click', () => setMinimized(false));
+  header.append(heading, restore, grip);
   const requests = element('div', '', 'credential-requests');
   host.append(header, requests);
   document.body.append(host);
@@ -21,6 +25,14 @@
   let timer;
   let drag;
   const viewport = window.visualViewport;
+
+  // Shrink to the header so the conversation behind it is usable. Cards stay in
+  // the DOM, so a half-entered value survives until the request is answered.
+  function setMinimized(minimized) {
+    host.classList.toggle('is-minimized', minimized);
+    requests.hidden = minimized;
+    restore.hidden = !minimized;
+  }
 
   function movePanel(left, top) {
     const rect = host.getBoundingClientRect();
@@ -44,7 +56,7 @@
   }
 
   header.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || event.button !== 0 || event.target === restore) return;
     const {left, top} = host.getBoundingClientRect();
     header.setPointerCapture(event.pointerId);
     drag = {id: event.pointerId, x: event.clientX - left, y: event.clientY - top};
@@ -92,6 +104,22 @@
     heading.textContent = `${cards.size} credential request${cards.size === 1 ? '' : 's'}`;
   }
 
+  function sessionLink(sessionId) {
+    const line = element('p', 'For more info, ', 'credential-more');
+    const link = element('a', 'talk to the session');
+    link.href = `/?session=${encodeURIComponent(sessionId)}`;
+    link.addEventListener('click', event => {
+      // Modified clicks keep the browser's own new-tab behavior.
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (typeof window.cccOpenSession !== 'function') return;
+      event.preventDefault();
+      setMinimized(true);
+      window.cccOpenSession(sessionId);
+    });
+    line.append(link);
+    return line;
+  }
+
   function makeCard(request) {
     const form = element('form', '', 'credential-card');
     form.dataset.requestId = request.id;
@@ -99,6 +127,7 @@
     form.autocomplete = 'off';
     form.append(element('h3', request.name));
     form.append(element('p', request.reason, 'credential-reason'));
+    if (request.session_id) form.append(sessionLink(request.session_id));
     form.append(element('p', request.session_id ? `Session (reported): ${request.session_id}` : 'Local program · no session provided', 'credential-session'));
     const expiry = new Date(request.expires_at * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
     form.append(element('p', `Expires at ${expiry} · ${request.store_only ? 'Stored in the Vault' : 'Delivered once'}, outside chat.`, 'credential-note'));
@@ -242,6 +271,7 @@
             const card = makeCard(request);
             cards.set(request.id, card);
             requests.append(card);
+            setMinimized(false);
           }
         }
         updateCount();

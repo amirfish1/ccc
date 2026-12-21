@@ -51,7 +51,9 @@ If the session environment is unavailable, pass `--session-id` explicitly.
 
 A **credential requests** panel appears automatically, including the service
 alias, reason, reported session and expiry. Submit the masked value or choose
-**Deny**. You can enter a plain-text reason of up to 500 characters, then choose
+**Deny**. When the request names a session, **talk to the session** opens that
+conversation and shrinks the panel to its header; **Show** brings the request
+back with anything you had typed. You can enter a plain-text reason of up to 500 characters, then choose
 **Deny request**. The requester sees the reason, so keep credentials out of it.
 Check **View hidden** to inspect the entered credential and uncheck it to mask
 it again. Requests disappear after answering, cancellation or expiry. The browser
