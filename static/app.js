@@ -45142,6 +45142,11 @@
         // render. Dropped here previously — which is why it only ever showed in
         // the transcript pane, never on the row.
         session_state: c.session_state || null,
+        // On autopilot sorting. Scalars, not turn_driver itself: rows with that
+        // object also print a driver label.
+        last_owner_input_at: c.last_owner_input_at || 0,
+        driver_kind: c.turn_driver ? c.turn_driver.kind || '' : '',
+        driver_at: c.turn_driver ? c.turn_driver.at || 0 : 0,
         _statusLoading: !!c._statusLoading,
         modified: c.mtime || c.modified || 0,
         last_interacted: c.mtime || c.modified || c.last_interacted || 0,

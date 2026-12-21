@@ -1399,7 +1399,7 @@
       return outcome.kind === 'handoff' || (outcome.kind === 'plan'
         && (outcome.planOwner === 'external' || (outcome.planOwner === 'agent' && outcome.eventDriven)));
     }
-    const driver = c.turn_driver || {};
+    const driver = c.turn_driver || { kind: c.driver_kind, at: c.driver_at };
     // Live updates do not say who wrote a new prompt, so it counts as the
     // owner's until the list row attributes it. A wake-up from a ticket or
     // another session then carries the same time on both sides.

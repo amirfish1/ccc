@@ -122,12 +122,15 @@ test('explicit Archive has its own category and a deliberate send resumes it', (
   assert.equal(load({ sessionIsOptimisticallySending: () => true }).ticketSessionSection(item), 'active');
 });
 
-test('fresh list rows keep unticketed archives separate from finished tickets', () => {
+function loadShape() {
   const start = source.indexOf('    const shaped = rows.map(c => {');
   const end = source.indexOf('}).map(_applyLiveOverlayToRow);', start);
   assert.ok(start >= 0 && end > start);
-  const shape = vm.runInNewContext('(rows) => {\n' + source.slice(start, end)
+  return vm.runInNewContext('(rows) => {\n' + source.slice(start, end)
     + '}); return shaped; }', { _hashHue: () => 0 });
+}
+test('fresh list rows keep unticketed archives separate from finished tickets', () => {
+  const shape = loadShape();
   const { ticketSessionSection: section } = load();
   const rows = shape([
     { session_id: 'standalone', archived: true },
@@ -174,6 +177,15 @@ test('a turn started by a ticket or another session is On autopilot unless the o
   assert.equal(section(row('a', { ...woken, last_event_type: 'assistant',
     session_state: { next_step_user: 'Choose a region.' } })), 'active');
   assert.equal(section(row('a', { ...woken, last_owner_input_at: ago(0.2) })), 'active');
+});
+test('server list rows keep the turn facts On autopilot sorts by', () => {
+  const { ticketSessionSection: section } = load();
+  const server = (minutes, driver) => row('s', { state: 'working', is_live: true, last_event_type: 'assistant',
+    last_owner_input_at: ago(minutes), turn_driver: driver });
+  const rows = loadShape()([
+    server(3, { kind: 'human', at: ago(3) }), server(11, { kind: 'human', at: ago(11) }),
+    server(3, { kind: 'service', at: ago(1) }), server(3, null)]);
+  assert.deepEqual(Array.from(rows, section), ['active', 'autopilot', 'autopilot', 'active']);
 });
 test('a new live prompt counts as the owner until the row attributes it', () => {
   const at = ago(0.1);
