@@ -40,7 +40,7 @@
   // Workers: two queues, two live workers, a few finished ones. No session ids,
   // so a worker row is a plain label rather than a link to a transcript.
   const workers = () => [
-    { worker_id: 'shop-worker-1', queue: 'SHOP', model: 'claude-sonnet-5-5', started_at: iso(12), alive: true, ticket: 'SHOP-44', session_id: '' },
+    { worker_id: 'shop-worker-1', queue: 'SHOP', model: 'claude-sonnet-5-6', started_at: iso(12), alive: true, ticket: 'SHOP-44', session_id: '' },
     { worker_id: 'ops-worker-1', queue: 'TEA-OPS', model: 'codex', started_at: iso(4), alive: true, ticket: 'TEA-OPS-9', session_id: '' }];
   const queues = () => [
     { queue: 'SHOP', depth: 3, closed: 11, total: 14, auto_drain: true, stuck: false, claimable: 3, workers: 1, last_activity_seconds: 120 },
