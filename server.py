@@ -22,6 +22,7 @@ import sender_envelope as _attribution
 from ccc_server.wt_snapshot import clip_title as _wt_clip_title, ticket_context as _wt_ticket_context
 
 from ccc_server import session_driver as _driver
+from ccc_server import stream_resume as _stream_resume
 from ccc_server import archive_list_replay as _list_replay
 from ccc_server import archive_paging as _archive_paging
 from ccc_server import archive_preview as _archive_preview
@@ -53123,6 +53124,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                     codex_token_usage = None
                     codex_turn_meta = None
                 try:
+                    # Codex still reads from line 1: earlier rows carry the
+                    # turn and token state its later rows need.
+                    if not file_offset and after_line > 0 and not is_codex:
+                        file_offset, line_num = _stream_resume.skip_lines(filepath, after_line)
                     with open(filepath, "r") as f:
                         if file_offset > 0:
                             try:
@@ -53133,6 +53138,8 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                                 codex_token_usage = None
                                 codex_turn_meta = None
                         while True:
+                            if line_num % 1000 == 0 and _stream_resume.client_gone(getattr(self, "connection", None)):
+                                raise _stream_resume.ClientGone
                             pos_before = f.tell()
                             line = f.readline()
                             if not line:

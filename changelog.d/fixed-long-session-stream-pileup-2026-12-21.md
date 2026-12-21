@@ -1,0 +1,1 @@
+- Opening a very long session no longer slows the whole dashboard or delays queued messages. Reconnecting to its live view now continues from where the page left off, and work for closed pages stops.
