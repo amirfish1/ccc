@@ -18312,6 +18312,9 @@ def _archive_corpus_extras():
         except OSError:
             continue
         extras_map[str(extra)] = mt
+    if str(EVE_SESSIONS_DIR) in extras_map:
+        # Not a file: a new eve row shape refreshes saved eve rows alone.
+        extras_map[str(Path(EVE_SESSIONS_DIR) / ".row-version")] = _EVE_ROW_VERSION
     capture_signature = _codex_capture_corpus_signature()
     extras_map["ccc-codex-captures"] = capture_signature
     # VS Code Copilot Chat stores: one chatSessions dir per workspace plus

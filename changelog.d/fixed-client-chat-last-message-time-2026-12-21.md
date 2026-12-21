@@ -1,0 +1,1 @@
+- **Client chats show when someone last wrote.** The time on each chat now comes from its last message, not from when its transcript was last exported.

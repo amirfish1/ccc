@@ -42,9 +42,14 @@ from pathlib import Path
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 
 from ccc_server import core as _core
 
+
+# Part of the archive signature: bump it when _eve_build_row changes a field's
+# meaning, so saved lists rebuild their eve rows (and only those) on restart.
+_EVE_ROW_VERSION = 2
 
 _EVE_ROW_CACHE = {}  # path -> ((mtime_ns, size), row)
 
@@ -455,6 +460,33 @@ def _eve_text(record):
     return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
 
 
+def _eve_last_chat_ts(records, file_mtime):
+    """When the chat last moved, from the messages themselves.
+
+    The exporter rewrites every transcript when it restarts, so file mtime says
+    when the export ran, not when anyone wrote (CCC-979). Silent and internal
+    turns are not chat; they only count when a transcript holds nothing else.
+    A chat with no dated message yet falls back to the file time.
+    """
+    fallback = 0.0
+    for record in reversed(records):
+        if record.get("type") not in ("user", "assistant") or not _eve_text(record):
+            continue
+        try:
+            stamp = datetime.fromisoformat(str(record.get("timestamp") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        # A message cannot postdate the file that holds it.
+        ts = min(stamp.timestamp(), file_mtime)
+        view = record.get("eve")
+        if not isinstance(view, dict) or view.get("kind") not in ("silent", "internal"):
+            return ts
+        fallback = fallback or ts
+    return fallback or file_mtime
+
+
 def _eve_build_row(path, stat):
     records = _eve_read_records(path)
     meta = _eve_metadata(records)
@@ -468,7 +500,7 @@ def _eve_build_row(path, stat):
         last = "Linked chat · No EVE messages yet"
     last_type = next((r.get("type") for r in reversed(records) if r.get("type") in ("user", "assistant")), "user")
     cwd = meta.get("cwd") or ""
-    modified = stat.st_mtime
+    modified = _eve_last_chat_ts(records, stat.st_mtime)
     name = meta.get("name") or first[:80] or "eve session"
     return {
         "id": sid, "session_id": sid, "source": "eve", "engine": "eve",
@@ -532,6 +564,7 @@ def _eve_rows(repo_path=None, include_old=True, repo_only=True, limit=None):
         if repo_only and cwd and not _core._codex_cwd_matches_repo(cwd, Path(repo_path), {}):
             continue
         rows.append(dict(row))
+    rows.sort(key=lambda r: r["modified"], reverse=True)
     with _EVE_ROW_CACHE_LOCK:
         for stale in [p for p in _EVE_ROW_CACHE if p not in seen and not limit]:
             _EVE_ROW_CACHE.pop(stale, None)

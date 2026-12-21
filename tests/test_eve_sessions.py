@@ -107,6 +107,56 @@ def test_eve_scan_rereads_only_changed_files(tmp_path, monkeypatch):
     assert len(calls) == 2 and rows[0]["last_assistant_text"] == "more"
 
 
+def test_eve_row_time_is_the_last_message_not_the_export(tmp_path, monkeypatch):
+    """CCC-979: an exporter restart rewrites every file; chat times must not move."""
+    import os
+    from datetime import datetime
+    server = _fresh_server()
+    monkeypatch.setattr(server, "EVE_SESSIONS_DIR", tmp_path)
+    path = _write_session(tmp_path)
+    exported = datetime.fromisoformat("2026-12-21T03:22:36+00:00").timestamp()
+    os.utime(path, (exported, exported))
+    last = datetime.fromisoformat("2026-12-03T20:48:05+00:00").timestamp()
+    row = server.find_eve_conversations(repo_only=False)[0]
+    assert row["modified"] == row["mtime"] == last
+
+    def append(kind, stamp, text="x"):
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "assistant", "timestamp": stamp, "eve": {"kind": kind, "body": text},
+                                 "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n")
+        os.utime(path, (exported, exported))
+        return server.find_eve_conversations(repo_only=False)[0]["modified"]
+
+    assert append("silent", "2026-12-04T10:00:00Z") == last
+    assert append("internal", "2026-12-04T11:00:00Z") == last
+    assert append("sent", "2026-12-05T10:00:00Z") == datetime.fromisoformat("2026-12-05T10:00:00+00:00").timestamp()
+    # A bad clock cannot put a message after the file that holds it.
+    assert append("sent", "2027-01-05T10:00:00Z") == exported
+
+
+def test_eve_row_without_dated_messages_uses_the_file_time(tmp_path, monkeypatch):
+    server = _fresh_server()
+    monkeypatch.setattr(server, "EVE_SESSIONS_DIR", tmp_path)
+    path = tmp_path / f"{SID}.jsonl"
+    path.write_text(json.dumps({"type": "eve_session_meta", "session_id": SID, "awaiting_first_turn": True}) + "\n",
+                    encoding="utf-8")
+    assert server.find_eve_conversations(repo_only=False)[0]["modified"] == path.stat().st_mtime
+
+
+def test_new_eve_row_version_refreshes_saved_eve_rows_only(tmp_path, monkeypatch):
+    server = _fresh_server()
+    monkeypatch.setattr(server, "EVE_SESSIONS_DIR", tmp_path)
+    monkeypatch.setattr(server, "_ARCHIVE_SIG_TTL", 0)
+    _write_session(tmp_path)
+    monkeypatch.setattr(server, "_EVE_ROW_VERSION", 1)
+    old = server._archive_corpus_signature()
+    monkeypatch.setattr(server, "_EVE_ROW_VERSION", 2)
+    new = server._archive_corpus_signature()
+    assert old != new
+    changed, removed, engines = server._archive_signature_delta(old, new)
+    assert not changed and not removed and engines == {"eve"}
+
+
 def test_non_eve_ids_are_not_eve(tmp_path, monkeypatch):
     server = _fresh_server()
     monkeypatch.setattr(server, "EVE_SESSIONS_DIR", tmp_path / "missing")
