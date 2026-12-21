@@ -374,10 +374,13 @@ echo "build-dmg: wrote $DMG_PATH (${SIZE_KB} KB)"
 # ---------------------------------------------------------------------------
 # Notarize + staple (full mode only).
 #
-# The `ccc-notary` keychain profile holds the Apple ID + app-specific
-# password + team ID. Set it up once with:
+# The `ccc-notary` keychain profile holds an App Store Connect API key. Set it
+# up once with:
 #   xcrun notarytool store-credentials ccc-notary \
-#     --apple-id <apple-id> --team-id N6VV8ZKSJS --password <app-pw>
+#     --keychain ~/Library/Keychains/login.keychain-db \
+#     --key <AuthKey.p8> --key-id <key-id> --issuer <issuer-id>
+# Always pass --keychain: the default store cannot be read while the Mac's
+# screen is locked, and unattended builds then report the profile as missing.
 #
 # Notarytool waits synchronously when --wait is passed. After a successful
 # response we staple the ticket onto the DMG so the .app survives offline

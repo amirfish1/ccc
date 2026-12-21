@@ -44,6 +44,16 @@ If a build fails during or after notarization, check
 Mac keeps the latest failure for each tag, including the submission ID and
 status when available. The report omits raw notarytool output.
 
+`missing keychain profile` can also mean the Mac's screen is locked: notarytool's
+default store is unreadable then. Save the profile in the login keychain, from
+the logged-in desktop session (not SSH), so unattended builds can read it:
+
+```bash
+xcrun notarytool store-credentials ccc-notary \
+  --keychain ~/Library/Keychains/login.keychain-db \
+  --key <AuthKey.p8> --key-id <key-id> --issuer <issuer-id>
+```
+
 The scheduled source-only release selects a commit before counting changelog
 entries. It tests that commit and tags its version bump in a detached worktree.
 If main advances during testing, the job merges the release metadata into
