@@ -34159,6 +34159,49 @@ body.conv-compact:not(#cc-compact) .conversations-view .kimi-turn .assistant-tex
   padding: 10px 14px !important; margin: 4px 0 12px !important;
 }
 
+/* A later update joins the report it follows (CCC-984): the notice and its
+   work are one quiet line inside the report's card, then the new reply.
+   Verbose keeps every row. */
+.followup-line { display: none; }
+body:not([data-conv-view="verbose"]) .conversations-view .followup-folded:not(.followup-open) { display: none !important; }
+body:not([data-conv-view="verbose"]) .conversations-view .followup-line {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box;
+  margin: 0; padding: 6px 14px; border: 0; background: transparent;
+  color: var(--text-muted); font: 400 12px/1.5 system-ui, sans-serif; text-align: start; cursor: pointer;
+}
+.followup-line::before { content: '\25B8'; flex: none; }
+.followup-line[aria-expanded="true"]::before { content: '\25BE'; }
+.followup-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.followup-line-count { flex: none; opacity: 0.8; }
+.followup-line-count:empty { display: none; }
+.followup-line:hover { color: var(--text) !important; }
+.followup-line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (pointer: coarse) { body:not([data-conv-view="verbose"]) .conversations-view .followup-line { min-height: 44px; align-items: center; } }
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conversations-view .followup-report-event { margin-bottom: 0 !important; padding-bottom: 0 !important; }
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conversations-view .assistant-text.followup-report.followup-report.followup-report.followup-report {
+  margin-bottom: 0 !important; border-end-end-radius: 0 !important; box-shadow: none !important;
+}
+/* Themes and Compact that draw replies as cards carry the card through. */
+body.conv-compact:not(#cc-followup) .conversations-view .followup-line,
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-line,
+body.conv-compact:not(#cc-followup) .conversations-view .followup-report + .kimi-answer-meta,
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-report + .kimi-answer-meta,
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-report ~ :is(.event-token-chips, .event-model-meta),
+body.conv-compact:not(#cc-followup) .conversations-view .followup-reply-event,
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-reply-event {
+  background: var(--conv-surface-2, rgba(255,255,255,0.05)) !important;
+  border-left: 2px solid var(--conv-accent, var(--accent, #58a6ff)) !important; border-radius: 0 !important;
+}
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane .conversations-view .followup-reply-event,
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane .conversations-view .followup-report + .kimi-answer-meta { margin-top: 0 !important; }
+body.conv-compact:not(#cc-followup) .conversations-view .followup-reply-event .assistant-text.assistant-text.assistant-text.assistant-text,
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-reply-event .assistant-text.assistant-text.assistant-text.assistant-text {
+  background: none !important; border-left: 0 !important; box-shadow: none !important; margin-top: 0 !important;
+}
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conversations-view :is(.followup-report-event, .followup-reply-event) > :is(.event-token-chips, .event-model-meta) { margin: 0 !important; padding: 0 14px 2px !important; }
+@media (hover: none) { body.conv-compact:not(#cc-followup) .conversations-view .followup-report + .kimi-answer-meta { opacity: 1; } }
+body:not([data-conv-view="verbose"]) .conversations-view .followup-reply-event :is(.msg-ts, .line-num, .assistant-message-actions) { background: transparent !important; }
+
 /* Merged Codex/Kimi turns use the same compact rhythm as other engines.
    Their normal layout adds gaps and output previews to every block. */
 body.conv-compact.conv-compact .conversations-view .kimi-turn {

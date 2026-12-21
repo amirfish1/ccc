@@ -1908,6 +1908,15 @@
     }
   }
 
+  // Questions, approvals, handoffs and returned images must remain visible.
+  function _activityNeedsAttention(el) {
+    return !!(el.matches('.ccc-video-cleared, .acp-needs-approval, .codex-subagent')
+      || el.querySelector('.acp-needs-approval, .tool-result-images, .tool-inline-image, .codex-subagent')
+      || Array.from(el.querySelectorAll('.kimi-tool-name')).some(node => /^(?:Question|AskUserQuestion|sidekick|run_subagent)$/.test(node.dataset.toolName || node.textContent.trim()))
+      || (el.matches('.tool-call') && toolCallCarriesConversationContext(el))
+      || Array.from(el.querySelectorAll('.tool-call')).some(toolCallCarriesConversationContext));
+  }
+
   // Keep the transcript sources in place for reconciliation, paging and tool
   // result routing. Only their collapsed presentation is replaced by a slot.
   // Plain narration followed by more activity folds into the Working block.
@@ -2084,12 +2093,7 @@
       // Empty reasoning entries have no visible content and must not split
       // consecutive commands into separate Working disclosures.
       if (el.matches('.activity-run, .thinking-run-source, .thinking-block-silent, .line-num, .msg-ts, .actor-chip, .event-model-meta, .event-token-chips, .assistant-message-actions, .kimi-marker, .kimi-answer-meta')) return;
-      // Questions, approvals, handoffs and returned images must remain visible.
-      const needsAttention = el.matches('.ccc-video-cleared, .acp-needs-approval, .codex-subagent')
-        || el.querySelector('.acp-needs-approval, .tool-result-images, .tool-inline-image, .codex-subagent')
-        || Array.from(el.querySelectorAll('.kimi-tool-name')).some(node => /^(?:Question|AskUserQuestion|sidekick|run_subagent)$/.test(node.dataset.toolName || node.textContent.trim()))
-        || (el.matches('.tool-call') && toolCallCarriesConversationContext(el))
-        || Array.from(el.querySelectorAll('.tool-call')).some(toolCallCarriesConversationContext);
+      const needsAttention = _activityNeedsAttention(el);
       if (needsAttention && el.matches('.tool-call-group, .kimi-tool-group')) {
         el.classList.remove('collapsed');
         el.querySelector(':scope > .kimi-tool-group-head')?.setAttribute('aria-expanded', 'true');
@@ -2141,6 +2145,135 @@
       });
       refreshActivityTimers(view);
     }
+  }
+
+  // A finished report stays the thing to read. When something other than the
+  // owner (a WatchTower notice, another session, a background task) wakes the
+  // agent afterwards, the notice and the work behind it fold into one line and
+  // the new reply joins the report above it (CCC-984). Rows stay in place for
+  // reconciliation and paging; only classes and the line itself change.
+  const FOLLOWUP_CHROME = '.line-num, .msg-ts, .actor-chip, .event-model-meta, .event-token-chips, .assistant-message-actions, .tapback-bar, .kimi-marker';
+  const FOLLOWUP_ACTIVITY = '.tool-call-group, .tool-call, .kimi-tool-group, .kimi-tool, .event.tool_use, .event.tool_result';
+  const FOLLOWUP_QUIET = '.activity-run, .activity-run-source, .thinking-run, .thinking-run-source, .thinking-block, .kimi-thinking, .event.thinking, .skill-loaded-event, .skill-loaded-card, .attachment-event:not(.hook-failed)';
+
+  function _followUpLineText(prompts) {
+    const row = prompts[0];
+    const message = row.querySelector('.user-msg');
+    const summary = row.querySelector('.tn-summary')?.textContent.trim();
+    const raw = summary || message?.getAttribute('data-raw-text') || message?.textContent || '';
+    const first = raw.split('\n').map(part => part.trim()).find(Boolean) || 'Update';
+    const notice = first.replace(/^\[watchtower\]\s*/i, '').replace(/^([A-Z][A-Z0-9_-]*-\d+):[a-z0-9-]+/, '$1');
+    const sender = summary || notice !== first ? '' : row.querySelector('.peer-sender-name')?.textContent.trim();
+    return (sender ? sender + ': ' : '') + notice + (prompts.length > 1 ? ' (+' + (prompts.length - 1) + ' more)' : '');
+  }
+
+  function _syncFollowUps(view) {
+    const marks = ['followup-folded', 'followup-report', 'followup-report-event', 'followup-reply', 'followup-reply-event'];
+    const stale = new Map(marks.map(name => [name, new Set(view.querySelectorAll('.' + name))]));
+    const staleLines = new Set(view.querySelectorAll('.followup-line'));
+    const mark = (el, name) => {
+      stale.get(name).delete(el);
+      if (!el.classList.contains(name)) el.classList.add(name);
+    };
+
+    // One turn per message to the agent; units are its visible pieces in order.
+    let turn = { prompt: null, outside: false, units: [] };
+    const turns = [turn];
+    const addUnit = (el, event) => {
+      if (el.matches(FOLLOWUP_CHROME)) return;
+      const kind = el.matches('.assistant-text') ? 'text'
+        : el.matches(FOLLOWUP_ACTIVITY) ? 'tool'
+          : el.matches(FOLLOWUP_QUIET) ? 'quiet'
+            : el.matches('.kimi-answer-meta') ? 'meta' : 'other';
+      turn.units.push({ el, event, kind });
+    };
+    for (const el of view.children) {
+      if (el.matches('.ccc-video-cleared, .followup-line, .conv-codex-state, .conv-live-tool-inline, .conv-live-tool-strip, .stream-bubble, .spawn-stats')) continue;
+      // "Nothing to report" is hidden, but it still ends the turn.
+      if (el.matches('.is-noop-ack')) { turn.acked = true; continue; }
+      if (el.matches('.event.user_text:not(.skill-loaded-event)')) {
+        if (el.matches('.pending, .send-queued, .is-queued-steer-duplicate')) continue;
+        turn = { prompt: el, outside: el.matches('.peer-message, .task-notification-event'), units: [] };
+        turns.push(turn);
+      } else if (el.matches('.event.assistant, .kimi-turn')) {
+        for (const child of el.children) addUnit(child, el);
+      } else addUnit(el, null);
+    }
+
+    let report = null;   // reply the next update joins
+    let group = null;    // updates still waiting for their reply
+    for (const { prompt, outside, units, acked } of turns) {
+      let lastTool = -1;
+      units.forEach((unit, i) => { if (unit.kind === 'tool') lastTool = i; });
+      const reply = units.slice(lastTool + 1).filter(unit => unit.kind === 'text' && !unit.el.matches('.activity-run-source'));
+      if (!outside || !(report || group)) {
+        report = reply.length ? reply[reply.length - 1] : null;
+        group = null;
+        continue;
+      }
+      if (!group) group = { report, prompts: [], units: [] };
+      const answered = reply.length > 0 || !!acked;
+      group.prompts.push(prompt);
+      group.units.push(...units);
+      const open = _placeFollowUpLine(group, staleLines, answered);
+      const fold = el => {
+        mark(el, 'followup-folded');
+        el.classList.toggle('followup-open', open);
+      };
+      group.prompts.forEach(fold);
+      mark(group.report.el, 'followup-report');
+      if (group.report.event) mark(group.report.event, 'followup-report-event');
+      // Until the reply lands, the work in progress stays on screen.
+      if (!answered) { report = null; continue; }
+      const replies = new Set(reply);
+      let keepMeta = true;
+      const kept = new Set();
+      for (const unit of group.units) {
+        if (unit.kind === 'text') keepMeta = replies.has(unit);
+        const keep = replies.has(unit) || unit.kind === 'other' || (unit.kind === 'meta' && keepMeta)
+          || (unit.kind === 'tool' && _activityNeedsAttention(unit.el));
+        if (keep) { if (unit.event) kept.add(unit.event); } else fold(unit.el);
+      }
+      // A row left with only its timestamp and buttons folds with its content.
+      for (const unit of group.units) if (unit.event && !kept.has(unit.event)) fold(unit.event);
+      if (reply.length) {
+        mark(reply[0].el, 'followup-reply');
+        if (reply[0].event) mark(reply[0].event, 'followup-reply-event');
+      }
+      report = reply.length ? reply[reply.length - 1] : group.report;
+      group = null;
+    }
+    for (const [name, rows] of stale) for (const el of rows) el.classList.remove(name, ...(name === 'followup-folded' ? ['followup-open'] : []));
+    for (const line of staleLines) line.remove();
+  }
+
+  // Put the group's line above its first update; returns whether it is open.
+  function _placeFollowUpLine(group, staleLines, answered) {
+    const first = group.prompts[0];
+    let line = first._followUpLine;
+    if (!line) {
+      line = first._followUpLine = document.createElement('button');
+      line.type = 'button';
+      line.className = 'followup-line';
+      line.setAttribute('aria-expanded', 'false');
+      line.title = 'Show this update and the work behind it';
+      line.innerHTML = '<span class="followup-line-text" dir="auto"></span><span class="followup-line-count"></span>';
+      line.addEventListener('click', () => {
+        line.setAttribute('aria-expanded', String(line.getAttribute('aria-expanded') !== 'true'));
+        const view = line.closest('.conversations-view');
+        if (view) _syncFollowUps(view);
+      });
+    }
+    staleLines.delete(line);
+    if (line.nextElementSibling !== first) first.before(line);
+    const calls = !answered ? 0 : group.units.filter(unit => unit.kind === 'tool')
+      .reduce((n, { el }) => n + (el.matches('.tool-call, .kimi-tool') ? 1 : el.querySelectorAll('.tool-call, .kimi-tool').length), 0);
+    const [textEl, countEl] = line.children;
+    const text = _followUpLineText(group.prompts);
+    const count = calls ? calls + (calls === 1 ? ' action' : ' actions') : '';
+    if (textEl.textContent !== text) textEl.textContent = text;
+    if (countEl.textContent !== count) countEl.textContent = count;
+    return line.getAttribute('aria-expanded') === 'true';
   }
 
   function _syncThinkingRuns(view) {
@@ -2211,6 +2344,7 @@
       if (teaser.textContent !== preview) teaser.textContent = preview;
     }
     _syncActivityRuns(view);
+    _syncFollowUps(view);
   }
 
   function _ccOrchResultLabels(labels, output) {
