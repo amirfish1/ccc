@@ -167,6 +167,22 @@ def test_reader_warm_prebuilds_the_indexed_all_preview(indexed, monkeypatch):
     assert indexed["builds"] == builds
 
 
+def test_warm_renews_a_preview_before_reads_see_it_expire(indexed):
+    # CCC-986: checks PREVIEW_REFRESH_S apart must leave no expired gap.
+    from ccc_server import list_reader
+
+    limit = server._ARCHIVE_LIST_INITIAL_STALE_MAX_S
+    assert limit / 2 + list_reader.PREVIEW_REFRESH_S < limit
+    encoded()
+    builds = indexed["builds"]
+    server._archive_list_indexed_initial_encoded({}, prefill=True, now=NOW + limit / 2 - 1)
+    assert indexed["builds"] == builds
+    server._archive_list_indexed_initial_encoded({}, prefill=True, now=NOW + limit / 2 + 1)
+    assert indexed["builds"] == builds + 1
+    _, diag = encoded(now=NOW + limit + 1)
+    assert diag["reason"] == "hit" and indexed["builds"] == builds + 1
+
+
 def test_warm_skips_a_body_it_could_never_store(monkeypatch):
     monkeypatch.setattr(server, "_archive_list_source_rows_cached",
                         lambda *args, **kwargs: ([{"session_id": "a"}], True, 0))

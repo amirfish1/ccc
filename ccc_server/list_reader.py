@@ -43,6 +43,8 @@ import sqlite3
 import threading
 import time
 
+from ccc_server.paths import COMMAND_CENTER_STATE_DIR
+
 SYNC_INTERVAL_S = 1.0
 _READ_DEFERRAL_S = 0.35
 _read_idle = threading.Condition()
@@ -66,6 +68,9 @@ _state = {
     "warm_again": False,   # a mutation landed during it: warm once more
     "busy": [],            # recent [kind, start, end|None] reload/warm spans
     "windows": {},         # {window: monotonic time of its last list read}
+    "windows_file": None,  # where they are saved for the next child (CCC-986)
+    "windows_saved": {},   # the monotonic times at the last save
+    "previews_at": 0.0,    # monotonic time the previews were last warmed
     "last_read": None,     # monotonic time of the last served list read
     "sync_thread": None,   # background sync (CCC-730)
     "reload_triggers": {"read": 0, "background": 0},
@@ -192,6 +197,8 @@ def setup(server_mod):
     if not os.environ.get("CCC_EPHEMERAL"):
         from ccc_server import cgroup_pressure
         cgroup_pressure.start_sampler()
+    if not os.environ.get("CCC_EPHEMERAL"):
+        _load_windows(COMMAND_CENTER_STATE_DIR / "list-reader-windows.json")
     # CCC-702: save this child's delta-token lineage, and answer tokens from
     # the previous child's saved lineage with content-verified deltas.
     from ccc_server import list_lineage
@@ -469,6 +476,58 @@ def warm_windows(now=None):
     return WARM_WINDOWS + tuple(recent)
 
 
+# CCC-986: the windows above lived only in this process, so each restart
+# forgot them, the start-up warm skipped the All preview, and the first phone
+# to open on All built it on the request path (0.7 s idle, 3.7 s at load 44).
+# The background thread saves them; the next child loads them before its
+# first warm. A window read again is saved again only this often.
+WINDOWS_SAVE_S = 600.0
+
+
+def _read_saved_windows(path):
+    """{window: wall time of its last read}; {} when missing or unusable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    known = _OPTIONAL_WINDOWS + (LAYOUTS,) + tuple(w + INITIAL for w in _INITIAL_WINDOWS)
+    return {name: float(at) for name, at in (data.items() if isinstance(data, dict) else ())
+            if name in known and isinstance(at, (int, float))}
+
+
+def _load_windows(path):
+    """Take over the previous child's recently read windows."""
+    wall, now = time.time(), time.monotonic()
+    saved = {name: now - max(wall - at, 0.0) for name, at in _read_saved_windows(path).items()
+             if wall - at < RECENT_WINDOW_S}
+    with _lock:
+        _state["windows_file"] = path
+        _state["windows"] = {**saved, **_state["windows"]}
+        _state["windows_saved"] = saved
+
+
+def save_windows(force=False):
+    """Save the recently read windows if one is new or due; True if written."""
+    with _lock:
+        path = _state["windows_file"]
+        windows, saved = dict(_state["windows"]), _state["windows_saved"]
+        gap = 0.0 if force else WINDOWS_SAVE_S
+        due = any(name not in saved or at - saved[name] > gap for name, at in windows.items())
+    if path is None or not due:
+        return False
+    wall, now = time.time(), time.monotonic()
+    # The previous child overlaps this one during a restart: keep its entries.
+    merged = {name: at for name, at in _read_saved_windows(path).items() if wall - at < RECENT_WINDOW_S}
+    for name, at in windows.items():
+        merged[name] = max(merged.get(name, 0.0), wall - (now - at))
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(merged), encoding="utf-8")
+    os.replace(tmp, path)
+    with _lock:
+        _state["windows_saved"] = windows
+    return True
+
+
 # Reload/warm spans kept for busy_overlap(); a few minutes of history.
 _BUSY_KEEP = 32
 
@@ -515,6 +574,8 @@ def _warm_bodies():
 
 def _warm_bodies_inner(srv):
     started = time.perf_counter()
+    with _lock:
+        _state["previews_at"] = time.monotonic()
     for name in warm_windows():
         _yield_to_saved_reads()
         try:
@@ -529,6 +590,35 @@ def _warm_bodies_inner(srv):
     with _lock:
         _state["warms"] += 1
         _state["warm_ms"] = round((time.perf_counter() - started) * 1000.0, 1)
+
+
+# CCC-986: a preview is dropped 600 s after it was built, or when a title,
+# topic or idea changes, but was prebuilt again only on the next publication.
+# Those come every ~500 s and up to 23 min apart on a loaded host, just when
+# building it on the request path is slowest. The background thread checks
+# the previews this often; the check rebuilds only what is outdated or past
+# half its age, so a preview never reaches its limit between two checks.
+PREVIEW_REFRESH_S = 240.0
+
+
+def _refresh_previews(now=None):
+    """Rebuild recently read previews that are about to expire."""
+    now = time.monotonic() if now is None else now
+    names = [name for name in warm_windows(now) if name.endswith(INITIAL)]
+    with _lock:
+        if (not names or _state["reloading"] or _state["warming"]
+                or now - _state["previews_at"] < PREVIEW_REFRESH_S):
+            return False
+        _state["previews_at"] = now
+        srv = _state["server"]
+    span = _busy_begin("warm")
+    try:
+        for name in names:
+            _yield_to_saved_reads()
+            srv._archive_list_warm_initial({}, name[:-len(INITIAL)])
+    finally:
+        _busy_end(span)
+    return True
 
 
 def _claim_warm():
@@ -654,6 +744,8 @@ def _sync_loop(interval_s, stop):
         try:
             if _recently_read(time.monotonic()):
                 sync(trigger="background")
+                _refresh_previews()
+            save_windows()  # last: a failed save must not stop the syncs
         except Exception as exc:  # never let the loop die
             _note_error(exc)
 
@@ -756,6 +848,10 @@ def save_lineage():
     srv = _state["server"]
     if srv is None or not enabled():
         return
+    try:
+        save_windows(force=True)
+    except OSError as exc:
+        _note_error(exc)
     from ccc_server import archive_view_lineage, list_lineage
     list_lineage.save(srv)
     archive_view_lineage.flush()  # All-window views queued since the last pass (CCC-748)

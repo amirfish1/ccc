@@ -40,6 +40,7 @@ class ListReaderOpsTest(unittest.TestCase):
         list_reader._state.update(server=self.srv, loaded=True, acp=False, mutations=0,
                                   sidecars=None, stamps={}, reloading=False, checked=0.0,
                                   warms=0, warm_ms=None, errors=0, windows={},
+                                  windows_file=None, windows_saved={}, previews_at=0.0,
                                   warming=False, warm_again=False, busy=[])
 
     def tearDown(self):
@@ -216,6 +217,76 @@ class ListReaderOpsTest(unittest.TestCase):
         self.assertEqual(list_reader.warm_windows(now=1001.0), ("1d", "all+initial"))
         list_reader.note_window("all", now=1000.0)
         self.assertEqual(list_reader.warm_windows(now=1001.0), ("1d", "all", "all+initial"))
+
+    def _restart(self):
+        """A new child: nothing in memory."""
+        list_reader._state.update(windows={}, windows_file=None, windows_saved={})
+
+    def test_next_child_warms_what_the_previous_one_served(self):
+        # CCC-986: a restart forgot that a phone reads All, so its first boot
+        # afterwards built the preview on the request path (3.7 s at load 44).
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "windows.json"
+            list_reader._load_windows(path)  # nothing saved yet
+            self.assertFalse(list_reader.save_windows())
+            list_reader.note_window("all", initial=True)
+            list_reader.note_window("7d", now=time.monotonic() - list_reader.RECENT_WINDOW_S + 60)
+            self.assertTrue(list_reader.save_windows())
+            self.assertFalse(list_reader.save_windows())  # nothing new to save
+            self._restart()
+            list_reader._load_windows(path)
+            self.assertEqual(list_reader.warm_windows(), ("1d", "7d", "all+initial"))
+            # The age carries over: an unread window still expires.
+            self.assertEqual(list_reader.warm_windows(now=time.monotonic() + 120), ("1d", "all+initial"))
+            list_reader._warm_bodies()
+            self.assertIn(("warm_initial", {}, "all"), self.srv.calls)
+            self.assertEqual(os.listdir(tmp), ["windows.json"])
+
+    def test_saved_windows_are_merged_and_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "windows.json"
+            wall = time.time()
+            path.write_text('{"8h": %f, "all": %f, "bogus": %f, "7d": "x"}'
+                            % (wall - 5, wall - list_reader.RECENT_WINDOW_S - 5, wall))
+            list_reader._load_windows(path)
+            self.assertEqual(sorted(list_reader._state["windows"]), ["8h"])
+            # The outgoing child wrote again after this one loaded.
+            path.write_text('{"7d+initial": %f}' % wall)
+            list_reader.note_window("all", initial=True)
+            self.assertTrue(list_reader.save_windows())
+            self.assertEqual(sorted(list_reader._read_saved_windows(path)),
+                             ["7d+initial", "8h", "all+initial"])
+            path.write_text("not json")
+            self._restart()
+            list_reader._load_windows(path)
+            self.assertEqual(list_reader.warm_windows(), ("1d",))
+
+    def test_a_rarely_changing_window_is_saved_rarely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            list_reader._load_windows(Path(tmp) / "windows.json")
+            now = time.monotonic()
+            list_reader.note_window("all", now=now - 700, initial=True)
+            self.assertTrue(list_reader.save_windows())
+            list_reader.note_window("all", now=now - 200, initial=True)
+            self.assertFalse(list_reader.save_windows())
+            self.assertTrue(list_reader.save_windows(force=True))  # on exit
+            list_reader.note_window("all", now=now + 401, initial=True)
+            self.assertTrue(list_reader.save_windows())
+
+    def test_previews_are_renewed_between_publications(self):
+        # CCC-986: publications can be 23 min apart; a preview lasts 10.
+        every = list_reader.PREVIEW_REFRESH_S
+        list_reader._state["previews_at"] = 1000.0
+        self.assertFalse(list_reader._refresh_previews(now=1000.0 + every))  # nothing was read
+        list_reader.note_window("all", now=1000.0, initial=True)
+        list_reader.note_window("7d", now=1000.0, layouts=True)
+        self.assertFalse(list_reader._refresh_previews(now=1000.0 + every - 1))
+        list_reader._state["reloading"] = True  # its own warm follows
+        self.assertFalse(list_reader._refresh_previews(now=1000.0 + every))
+        list_reader._state["reloading"] = False
+        self.assertTrue(list_reader._refresh_previews(now=1000.0 + every))
+        self.assertFalse(list_reader._refresh_previews(now=1001.0 + every))
+        self.assertEqual(self.srv.calls, [("warm_initial", {}, "all")])  # previews only
 
     def test_setup_uses_the_short_thread_switch_interval(self):
         # CCC-742: reads overlapping this child's warm waited 5 ms per GIL

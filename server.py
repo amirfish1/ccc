@@ -23502,12 +23502,15 @@ def _archive_list_indexed_initial_encoded(cache_options, *, phases=None, source_
     key = _archive_response_cache_key(**cache_options)
     current = time.time() if now is None else now
     diagnostics = {} if diagnostics is None else diagnostics
+    # A warm renews a preview at half its age, so reads never see it expire
+    # between two warms (CCC-986, list_reader.PREVIEW_REFRESH_S).
+    max_age = _ARCHIVE_LIST_INITIAL_STALE_MAX_S / (2 if prefill else 1)
 
     def retained(version):
         with _ARCHIVE_LIST_BODY_LOCK:
             entry = _ARCHIVE_LIST_INDEXED_INITIAL.get(key)
         if (entry is not None and version is not None and entry[0] == version
-                and 0 <= current - entry[1] <= _ARCHIVE_LIST_INITIAL_STALE_MAX_S):
+                and 0 <= current - entry[1] <= max_age):
             return entry
         return None
 
