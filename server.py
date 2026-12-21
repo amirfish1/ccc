@@ -26210,7 +26210,7 @@ def _codex_restart_freeze(reason, *, allow_codex_interrupt=False, drain=False):
         "worker", "RESTART_CODEX_REFUSED",
         f"reason={reason} why={str(resp.get('reason') or resp.get('code') or resp.get('error') or 'unknown')[:120]} "
         f"live_turns={int(resp.get('live_turns') or 0)} threads={len(resp.get('threads') or [])} "
-        f"held_s={held}",
+        f"held_s={held} ids={','.join(str(t) for t in (resp.get('threads') or [])[:5]) or '-'}",
     )
     hint = (f" New Codex turns are held for up to {held}s so live ones can finish."
             if held else "")
