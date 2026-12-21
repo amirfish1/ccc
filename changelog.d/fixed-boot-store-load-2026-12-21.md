@@ -1,0 +1,1 @@
+- Dashboard restarts accept requests about a second sooner, including when the disk cache is cold: saved session details load in batches, without garbage-collection passes, and are read ahead of the rest of the archive.

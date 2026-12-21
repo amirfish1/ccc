@@ -214,8 +214,27 @@ def title_entries(conn, version):
     return ((path, decode(body)) for path, body in rows)
 
 
+LOAD_BATCH = 500
+
+
 def load(conn, version):
-    return dict(entries(conn, version))
+    """Decode every row, a batch per json.loads call.
+
+    CCC-981: SQLite gives up the GIL on every row, so decoding between rows
+    let busy boot threads in ~28,000 times. Batches also share key strings.
+    Much larger batches were slower (one huge joined string).
+    """
+    out = {}
+    cursor = conn.execute("SELECT path,body FROM metadata WHERE version=?", (version,))
+    while rows := cursor.fetchmany(LOAD_BATCH):
+        metas = json.loads("[" + ",".join([body for _path, body in rows]) + "]")
+        if len(metas) != len(rows):
+            raise ValueError("malformed metadata row")
+        for (path, _body), meta in zip(rows, metas):
+            if isinstance(meta.get("cache_key"), list):
+                meta["cache_key"] = tuple(meta["cache_key"])
+            out[path] = meta
+    return out
 
 
 def save(legacy, version, entries, *, migration=False, legacy_lineage=None):

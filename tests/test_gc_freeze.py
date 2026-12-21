@@ -73,3 +73,19 @@ def test_tick_never_walks_the_frozen_generation(monkeypatch):
     assert frozen_cycle() is not None
     assert [row.get("pass") for row in rows if row["generation"] == 2] == [None, "young", "young"]
     assert server._gc_freeze_collector is None
+
+
+def test_boot_gc_pause_restores_collection_after_a_failed_load():
+    import gc
+
+    import server
+
+    assert gc.isenabled()
+    try:
+        with server._boot_gc_paused():
+            assert not gc.isenabled()
+            raise RuntimeError("load failed")
+    except RuntimeError:
+        pass
+    assert gc.isenabled()
+    gc.unfreeze()

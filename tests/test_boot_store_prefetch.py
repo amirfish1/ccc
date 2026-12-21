@@ -3,6 +3,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -92,3 +93,47 @@ def test_dense_store_is_left_alone(tmp_path):
     _fill(legacy, 50, 2000)
     assert store.vacuum_if_sparse(legacy) is None
     assert store.vacuum_if_sparse(tmp_path / "absent.json") is None
+
+
+def test_next_stores_jump_ahead_of_the_rest_of_a_long_read(monkeypatch, tmp_path):
+    """CCC-981: boot waited on cold metadata while the prefetch finished the archive."""
+    archive, meta = tmp_path / "archive", tmp_path / "meta"
+    archive.write_bytes(os.urandom(4 * boot_prefetch.CHUNK))
+    meta.write_bytes(os.urandom(boot_prefetch.CHUNK))
+    ready = threading.Event()
+    reads = []
+    real_preadv = os.preadv
+
+    def preadv(fd, bufs, offset):
+        n = real_preadv(fd, bufs, offset)
+        if n:
+            reads.append((os.readlink(f"/proc/self/fd/{fd}").rsplit("/", 1)[1], offset // boot_prefetch.CHUNK))
+        if len(reads) == 2:
+            ready.set()
+        return n
+
+    monkeypatch.setattr(boot_prefetch, "cold_share", lambda _p: 1.0)
+    monkeypatch.setattr(boot_prefetch, "nowait_read", lambda *_a: None)
+    monkeypatch.setattr(os, "preadv", preadv)
+    results = boot_prefetch.prefetch([archive], log=lambda _m: None, then=[meta], then_ready=ready)
+    assert reads == [("archive", 0), ("archive", 1), ("meta", 0), ("archive", 2), ("archive", 3)]
+    assert [r["bytes"] for r in results] == [4 * boot_prefetch.CHUNK, boot_prefetch.CHUNK]
+
+
+def test_next_stores_are_read_last_when_never_signalled(monkeypatch, tmp_path):
+    monkeypatch.setattr(boot_prefetch, "cold_share", lambda _p: 0.0)
+    results = boot_prefetch.prefetch(["a", "b"], log=lambda _m: None, then=["c"], then_ready=threading.Event())
+    assert [r["path"] for r in results] == ["a", "b", "c"]
+
+
+def test_batched_load_matches_row_by_row_decode(tmp_path):
+    legacy = tmp_path / "meta.json"
+    rows = store.LOAD_BATCH * 2 + 7
+    store.save(legacy, 1, {f"/p/{i}.jsonl": {"cache_key": (i, 2), "ai_title": 'q"\u00e9\n', "i": i} for i in range(rows)})
+    with sqlite3.connect(store.database_path(legacy)) as conn:
+        loaded = store.load(conn, 1)
+        assert loaded == dict(store.entries(conn, 1))
+        assert len(loaded) == rows and loaded["/p/3.jsonl"]["cache_key"] == (3, 2)
+        conn.execute("UPDATE metadata SET body='{' WHERE path='/p/3.jsonl'")
+        with pytest.raises(ValueError):
+            store.load(conn, 1)

@@ -128,12 +128,10 @@ def cold_share(path, pages=PROBE_PAGES):
         os.close(fd)
 
 
-def read_sequential(path):
-    """Read ``path`` front to back into the page cache; return bytes read from disk.
+def _read_from(path, offset=0, stop=None):
+    """Read cold chunks from ``offset`` on; return (bytes read, resume offset).
 
-    The disk is bandwidth-bound (more threads did not help), so a chunk
-    that is already cached is skipped: a non-blocking read of it succeeds in
-    full. A partly evicted file then costs only its cold chunks.
+    The resume offset is None at end of file. ``stop`` is polled per chunk.
     """
     nowait = True
     total = 0
@@ -145,8 +143,9 @@ def read_sequential(path):
             pass
         buf = bytearray(CHUNK)
         view = memoryview(buf)
-        offset = 0
         while True:
+            if stop is not None and stop():
+                return total, offset
             if nowait:
                 try:
                     got = nowait_read(fd, buf, offset)
@@ -161,49 +160,93 @@ def read_sequential(path):
                     nowait = False
             n = os.preadv(fd, [view], offset)
             if not n:
-                return total
+                return total, None
             total += n
             offset += n
     finally:
         os.close(fd)
 
 
-def prefetch(paths, log=print):
-    """Prefetch each cold file in order. Returns one result dict per path."""
+def read_sequential(path):
+    """Read ``path`` front to back into the page cache; return bytes read from disk.
+
+    The disk is bandwidth-bound (more threads did not help), so a chunk
+    that is already cached is skipped: a non-blocking read of it succeeds in
+    full. A partly evicted file then costs only its cold chunks.
+    """
+    return _read_from(path)[0]
+
+
+def _prefetch_one(path, log, interrupt=None):
+    share = cold_share(path)
+    entry = {"path": str(path), "cold_share": share, "bytes": 0, "seconds": 0.0}
+    name = os.path.basename(str(path))
+    if share is None or share < COLD_SHARE:
+        entry["skipped"] = True
+        if share is not None:
+            log(f"  [boot-prefetch] {name}: {round(share * PROBE_PAGES)}/{PROBE_PAGES} pages cold, skipped")
+        return entry
+    offset, seconds = 0, 0.0
+    try:
+        while offset is not None:
+            t0 = time.perf_counter()
+            stop = interrupt.pending if interrupt is not None else None
+            n, offset = _read_from(path, offset, stop)
+            entry["bytes"] += n
+            seconds += time.perf_counter() - t0
+            if offset is not None:
+                interrupt.run()
+    except OSError as exc:
+        entry["error"] = str(exc)
+        log(f"  [boot-prefetch] {name}: read failed: {exc}")
+        return entry
+    entry["seconds"] = round(seconds, 2)
+    log(f"  [boot-prefetch] {name}: {round(share * PROBE_PAGES)}/{PROBE_PAGES} pages cold, "
+        f"read {entry['bytes'] / 1e6:.0f} MB in {entry['seconds']:.2f}s")
+    return entry
+
+
+class _NextStores:
+    """Paths the boot needs next, read once as soon as ``ready`` is set."""
+
+    def __init__(self, paths, ready, log):
+        self._paths, self._ready, self._log = list(paths), ready, log
+        self.results = []
+
+    def pending(self):
+        return bool(self._paths) and self._ready is not None and self._ready.is_set()
+
+    def run(self):
+        paths, self._paths = self._paths, []
+        self.results += [_prefetch_one(path, self._log) for path in paths]
+
+
+def prefetch(paths, log=print, *, then=(), then_ready=None):
+    """Prefetch each cold file in order. Returns one result dict per path read.
+
+    ``then`` follows ``paths``, but jumps the queue once the ``then_ready``
+    event is set. CCC-981: boot is done with the archive store long before
+    its ~630 MB are read, and the metadata load that follows was waiting
+    on scattered cold pages behind them.
+    """
+    following = _NextStores(then, then_ready, log)
     results = []
     for path in paths:
-        share = cold_share(path)
-        entry = {"path": str(path), "cold_share": share, "bytes": 0, "seconds": 0.0}
-        name = os.path.basename(str(path))
-        if share is None or share < COLD_SHARE:
-            entry["skipped"] = True
-            if share is not None:
-                log(f"  [boot-prefetch] {name}: {round(share * PROBE_PAGES)}/{PROBE_PAGES} pages cold, skipped")
-            results.append(entry)
-            continue
-        t0 = time.perf_counter()
-        try:
-            entry["bytes"] = read_sequential(path)
-        except OSError as exc:
-            entry["error"] = str(exc)
-            log(f"  [boot-prefetch] {name}: read failed: {exc}")
-            results.append(entry)
-            continue
-        entry["seconds"] = round(time.perf_counter() - t0, 2)
-        log(f"  [boot-prefetch] {name}: {round(share * PROBE_PAGES)}/{PROBE_PAGES} pages cold, "
-            f"read {entry['bytes'] / 1e6:.0f} MB in {entry['seconds']:.2f}s")
-        results.append(entry)
-    return results
+        if following.pending():
+            following.run()
+        results.append(_prefetch_one(path, log, following))
+    following.run()
+    return results + following.results
 
 
-def start(paths, log=print):
-    """Prefetch ``paths`` in order on a daemon thread. CCC_BOOT_PREFETCH=0 disables."""
+def start(paths, log=print, *, then=(), then_ready=None):
+    """Run prefetch() on a daemon thread. CCC_BOOT_PREFETCH=0 disables."""
     if os.environ.get("CCC_BOOT_PREFETCH", "1") == "0":
         return None
     paths = [p for p in paths if p]
     if not paths:
         return None
-    thread = threading.Thread(target=prefetch, args=(paths,), kwargs={"log": log},
+    thread = threading.Thread(target=prefetch, args=(paths,), kwargs={"log": log, "then": [p for p in then if p], "then_ready": then_ready},
                               name="ccc-boot-prefetch", daemon=True)
     thread.start()
     return thread

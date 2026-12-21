@@ -17370,13 +17370,19 @@ def _preload_archive_response_cache():
           f"{(time.perf_counter() - t0) * 1000:.0f} ms (cpu {(time.thread_time() - c0) * 1000:.0f} ms)")
 
 
+# Set once the boot archive preload is done: the prefetch moves on to the
+# metadata store, which boot loads next (CCC-981).
+_boot_archive_loaded = threading.Event()
+
+
 def _start_boot_store_prefetch():
     """CCC-965: read cold boot stores front to back ahead of their scattered loads."""
     from ccc_server import archive_store, boot_prefetch, conv_meta_store
     try:
         archive_db = archive_store.database_path(_ARCHIVE_RESPONSE_CACHE_FILE)
         meta_db = conv_meta_store.database_path(_CONV_META_CACHE_FILE)
-        boot_prefetch.start([archive_db, Path(f"{archive_db}-wal"), meta_db, Path(f"{meta_db}-wal")])
+        boot_prefetch.start([archive_db, Path(f"{archive_db}-wal")],
+                            then=[meta_db, Path(f"{meta_db}-wal")], then_ready=_boot_archive_loaded)
     except Exception as exc:  # Best effort: the loads read on demand anyway.
         print(f"  [boot-prefetch] not started: {type(exc).__name__}: {exc}")
 
@@ -24172,6 +24178,24 @@ def _gc_freeze_tick():
     finally:
         _gc_freeze_collector = None
     gc.freeze()
+
+
+@contextlib.contextmanager
+def _boot_gc_paused():
+    """Load big boot stores without cyclic GC, then freeze what they made.
+
+    CCC-981: the default threshold re-walked the growing heap while decoding
+    tens of thousands of live rows, ~0.4 s of every restart before serving.
+    """
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if os.environ.get("CCC_GC_FREEZE", "1") != "0":
+            gc.freeze()
+        if was_enabled:
+            gc.enable()
 
 
 def _start_gc_freeze_thread():
@@ -56269,8 +56293,10 @@ def main():
     _memory_release.start()
     migrate_state_dir()
     _start_boot_store_prefetch()
-    _preload_archive_response_cache()
-    _preload_list_overlay_inputs()
+    with _boot_gc_paused():
+        _preload_archive_response_cache()
+        _boot_archive_loaded.set()
+        _preload_list_overlay_inputs()
     _boot_mark("preloads")
     # Prepare the critical script and optional app bundles while the dashboard
     # starts its readers. Requests can still encode on demand.
@@ -56303,8 +56329,9 @@ def main():
     # (reads 4 files + 1 sqlite query) and makes family-tree queries O(1)
     # for the rest of this process's lifetime.
     try:
-        _session_graph.load()
-        _session_graph_build_from_all_sources()
+        with _boot_gc_paused():
+            _session_graph.load()
+            _session_graph_build_from_all_sources()
         stats = _session_graph.stats()
         print(f"  [session-graph] loaded {stats['edges']} edges across {stats['parents']} parents")
     except Exception as e:
@@ -56403,7 +56430,10 @@ def main():
         target=lambda: _wt_list_items_refresh_background(max_age=0),
         name="ccc-wt-items-prewarm", daemon=True,
     ).start()
-    _load_conv_meta_cache()
+    with _boot_gc_paused():
+        _load_conv_meta_cache()
+        _load_stats_file_cache()
+    _boot_mark("conv-meta")
     _load_effective_repo_cache()
     _load_bg_route_cpu()
     # Seed _SEEN_INTERRUPTS from the resume ledger BEFORE any background
@@ -56419,7 +56449,6 @@ def main():
         _INTERRUPT_EVENTS_ENABLED = True
     _load_cwd_relocation_cache()
     _load_session_cwd_overrides()
-    _load_stats_file_cache()
     try:
         _SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
     except OSError:
