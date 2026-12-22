@@ -621,6 +621,21 @@ def _refresh_previews(now=None):
     return True
 
 
+def _build_first_previews():
+    """Build the recently read previews before this child takes the port.
+
+    CCC-1001: the start-up warm ran after the hand-over and built them last,
+    so the first All preview read of a new child waited 7.3 s at load 69,
+    while the previous child had been answering in 0.1 s."""
+    srv = _state["server"]
+    for name in warm_windows():
+        if name.endswith(INITIAL):
+            try:
+                srv._archive_list_warm_initial({}, name[:-len(INITIAL)])
+            except Exception as exc:
+                _note_error(exc)
+
+
 def _claim_warm():
     """True when the caller should run the warm; otherwise the running warm
     is asked to go round once more, so bursts of mutations coalesce."""
@@ -667,7 +682,8 @@ _hydrated = threading.Event()
 
 
 def wait_hydrated(timeout):
-    """Wait up to `timeout` s for the start-up hydration (CCC-702).
+    """Wait up to `timeout` s for the start-up hydration (CCC-702) and the
+    first previews (CCC-1001).
 
     Until it lands, this child serves unhydrated rows: the question and
     sidecar fields of most rows are missing, so every row differs from what
@@ -685,7 +701,9 @@ def _reload_in_background(keys=None):
         _hydrated.set()
         return
     else:
-        _hydrated.set()
+        if not _hydrated.is_set():
+            _build_first_previews()
+            _hydrated.set()
         # Claimed before "reloading" clears, so rebuilding() has no gap
         # between the reload publishing rows and the warm building bodies.
         warm = _claim_warm()

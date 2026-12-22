@@ -71,7 +71,7 @@ APP_PAGE_TIMEOUT_S = 0.25
 # A cold Devin parse without its disk cache can take tens of seconds; past
 # this the dashboard builds the response itself.
 READ_TIMEOUT_S = float(os.environ.get("CCC_CONV_READER_TIMEOUT_S", "45") or 45)
-READY_TIMEOUT_S = 30.0
+READY_TIMEOUT_S = 45.0
 MAX_CONSECUTIVE_ERRORS = 3
 
 _lock = threading.Lock()
@@ -715,9 +715,10 @@ def _watch_parent(parent_pid, path, inode=None):
 
 
 # A child that hasn't finished hydrating its list rows by this many seconds
-# after start binds the shared port anyway. The supervisor kills a child that
+# after start binds the shared port anyway (18 s was too short on a host at load
+# 69, and the previous child answers meanwhile: CCC-1001). The supervisor kills a child that
 # isn't ready within READY_TIMEOUT_S.
-HYDRATE_WAIT_S = 18.0
+HYDRATE_WAIT_S = 30.0
 
 
 def serve(path, parent_pid, port=None, dashboard_port=None):

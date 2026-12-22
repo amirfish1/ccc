@@ -506,3 +506,30 @@ def test_context_links_are_diffed_off_the_reading_thread(srv, monkeypatch):
     pool.shutdown()
     assert diffed_on and reader not in diffed_on
     assert first['ctx'] in srv._ARCHIVE_DELTA_CTX_LINKS
+
+
+def test_first_previews_are_built_before_the_port_is_taken(monkeypatch):
+    # CCC-1001: a new reader took over with no All preview; its first read took 7 s.
+    import threading
+    from ccc_server import list_reader
+
+    hydrated, order = threading.Event(), []
+
+    class Server:
+        @staticmethod
+        def _archive_list_warm_initial(options, window):
+            order.append((window, hydrated.is_set()))
+            if window == "1d":
+                raise OSError("one failed preview must not hold up the rest")
+
+    monkeypatch.setattr(list_reader, "_hydrated", hydrated)
+    monkeypatch.setattr(list_reader, "_reload", lambda keys=None: None)
+    monkeypatch.setattr(list_reader, "_note_error", lambda exc: None)
+    monkeypatch.setattr(list_reader, "_claim_warm", lambda: False)
+    monkeypatch.setattr(list_reader, "warm_windows", lambda: ("1d", "1d+initial", "all+initial"))
+    monkeypatch.setitem(list_reader._state, "server", Server)
+    list_reader._reload_in_background()
+    assert order == [("1d", False), ("all", False)]
+    assert hydrated.is_set()
+    list_reader._reload_in_background()  # later reloads leave them to the warm
+    assert len(order) == 2
