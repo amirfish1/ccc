@@ -60,20 +60,20 @@ const {findChromePath}=require(root+'puppeteer-browser-config.js');
  });
  check(await measure(),390);
  console.log('PASS moved recorder');
- assert.notEqual(await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.paddingBottom),'','moved recorder triggers clearance');
- const visiblePadding=await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.paddingBottom);
+ assert.notEqual(await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.getPropertyValue('--jump-lift')),'','moved recorder triggers clearance');
+ const visiblePadding=await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.getPropertyValue('--jump-lift'));
  await page.evaluate(()=>{
    const view=document.getElementById('conversationsView');
    for(const control of [view._convEndButton,view._convNextButton,view._convLastButton,view._convSegmentButton])control.classList.remove('visible');
  });
  // Reposition without forcing the buttons visible, as happens at transcript end.
  await page.evaluate(()=>window.__mobileRecorderHidden());
- assert.equal(await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.paddingBottom),visiblePadding,'clearance stays stable when the jump controls hide');
+ assert.equal(await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.getPropertyValue('--jump-lift')),visiblePadding,'clearance stays stable when the jump controls hide');
  console.log('PASS hidden jump clearance');
  // A hidden recorder must not reserve space, and repeated layouts must stay stable.
  await page.evaluate(()=>{document.getElementById('mobileTicketRecord').style.display='none';});
  const hidden=await measure();
- assert.equal(await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.paddingBottom),'','hidden recorder leaves the normal row position');
+ assert.equal(await page.$eval('#conversationsView + .conv-transcript-nav',nav=>nav.style.getPropertyValue('--jump-lift')),'','hidden recorder leaves the normal row position');
  assert.deepEqual((await measure()).buttons,hidden.buttons,'layout is stable');
  console.log('PASS hidden recorder');
  // Keyboard/composer growth changes the jump row, independently of the recorder.

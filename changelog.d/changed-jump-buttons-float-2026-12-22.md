@@ -1,0 +1,1 @@
+- The jump buttons in a conversation (up, down, end) no longer take a row of their own. They float above the message box while you scroll and fade out shortly after you stop.

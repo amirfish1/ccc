@@ -12132,7 +12132,7 @@
         // The clearance stays stable as individual jump targets hide.
         const rowRight = rect.right - 12;
         const rowLeft = rowRight - (4 * 44 + 3 * 6);
-        const rowBottom = rect.bottom - 4;
+        const rowBottom = rect.bottom - (nav.classList.contains('is-docked') ? 4 : 12);
         const rowTop = rowBottom - 44;
         if (recordRect.left < rowRight + 8 && recordRect.right > rowLeft - 8
             && recordRect.top < rowBottom + 8 && recordRect.bottom > rowTop - 8) {
@@ -12140,11 +12140,8 @@
         }
       }
     }
-    const padding = clearance ? (4 + clearance) + 'px' : '';
-    if (nav.style.paddingBottom !== padding) {
-      nav.style.paddingBottom = padding;
-      if (view._pinnedToBottom) view.scrollTop = view.scrollHeight;
-    }
+    const lift = clearance ? clearance + 'px' : '';
+    if (nav.style.getPropertyValue('--jump-lift') !== lift) nav.style.setProperty('--jump-lift', lift);
     // Read-aloud lives in the reserved view toolbar, outside the scroller.
     const speakBtn = view._convSpeakButton;
     if (speakBtn) _syncSpeakerTools(speakBtn);
@@ -12378,10 +12375,11 @@
       segBtn.setAttribute('aria-hidden', showSeg ? 'false' : 'true');
       segBtn.tabIndex = showSeg ? 0 : -1;
     }
-    // Reserve the row while scrolling, even when reaching the end hides
-    // the only available jump. This keeps the transcript height stable.
+    // The buttons float over the transcript, except in a slide deck, where
+    // nothing scrolls to reveal them and they keep their own row.
     const nav = btn.parentElement;
     if (nav) {
+      nav.classList.toggle('is-docked', !!presentationDeck);
       const hidden = !(scrollable || nav.querySelector('.visible'));
       if (nav.hidden !== hidden) {
         nav.hidden = hidden;
@@ -13284,6 +13282,41 @@
       _scrollToConversationUserMessage(v, el);
     });
     view._convNextButton = nextBtn;
+    // Show the floating buttons only while the reader scrolls (CCC-997).
+    // Following a live reply also scrolls the pane, so a scroll counts only
+    // when it comes from real input, or continues such a scroll (momentum,
+    // smooth scrolling) while not following the tail.
+    const JUMP_REVEAL_MS = 1500;
+    let revealTimer = 0, inputAt = -Infinity, readerScrollAt = -Infinity, dragging = false;
+    const revealJumps = () => {
+      readerScrollAt = performance.now();
+      nav.classList.add('is-revealed');
+      clearTimeout(revealTimer);
+      revealTimer = setTimeout(() => nav.classList.remove('is-revealed'), JUMP_REVEAL_MS);
+    };
+    const noteInput = () => { inputAt = performance.now(); };
+    view.addEventListener('wheel', (ev) => { if (!ev.ctrlKey) noteInput(); }, { passive: true });
+    view.addEventListener('touchmove', noteInput, { passive: true });
+    // Scrollbar drags. Browsers may not report the release over a scrollbar,
+    // so a later move with no button down also ends the drag.
+    view.addEventListener('pointerdown', (ev) => { dragging = ev.pointerType === 'mouse'; }, { passive: true });
+    view.addEventListener('pointermove', (ev) => { if (!ev.buttons) dragging = false; }, { passive: true });
+    view.addEventListener('pointerup', () => { dragging = false; }, { passive: true });
+    const onScrollKey = (ev) => {
+      if (!view.isConnected) { document.removeEventListener('keydown', onScrollKey, true); return; }
+      if (!/^(PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(ev.key)) return;
+      if (ev.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+      noteInput();
+    };
+    document.addEventListener('keydown', onScrollKey, true);
+    view.addEventListener('scroll', () => {
+      const now = performance.now();
+      if (dragging || now - inputAt < 250
+          || (!view._pinnedToBottom && now - readerScrollAt < 200)) revealJumps();
+    }, { passive: true });
+    // Pressing one keeps the group up, so Previous can be tapped repeatedly.
+    nav.addEventListener('pointerdown', revealJumps);
+    nav.addEventListener('click', revealJumps);
     // Floating speaker: reads the assistant turn underneath its position in the
     // pane, so the tiny per-turn speaker icons aren't the only way to start a
     // read. Clicking it again on the same turn pauses/resumes (same as the

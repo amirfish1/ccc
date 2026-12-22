@@ -4220,15 +4220,38 @@
     .conv-pane-drop-overlay { display: none !important; }
   }
 
+  /* Zero height: the buttons overflow upwards, over the end of the
+     transcript, and show only while the reader scrolls (CCC-997). */
   .conv-transcript-nav:not([hidden]) {
+    position: relative;
+    z-index: 5;
     display: flex;
     flex: 0 0 auto;
-    flex-wrap: wrap;
+    align-items: flex-end;
     justify-content: flex-end;
     gap: 6px;
-    min-height: 40px;
-    padding: 4px 12px;
+    height: 0;
+    padding: 0 12px;
+    pointer-events: none;
   }
+  .conv-transcript-nav > button {
+    flex: none;
+    margin-bottom: calc(12px + var(--jump-lift, 0px));
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .conv-transcript-nav:is(.is-revealed, .is-docked, :has(:focus-visible)) > button {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  @media (hover: hover) {
+    .conv-transcript-nav:hover > button { opacity: 1; pointer-events: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .conv-transcript-nav > button { transition: none; }
+  }
+  .conv-transcript-nav.is-docked:not([hidden]) { height: auto; min-height: 40px; padding: 4px 12px; }
+  .conv-transcript-nav.is-docked > button { margin-bottom: var(--jump-lift, 0px); }
   .conv-transcript-nav[hidden] { display: none; }
   .conv-scroll-end-btn,
   .conv-scroll-last-btn,
@@ -36817,7 +36840,7 @@ body.conv-compact .conversations-view .cc-run-open .cc-run-thumbs { display: non
   body.mobile-show-main:not(.kanban-split) :is(.ccc-side-nav, .ccc-rail-resizer, .ccc-account-wrap, .ccc-account-pop) { display: none !important; }
 
   /* Keep the transcript controls on one row at phone widths. */
-  .conv-transcript-nav:not([hidden]) { min-height: 52px; }
+  .conv-transcript-nav.is-docked:not([hidden]) { min-height: 52px; }
   :is(.conv-scroll-end-btn, .conv-scroll-last-btn, .conv-scroll-next-btn, .conv-scroll-segment-btn) {
     position: relative; width: 44px; height: 44px; padding: 0; gap: 0;
   }

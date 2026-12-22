@@ -88,12 +88,14 @@ const fixture = `
           passedVisible:getComputedStyle(document.getElementById('localCiMobileReader')).display !== 'none',
           buttons:[...document.querySelectorAll('#conversationsView + .conv-transcript-nav > :is(.conv-scroll-end-btn, .conv-scroll-next-btn, .conv-scroll-last-btn, .conv-scroll-segment-btn)')].map(rect),
           transcript:rect(document.getElementById('conversationsView')),
+          navHeight:rect(document.querySelector('#conversationsView + .conv-transcript-nav')).height,
           back:rect(document.getElementById('mobileBackBtn'))
         };
       });
       assert.equal(geometry.buttons.length, 4, 'all jump controls render');
+      assert.equal(geometry.navHeight, 0, 'jump controls take no reading space');
       for (const button of geometry.buttons) {
-        assert.ok(button.top >= geometry.transcript.bottom, 'jump controls stay outside transcript text and actions');
+        assert.ok(button.bottom <= geometry.transcript.bottom, 'jump controls float above the composer');
       }
       if (width <= 700) {
         assert.equal(await page.$eval('.sidebar-header', el => getComputedStyle(el).visibility), 'hidden', 'reader hides home branding');
@@ -169,7 +171,7 @@ const fixture = `
             navHeight:document.querySelector('#conversationsView + .conv-transcript-nav').getBoundingClientRect().height};
         });
         assert.equal(keyboard.main.top, 24);
-        assert.equal(keyboard.navHeight, 0, 'typing returns the navigation row to the transcript');
+        assert.equal(keyboard.navHeight, 0, 'navigation takes no space while typing');
         assert.ok(keyboard.input.height > 20, 'draft keeps usable height');
         assert.ok(keyboard.input.bottom <= 328, 'draft above keyboard accessory bar');
         assert.ok(keyboard.send.bottom <= 328, 'Submit above keyboard');
@@ -190,7 +192,7 @@ const fixture = `
           visualViewport.dispatchEvent(new Event('resize'));
         });
         await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-vh') === '900px');
-        assert.ok(await page.$eval('#conversationsView + .conv-transcript-nav', el => el.getBoundingClientRect().height) >= 52, 'navigation returns after keyboard dismissal');
+        assert.equal(await page.$eval('#conversationsView + .conv-transcript-nav', el => getComputedStyle(el).display), 'flex', 'navigation returns after keyboard dismissal');
         assert.ok(await page.$eval('#convInput', el => el.getBoundingClientRect().height) > keyboard.input.height, 'expanded draft regains space after dismissal');
         if (width === 375) {
           assert.equal(await page.$eval('.conv-presentation-toolbar', el => getComputedStyle(el).visibility), 'visible');
