@@ -168,3 +168,17 @@ test('a client shows three sessions until expanded, and titles are escaped', asy
   click('client-session', { clientSession: 'w3' }, () => painted++);
   assert.deepEqual([opened, painted], ['w3', 1]);
 });
+
+test('a failed coding-sessions request retries without waiting for a repaint', async () => {
+  let repaints = 0;
+  const waits = [], answers = [{ ok: false }, { ok: true, json: async () => ({ chats: {}, clients: {} }) }];
+  const ctx = { document: { hidden: false }, setTimeout: (fn, ms) => { waits.push(ms);
+      ctx.CCCClientStrip.loadRelated(() => repaints++); // a repaint meanwhile starts no second chain
+      setImmediate(fn); },
+    fetch: async () => answers.shift() };
+  ctx.window = ctx;
+  vm.runInNewContext(code.replace(/\}\)\(window\);\s*$/, '})(this);'), ctx);
+  await new Promise(done => ctx.CCCClientStrip.loadRelated(done));
+  assert.deepEqual([waits, repaints], [[5000], 0]);
+  assert.equal(answers.length, 0);
+});

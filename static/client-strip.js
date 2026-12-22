@@ -295,7 +295,7 @@
 
   // Coding sessions under each client in the Clients list (CCC-990). A client
   // can have several chats, so its sessions show once, under the newest one.
-  const SHOWN = 3;
+  const SHOWN = 3, RETRY = 5000;
   const openClients = new Set();
   let related = null, relatedAt = 0, relatedBusy = false;
 
@@ -306,12 +306,17 @@
     fetch('/api/client-sessions', { cache: 'no-store' })
       .then(res => res.ok ? res.json() : null)
       .then(next => {
-        const changed = next && JSON.stringify(next) !== JSON.stringify(related);
-        if (next) related = next;
+        if (!next) throw new Error('client sessions unavailable');
+        const changed = JSON.stringify(next) !== JSON.stringify(related);
+        related = next;
         relatedAt = Date.now();
         if (changed) repaint();
       })
-      .catch(() => { relatedAt = Date.now(); })
+      // Nothing else may repaint the list for a while, so a miss retries itself.
+      .catch(() => {
+        relatedAt = Date.now();
+        setTimeout(() => { relatedAt = 0; loadRelated(repaint); }, RETRY);
+      })
       .finally(() => { relatedBusy = false; });
   }
 
