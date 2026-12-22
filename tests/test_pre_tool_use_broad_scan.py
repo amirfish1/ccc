@@ -37,6 +37,10 @@ class BroadRecursiveScanTest(unittest.TestCase):
             ("find ~ -maxdepth 6 -name db-ro.sh", "~"),
             ("rg -l needle ~/.claude/projects -g '*.jsonl'", "~/.claude/projects"),
             ("x=$(grep -R TODO /) ; echo $x", "/"),
+            # An empty pattern must not hide the root that follows it (CCC-1003).
+            ("rg -l --hidden -g 'x.txt' '' /home/agent/Apps", "/home/agent/Apps"),
+            ('grep -rl "" ~/Apps', "~/Apps"),
+            ("rg -e '' ~", "~"),
         ]:
             self.assertEqual(self.mod.broad_recursive_scan(cmd, HOME), root, cmd)
 
@@ -53,6 +57,7 @@ class BroadRecursiveScanTest(unittest.TestCase):
             "cd ~; rg -il -e 'convai|getUserMedia' Apps/BYM/apps",  # | inside quotes
             "python3 - <<'E'\nimport re\nre.findall(r'x', '/')\nE\necho ok",
             "ls ~/Apps | grep -i comms",
+            "rg -l '' ~/Apps/watchtower",
             "find ~/.claude/projects -name 'ea634c59*.jsonl'",  # name lookup, no content
             "grep -rn needle ~/Apps  # broad-scan-ok",
             "",

@@ -309,6 +309,8 @@ _TRANSCRIPT_ROOTS = (".claude/projects", ".codex/sessions")
 
 
 def _broad_root(arg, home, roots=None):
+    if not arg:  # an empty search pattern, not the root directory
+        return False
     path = arg.rstrip("/") or "/"
     for prefix in ("~", "$HOME", "${HOME}"):
         if path == prefix or path.startswith(prefix + "/"):
