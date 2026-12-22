@@ -56906,6 +56906,9 @@ def main():
     # Off for ephemeral test/CI processes and via an explicit opt-out.
     if not os.environ.get("CCC_EPHEMERAL") and not os.environ.get("CCC_PERF_TICKETS_DISABLED"):
         threading.Thread(target=perf_ticket_loop, daemon=True, name="ccc-perf-ticket").start()
+    # CCC-1005: the perf log keeps about ten days instead of growing forever.
+    if not os.environ.get("CCC_EPHEMERAL"):
+        threading.Thread(target=perf_trim_loop, daemon=True, name="ccc-perf-trim").start()
     # Decision Inbox: hourly stalled-work scan + token governor
     # (ccc_server/decision_inbox.py). Off for ephemeral test/CI processes
     # and via CCC_DECISION_INBOX_DISABLED=1; the config file's `enabled`

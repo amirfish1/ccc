@@ -41,6 +41,7 @@ from typing import Any
 import federation
 from ccc_server import github_quota as _github_quota
 from ccc_server import local_overrides as _local_overrides
+from ccc_server import state_shrink as _state_shrink
 
 _base_search_sessions = None
 
@@ -243,6 +244,9 @@ def _connect(db_path: Path) -> sqlite3.Connection:
                 # while a peer is writing; initial mode changes can return
                 # SQLITE_BUSY immediately despite the connection timeout.
                 if conn.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                    # Only takes effect before the first page is written, so
+                    # it has to come before WAL mode (CCC-1005).
+                    conn.execute("PRAGMA auto_vacuum=INCREMENTAL")
                     conn.execute("PRAGMA journal_mode=WAL")
                 break
             except sqlite3.OperationalError as exc:
@@ -251,6 +255,8 @@ def _connect(db_path: Path) -> sqlite3.Connection:
                     raise
                 time.sleep(0.01)
         conn.execute("PRAGMA synchronous=NORMAL")
+        # One big re-index left the WAL at its peak size for good.
+        conn.execute(f"PRAGMA journal_size_limit={64 * _state_shrink.MB}")
         return conn
     except BaseException:
         conn.close()
@@ -1564,6 +1570,12 @@ def _start_background_sync() -> None:
             conn2 = _connect(_get_db_path())
             try:
                 _sync_all(conn2, force=True)
+                # Re-indexing deletes and re-adds whole repos; without this
+                # the file stays at its largest size ever (CCC-1005).
+                freed = _state_shrink.compact_sqlite(
+                    conn2, _get_db_path(), fts_tables=("commits_fts",))
+                if freed:
+                    print(f"[ship-graph] returned {freed // _state_shrink.MB} MB to the disk", flush=True)
             finally:
                 conn2.close()
         except Exception:

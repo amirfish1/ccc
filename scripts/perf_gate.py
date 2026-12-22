@@ -135,8 +135,8 @@ def _git(repo, *args):
     return proc.returncode, proc.stdout.strip()
 
 
-# The sink is append-only and never rotated (428 MB by Nov 2026), so reading it
-# from byte 0 cost every check the whole history; three checks at once on a
+# The sink holds about ten days of samples (hundreds of MB; older rows are
+# trimmed, CCC-1005), so reading it from byte 0 cost every check all of them; three checks at once on a
 # loaded host passed WatchTower's 30 s deadline (CCC-736). Rows are appended
 # in write order with a server-stamped UTC ts; the real file's worst backwards
 # step was 2 s. Starting an hour before the window keeps every row a full scan

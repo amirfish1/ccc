@@ -40,6 +40,7 @@ import time
 
 from ccc_server import cgroup_pressure as _cgroup_pressure
 from ccc_server import core as _core
+from ccc_server import state_shrink as _state_shrink
 
 # ---------------------------------------------------------------------------
 # State paths
@@ -540,11 +541,9 @@ def record_event(kind, ms, boot_id="", conv_id="", detail=None, automated=False,
     try:
         path = _events_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        _state_shrink.append_line(path, json.dumps(row))
         if kind in _APP_KINDS:
-            with open(_app_events_path(), "a", encoding="utf-8") as f:
-                f.write(json.dumps(row) + "\n")
+            _state_shrink.append_line(_app_events_path(), json.dumps(row))
     except OSError:
         pass
 
@@ -615,10 +614,45 @@ def record_diag(kind, ms, detail=None):
         }
         path = _events_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        _state_shrink.append_line(path, json.dumps(row))
     except Exception:
         pass
+
+
+# Acceptance checks and watches read up to 7 days back (scripts/perf_gate.py,
+# the health report), so the kept window must stay longer than that.
+KEEP_DAYS_MIN = 8
+_TRIM_INITIAL_DELAY_S = 300
+_TRIM_INTERVAL_S = 6 * 3600
+
+
+def trim_perf_events():
+    """Drop old rows from both sinks; returns the bytes dropped (CCC-1005).
+
+    CCC_PERF_EVENTS_KEEP_DAYS (default 10) is the normal bound. The size cap,
+    CCC_PERF_EVENTS_MAX_MB (default 1024), only matters if something floods
+    the log.
+    """
+    keep_s = max(KEEP_DAYS_MIN, _env_float("CCC_PERF_EVENTS_KEEP_DAYS", 10)) * 86400
+    max_bytes = max(64, _env_int("CCC_PERF_EVENTS_MAX_MB", 1024)) * _state_shrink.MB
+    dropped = _state_shrink.trim_jsonl(_events_path(), keep_s, max_bytes)
+    # A few rows a day, kept long on purpose: bounded by size only.
+    dropped += _state_shrink.trim_jsonl(_app_events_path(), 3650 * 86400, 64 * _state_shrink.MB,
+                                        min_drop=16 * _state_shrink.MB)
+    return dropped
+
+
+def perf_trim_loop():
+    """Daemon thread target: one trim check every few hours."""
+    time.sleep(_TRIM_INITIAL_DELAY_S)
+    while True:
+        try:
+            dropped = trim_perf_events()
+            if dropped:
+                print(f"[PERF] trimmed {dropped // _state_shrink.MB} MB of old samples", flush=True)
+        except Exception as exc:
+            print(f"[PERF] trim failed: {exc}", flush=True)
+        time.sleep(_TRIM_INTERVAL_S)
 
 
 def _iso_now():
@@ -642,9 +676,9 @@ def _parse_iso(ts):
 def read_events(since_ts):
     """Return JSONL rows with ts >= since_ts, reading only the file's tail.
 
-    The sink is append-only and never rotated/truncated, so a full parse
-    on every summary request would be an unbounded read on a long-running
-    install. Seeking to the last ~2MB and discarding one partial leading
+    The sink holds days of samples (``trim_perf_events``), hundreds of MB on a
+    busy install, so a full parse on every summary request would be far too
+    slow. Seeking to the last ~2MB and discarding one partial leading
     line bounds the cost regardless of how big the file has grown.
     """
     events = _read_tail(_events_path(), since_ts)
