@@ -8,13 +8,15 @@ held session wakes for nothing: the prompt is dropped before any model call.
 Release on the card (or a dashboard composer send) removes the hold.
 
 Allowed prompts also receive a short reply-chip reminder and the task-list
-line (CCC-924). Hooks are read from
+line (CCC-924). Turns woken by a notification or another session instead get
+the short-footer rule (read back by ccc_server/session_footer.py). Hooks are read from
 disk on each prompt, so this reaches already-running sessions without waking
 them or restarting their agent process. Any error lets the prompt through.
 """
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -49,6 +51,34 @@ a hold. Honour explicit user stops and existing permission boundaries.
 If you identify opportunities to improve the system or the software you are
 working on, include them in the session-state summary block.
 """
+
+# Sent alone on turns another session or a background task woke: the full
+# reminder is already in the conversation, and repeating the footer there was
+# most of what such replies cost.
+UNCHANGED_FOOTER_CONTEXT = """CCC short footer: when a background task notification or a message from
+another session or service woke this turn, and what the user must do and the
+remaining plan are the same as in your last <session-state> footer, end with
+exactly this line instead of the full footer:
+<session-state>UNCHANGED</session-state>
+CCC keeps showing the earlier footer and its buttons. Do not restate the open
+question in prose either. Reworded text, new evidence, a new DID or INSIGHT, or
+a small score change is not a change. If the user's next step or the plan did
+change, put UNCHANGED on the first line inside the tags, then only the changed
+lines: NEXT_STEP_USER with its NEXT_ACTION, or a full COMPLETION. Write the full
+footer when a goal is finished or when no earlier footer is visible to you.
+This overrides the instruction to end every reply with a full footer.
+"""
+
+_AUTOMATED_SENDER_RE = re.compile(r"\[sender: [^\n]*?\((?:session|service)\)")
+
+
+def _woken_by_automation(prompt):
+    """True when no person wrote this prompt. Unsure means False."""
+    head = str(prompt or "").lstrip()[:600]
+    return (head.startswith(("<task-notification", "[watchtower]"))
+            or (head.startswith(("[sender: ", "<cross-session-message", "Another Claude session sent"))
+                and bool(_AUTOMATED_SENDER_RE.search(head))))
+
 
 TASKS_CONTEXT = """CCC task list: when one message gives you 3 or more separate asks, record
 them with `ccc tasks add "ask one" "ask two" ...` (one argument per ask) and run
@@ -95,9 +125,13 @@ def main():
         }))
         return
     open_tasks = _open_task_count(sid)
+    if _woken_by_automation(payload.get("prompt")):
+        context = UNCHANGED_FOOTER_CONTEXT
+    else:
+        context = REPLY_CHIP_CONTEXT + "\n" + TASKS_CONTEXT
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
-        "additionalContext": REPLY_CHIP_CONTEXT + "\n" + TASKS_CONTEXT + (
+        "additionalContext": context + (
             "\nThis session's list has %d open task(s): keep it current "
             "(`ccc tasks list`, `ccc tasks done N`)." % open_tasks if open_tasks else ""),
     }}))

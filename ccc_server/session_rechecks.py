@@ -192,6 +192,7 @@ def load_candidate(sid):
     chain = members[0]
     # The display cache may predate an answer or a new footer. Check a bounded
     # current transcript window before admitting paid work or reusing results.
+    from ccc_server import session_footer
     from ccc_server.ultra_fresh import message_text
     from ccc_server.transcript_bookkeeping import is_compaction_bookkeeping
     transcript = core.conversation_transcript_path(sid)
@@ -204,7 +205,7 @@ def load_candidate(sid):
                  and (e.get('type') in ('user', 'user_text') or message_text(e))), None)
     if not last or last.get('type') in ('user', 'user_text'):
         return None
-    current_state = core._parse_session_state(message_text(last))
+    current_state = core._parse_session_state(session_footer.resolve(message_text(last), sid))
     if not current_state:
         return None
     row['session_state'] = current_state

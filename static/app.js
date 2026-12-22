@@ -6413,6 +6413,8 @@
   const ULTRA_FRESH_CONNECT_SETTLE_MS = conversationInitializers.ULTRA_FRESH_CONNECT_SETTLE_MS();
   // Shared conversation-core.js: _ultraFreshRow.
 
+  // Shared conversation-core.js: _ultraFreshCarryState.
+
   // Shared conversation-core.js: _ultraFreshTime.
 
   // Shared conversation-core.js: _ultraFreshWaitingAt.

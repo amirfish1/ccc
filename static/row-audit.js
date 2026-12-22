@@ -16,9 +16,17 @@
       if (text) { answer = text; index = i; answeredAt = Date.parse(event.ts || event.timestamp || '') || null; break; }
     }
     const fields = {};
-    const footers = [...answer.matchAll(/<session-state>([\s\S]*?)<\/session-state>/gi)];
-    if (footers.length) {
-      const body = footers[footers.length - 1][1];
+    const lastFooter = text => [...text.matchAll(/<session-state>([\s\S]*?)<\/session-state>/gi)].pop()?.[1] || '';
+    const unchanged = body => /^\s*UNCHANGED\b(?!\s*:)/i.test(body);
+    // An "UNCHANGED" footer continues the newest full one before it.
+    const bodies = [lastFooter(answer)];
+    for (let i = index - 1; i >= 0 && unchanged(bodies[0]); i--) {
+      if (events[i].type !== 'assistant' || !Array.isArray(events[i].blocks)) continue;
+      const body = lastFooter(events[i].blocks.filter(b => b.kind === 'text').map(b => b.text || '').join('\n\n'));
+      if (body) bodies.unshift(body);
+    }
+    for (const body of bodies) {
+      if (/^NEXT_STEP_USER:/m.test(body)) delete fields.NEXT_ACTION;
       const re = /^(DID|INSIGHT|NEXT_STEP_USER|NEXT_ACTION|COMPLETION):\s*([\s\S]*?)(?=^(?:DID|INSIGHT|NEXT_STEP_USER|NEXT_ACTION|COMPLETION):|$\s*(?![\s\S]))/gm;
       for (const match of body.matchAll(re)) fields[match[1]] = match[2].trim();
     }

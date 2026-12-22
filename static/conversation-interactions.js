@@ -3574,7 +3574,7 @@ document.addEventListener('keydown', (ev) => {
     if (!button || button.disabled) return;
     const pane = button.closest('.conv-pane');
     if (pane) (0, sharedState.setActivePaneById)(pane.dataset.paneId);
-    const cards = pane && pane.querySelectorAll('.session-state-block');
+    const cards = pane && pane.querySelectorAll('.session-state-block:not(.ssb-partial)');
     if (!cards || button.closest('.session-state-block') !== cards[cards.length - 1]) return;
     const row = (0, sharedState._openConversationRow)();
     if (!(0, sharedState.sessionReadyToClose)(row, (0, sharedState._applyLiveOverlayToRow)(row))

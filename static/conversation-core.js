@@ -836,6 +836,17 @@
       || sharedState.archiveData.find(c => String(c.session_id || c.id) === sid);
   }
 
+  function _ultraFreshCarryState(text, state, previous) {
+    // An "UNCHANGED" footer keeps the row's last known state, plus any fields
+    // the reply did send. Old buttons never survive a new question.
+    if (!/<session-state>\s*UNCHANGED\b(?!\s*:)(?:(?!<session-state>)[\s\S])*<\/session-state>/i.test(text)) return state;
+    if (!previous) return state;
+    const out = Object.assign({}, previous);
+    if (state && state.next_step_user) { delete out.next_action; delete out.next_actions; }
+    for (const [key, value] of Object.entries(state || {})) if (value != null) out[key] = value;
+    return out;
+  }
+
   function _ultraFreshTime(value) {
     if (typeof value === 'number') return value < 1e12 ? value * 1000 : value;
     return Date.parse(value || '') || 0;
@@ -1146,7 +1157,8 @@
     const line = Number(update.line) || 0;
     if (line && line < (entry.line || 0) && at <= entry.at) return;
     const sameText = text === entry.text;
-    const incomingState = update.session_state || _ultraFreshParseState(text);
+    const incomingState = update.session_state || _ultraFreshCarryState(text,
+      _ultraFreshParseState(text), (_ultraFreshRow(sid) || {}).session_state);
     const enrich = sameText && (!!incomingState || (update.turn_complete && !entry.turnCompleteAt));
     if (at < entry.at && !enrich) return;
     const base = _ultraFreshRow(sid);
@@ -8820,7 +8832,7 @@
 
   function syncSessionStateCloseActions(pane) {
     if (!pane) return;
-    const cards = [...pane.querySelectorAll('.session-state-block')];
+    const cards = [...pane.querySelectorAll('.session-state-block:not(.ssb-partial)')];
     if (!cards.length) return;
     const row = _openConversationRow();
     const ready = sharedState.activeTab === 'sessions'

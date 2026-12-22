@@ -308,6 +308,13 @@
     // decision aid: lead with the user's action and keep only the reason.
     // DID becomes the primary line only when there is no user action.
     const lines = body.split('\n').map(s => s.trim()).filter(Boolean);
+    // "UNCHANGED" keeps the previous card in force. Draw only a new ask or a
+    // new assessment; the reply's own prose already says what happened.
+    const partial = /^UNCHANGED\b(?!\s*:)/i.test(lines[0] || '');
+    if (partial) {
+      lines.shift();
+      if (!lines.some(ln => /^(?:<!--\s*)?(?:NEXT_STEP_USER|COMPLETION):/.test(ln))) return '';
+    }
     const fields = {};
     const otherRows = [];
     const knownKeys = new Set(['DID', 'INSIGHT', 'NEXT_STEP_USER', 'NEXT_ACTION', 'COMPLETION']);
@@ -333,7 +340,8 @@
       : reasons.length ? (openTopic ? 'Open · ' : 'Next · ') + reasons.join('; ') : 'Close criteria met';
 
     let nextStep = fields.NEXT_STEP_USER || '';
-    if (/^(?:none|nothing|no action(?: is)? needed|n\/a|not applicable)?[.!]?(?:\s+[—–-]\s+.*)?$/i.test(nextStep)
+    if (!(partial && !fields.NEXT_STEP_USER)
+        && /^(?:none|nothing|no action(?: is)? needed|n\/a|not applicable)?[.!]?(?:\s+[—–-]\s+.*)?$/i.test(nextStep)
         && assessment && assessment.decision_dependency
         && typeof assessment.decision_dependency.score === 'number' && assessment.decision_dependency.score > 0
         && typeof assessment.decision_dependency.evidence === 'string' && assessment.decision_dependency.evidence.trim()) {
@@ -407,7 +415,7 @@
         + '<div class="ssb-row ssb-scores"><span class="ssb-key">Scores</span>' + escapeHtml(scores) + '</div>'
         + (evidence || '<div class="ssb-row">Assessment unavailable or invalid.</div>') + '</details>');
     }
-    return '<div class="session-state-block">' + rows.concat(otherRows).join('') + '</div>';
+    return '<div class="session-state-block' + (partial && !fields.COMPLETION ? ' ssb-partial' : '') + '">' + rows.concat(otherRows).join('') + '</div>';
   }
 
 
@@ -801,6 +809,10 @@
       // Render as a styled card instead of raw <session-state> tags + KEY:
       // pairs in the prose. Detect first so the block doesn't get partially
       // gobbled by the table or list logic below.
+      if (/^\s*(?:<!--\s*)?<session-state>\s*UNCHANGED[.\s]*<\/session-state>(?:\s*-->)?\s*$/i.test(line)) {
+        i++;
+        continue;
+      }
       if (/^\s*(?:<!--\s*)?<session-state>\s*$/.test(line)) {
         i++;
         const start = i;

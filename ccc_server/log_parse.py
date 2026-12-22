@@ -29,6 +29,7 @@ except ImportError:  # Windows: no cross-process lock; delta writes still apply
 from ccc_server import conv_meta_store
 from ccc_server import core as _core
 from ccc_server import session_driver as _driver
+from ccc_server import session_footer as _session_footer
 from ccc_server import test_isolation_active as _test_isolation_active
 from ccc_server.transcript_bookkeeping import is_compaction_bookkeeping
 
@@ -1961,7 +1962,7 @@ def _extract_tail_meta(path):
                         if block.get("type") == "text":
                             txt = (block.get("text") or "").strip()
                             if txt:
-                                meta["last_assistant_text"] = txt
+                                _session_footer.record(meta, txt)
                     for block in content:
                         if block.get("type") != "tool_use":
                             continue

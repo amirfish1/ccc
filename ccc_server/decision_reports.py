@@ -10,7 +10,7 @@ import re
 import threading
 import uuid
 
-from ccc_server import core
+from ccc_server import core, session_footer
 from ccc_server.ultra_fresh import message_text
 
 QUEUE = "DECISIONS-FIX"
@@ -98,7 +98,7 @@ def create_report(payload, *, submission_id=None):
         "client_latest_assistant_text": _bounded(payload.get("latest_assistant_text")),
         "latest_transcript_assistant": latest,
         "transcript_assistant_messages": messages[-8:],
-        "fresh_session_state": core._parse_session_state(latest["text"]) if latest else None,
+        "fresh_session_state": core._parse_session_state(session_footer.resolve(latest["text"], sid)) if latest else None,
         "url": _bounded(payload.get("url"), 2000),
         "viewport": _snapshot(payload.get("viewport"), 4000),
         "screenshot_warning": _bounded(payload.get("screenshot_warning"), 500),

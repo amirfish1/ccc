@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from datetime import datetime
 
-from ccc_server import core
+from ccc_server import core, session_footer
 from ccc_server.morning_launch import _SpawnEventNormalizer
 from ccc_server.session_graph import _parse_session_state
 from ccc_server.transcript_bookkeeping import is_compaction_bookkeeping
@@ -85,7 +85,7 @@ class FreshSession:
         self.codex_text = ""
 
     def _message(self, text, ts="", **extra):
-        text = text[:MAX_TEXT]
+        text = session_footer.resolve(text, self.sid)[:MAX_TEXT]
         at = event_time(ts)
         if not text.strip() or (at and self.last_ts and at < self.last_ts):
             return None

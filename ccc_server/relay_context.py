@@ -18,6 +18,8 @@ import json
 import os
 import threading
 
+from ccc_server import session_footer
+
 # Tail windows tried in order until the wanted event is found. Tool-heavy
 # transcripts push the last text turn far from EOF, so one fixed 64 KiB window
 # returns nothing (the empty-`turns` bug); widen instead of giving up.
@@ -288,14 +290,15 @@ def pending_input(path, cap=INPUT_CAP):
 def _last_assistant_text(path):
     for w in TAIL_WINDOWS:
         events, whole = read_tail_lines(path, w)
-        text = ""
+        text = footer = ""
         reset = False
         for obj in events:
             role, content = _message(obj)
             if role == "assistant":
                 t = content_to_text(content).strip()
                 if t:
-                    text = t
+                    text = session_footer.carry(t, footer)
+                    footer = session_footer.full_footer(text) or footer
             elif role == "user" and not (
                     isinstance(content, list) and any(
                         isinstance(b, dict) and b.get("type") == "tool_result"

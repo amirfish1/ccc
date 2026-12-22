@@ -195,8 +195,11 @@ def turn_notification_body(data, limit=240):
             elif len(outcome) > budget:
                 outcome = outcome[:budget - 1].rstrip() + "…"
             text = (outcome + " Needs you: " + action).strip()
-        else:
+        elif outcome or not re.match(r"UNCHANGED\b", states[-1], re.IGNORECASE):
             text = outcome
+        else:
+            # Nothing new for the owner's to-do: the reply itself is the news.
+            text = re.split(r"<session-state>", text, flags=re.IGNORECASE)[0]
     else:
         # An incomplete footer is metadata too, never notification copy.
         text = re.split(r"<session-state>", text, flags=re.IGNORECASE)[0]

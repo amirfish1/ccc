@@ -8,6 +8,8 @@ import re
 import time
 from pathlib import Path
 
+from ccc_server import session_footer
+
 # A session must sit idle this long before its closing question is read. It
 # keeps a person who is at the keyboard from being messaged about every turn,
 # and it means one transcript lookup per idle period, not one per tick.
@@ -74,7 +76,7 @@ def context(store, session_id, transcript):
             tail = stream.read(65536).splitlines()
     except OSError:
         return {}
-    first, last, structured, structured_id = '', '', None, ''
+    first, last, structured, structured_id, footer = '', '', None, '', ''
     for lines, is_head in ((head, True), (tail, False)):
         for line in lines:
             try:
@@ -103,7 +105,8 @@ def context(store, session_id, transcript):
                 if text:
                     last, structured = '', None
             elif role == 'assistant' and text:
-                last, structured = text, None
+                last, structured = session_footer.carry(text, footer), None
+                footer = session_footer.full_footer(last) or footer
             if payload.get('type') == 'function_call_output' and payload.get('call_id') == structured_id:
                 structured = None
             blocks = content if isinstance(content, list) else []
