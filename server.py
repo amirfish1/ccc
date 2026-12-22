@@ -17375,21 +17375,48 @@ def _preload_archive_response_cache():
           f"{(time.perf_counter() - t0) * 1000:.0f} ms (cpu {(time.thread_time() - c0) * 1000:.0f} ms)")
 
 
-# Set once the boot archive preload is done: the prefetch moves on to the
-# metadata store, which boot loads next (CCC-981).
-_boot_archive_loaded = threading.Event()
+def _load_boot_session_graph():
+    """Build the unified session graph from all edge sources.
+
+    Lightweight (reads 4 files + 1 sqlite query) and makes family-tree
+    queries O(1) for the rest of this process's lifetime.
+    """
+    try:
+        _session_graph.load()
+        _session_graph_build_from_all_sources()
+        stats = _session_graph.stats()
+        print(f"  [session-graph] loaded {stats['edges']} edges across {stats['parents']} parents")
+    except Exception as e:
+        print(f"  [session-graph] build failed: {e}")
+    _boot_mark("session-graph")
+
+
+def _load_boot_metadata():
+    _load_conv_meta_cache()
+    _load_stats_file_cache()
+    _boot_mark("conv-meta")
 
 
 def _start_boot_store_prefetch():
-    """CCC-965: read cold boot stores front to back ahead of their scattered loads."""
+    """CCC-965: read cold boot stores front to back ahead of their scattered loads.
+
+    Returns True when the archive store is being read from disk; main() then
+    loads the metadata first (CCC-987), so that store is read first too.
+    """
     from ccc_server import archive_store, boot_prefetch, conv_meta_store
     try:
         archive_db = archive_store.database_path(_ARCHIVE_RESPONSE_CACHE_FILE)
         meta_db = conv_meta_store.database_path(_CONV_META_CACHE_FILE)
-        boot_prefetch.start([archive_db, Path(f"{archive_db}-wal")],
-                            then=[meta_db, Path(f"{meta_db}-wal")], then_ready=_boot_archive_loaded)
+        archive = [archive_db, Path(f"{archive_db}-wal")]
+        meta = [meta_db, Path(f"{meta_db}-wal")]
+        # Probe once: a miss starts kernel readahead, so a second probe reads warmer.
+        share = boot_prefetch.cold_share(archive_db)
+        cold = share is not None and share >= boot_prefetch.COLD_SHARE
+        started = boot_prefetch.start(meta + archive if cold else archive + meta, shares={archive_db: share})
+        return cold and started is not None
     except Exception as exc:  # Best effort: the loads read on demand anyway.
         print(f"  [boot-prefetch] not started: {type(exc).__name__}: {exc}")
+        return False
 
 
 def _compact_conv_meta_store():
@@ -56306,10 +56333,17 @@ def main():
     _raise_open_file_limit()
     _memory_release.start()
     migrate_state_dir()
-    _start_boot_store_prefetch()
+    # CCC-987: metadata, stats and the session graph need nothing from the
+    # archive. When that ~640 MB store is cold, decode them while the
+    # prefetch reads it: boot used to idle ~2 s on that disk read first.
+    # When it is cached there is no wait to fill, and loading them later
+    # lets the reader and helper processes start sooner.
+    archive_cold = _start_boot_store_prefetch()
     with _boot_gc_paused():
+        if archive_cold:
+            _load_boot_metadata()
+            _load_boot_session_graph()
         _preload_archive_response_cache()
-        _boot_archive_loaded.set()
         _preload_list_overlay_inputs()
     _boot_mark("preloads")
     # Prepare the critical script and optional app bundles while the dashboard
@@ -56339,19 +56373,10 @@ def main():
     # Keep spawn stats across a dashboard restart -- otherwise restarting
     # mid-investigation throws away the evidence you restarted to look at.
     _spawn_timeline_load()
-    # Build the unified session graph from all edge sources. Lightweight
-    # (reads 4 files + 1 sqlite query) and makes family-tree queries O(1)
-    # for the rest of this process's lifetime.
-    try:
+    if not archive_cold:
         with _boot_gc_paused():
-            _session_graph.load()
-            _session_graph_build_from_all_sources()
-        stats = _session_graph.stats()
-        print(f"  [session-graph] loaded {stats['edges']} edges across {stats['parents']} parents")
-    except Exception as e:
-        print(f"  [session-graph] build failed: {e}")
+            _load_boot_session_graph()
     _start_session_graph_codex_refresh()
-    _boot_mark("session-graph")
     # Presentation sync and fenced legacy imports only. WatchTower owns
     # supervision deadlines and delivery independently of browser polling.
     if not os.environ.get("CCC_EPHEMERAL"):
@@ -56444,10 +56469,9 @@ def main():
         target=lambda: _wt_list_items_refresh_background(max_age=0),
         name="ccc-wt-items-prewarm", daemon=True,
     ).start()
-    with _boot_gc_paused():
-        _load_conv_meta_cache()
-        _load_stats_file_cache()
-    _boot_mark("conv-meta")
+    if not archive_cold:
+        with _boot_gc_paused():
+            _load_boot_metadata()
     _load_effective_repo_cache()
     _load_bg_route_cpu()
     # Seed _SEEN_INTERRUPTS from the resume ledger BEFORE any background

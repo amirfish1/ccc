@@ -3,7 +3,6 @@ import os
 import shutil
 import sqlite3
 import tempfile
-import threading
 from pathlib import Path
 
 import pytest
@@ -95,35 +94,15 @@ def test_dense_store_is_left_alone(tmp_path):
     assert store.vacuum_if_sparse(tmp_path / "absent.json") is None
 
 
-def test_next_stores_jump_ahead_of_the_rest_of_a_long_read(monkeypatch, tmp_path):
-    """CCC-981: boot waited on cold metadata while the prefetch finished the archive."""
-    archive, meta = tmp_path / "archive", tmp_path / "meta"
-    archive.write_bytes(os.urandom(4 * boot_prefetch.CHUNK))
-    meta.write_bytes(os.urandom(boot_prefetch.CHUNK))
-    ready = threading.Event()
-    reads = []
-    real_preadv = os.preadv
-
-    def preadv(fd, bufs, offset):
-        n = real_preadv(fd, bufs, offset)
-        if n:
-            reads.append((os.readlink(f"/proc/self/fd/{fd}").rsplit("/", 1)[1], offset // boot_prefetch.CHUNK))
-        if len(reads) == 2:
-            ready.set()
-        return n
-
+def test_stores_are_read_in_the_order_given(monkeypatch):
     monkeypatch.setattr(boot_prefetch, "cold_share", lambda _p: 1.0)
-    monkeypatch.setattr(boot_prefetch, "nowait_read", lambda *_a: None)
-    monkeypatch.setattr(os, "preadv", preadv)
-    results = boot_prefetch.prefetch([archive], log=lambda _m: None, then=[meta], then_ready=ready)
-    assert reads == [("archive", 0), ("archive", 1), ("meta", 0), ("archive", 2), ("archive", 3)]
-    assert [r["bytes"] for r in results] == [4 * boot_prefetch.CHUNK, boot_prefetch.CHUNK]
-
-
-def test_next_stores_are_read_last_when_never_signalled(monkeypatch, tmp_path):
-    monkeypatch.setattr(boot_prefetch, "cold_share", lambda _p: 0.0)
-    results = boot_prefetch.prefetch(["a", "b"], log=lambda _m: None, then=["c"], then_ready=threading.Event())
-    assert [r["path"] for r in results] == ["a", "b", "c"]
+    reads = []
+    monkeypatch.setattr(boot_prefetch, "read_sequential", lambda p: reads.append(p) or 1)
+    results = boot_prefetch.prefetch(["meta", "archive"], log=lambda _m: None)
+    assert reads == ["meta", "archive"]
+    assert [r["path"] for r in results] == reads
+    # A share the caller measured is used instead of a second probe.
+    assert boot_prefetch.prefetch(["meta"], log=lambda _m: None, shares={"meta": 0.0})[0]["skipped"]
 
 
 def test_batched_load_matches_row_by_row_decode(tmp_path):
