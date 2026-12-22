@@ -229,6 +229,43 @@ def history_delta(history, scope, nonce, since, saved_order, *, order_spans=Fals
     return payload, (nonce, fingerprint)
 
 
+def _preview_history(encoded):
+    """Parse and index a retained preview body once; later reads reuse it."""
+    prepared = encoded.get("history")
+    if prepared is None:
+        payload, manifest, _ = prepare_history(json.loads(encoded[None][0]))
+        prepared = encoded.setdefault("history", (payload, manifest, None))
+    return prepared
+
+
+def _preview_full(encoded, payload):
+    """The retained preview body with its order and content tokens added."""
+    full = encoded.get("paged")
+    if full is None:
+        tokens = json.dumps({name: payload[name] for name in ("order_token", "delta_token")})
+        raw = encoded[None][0][:-1] + b", " + tokens[1:].encode()
+        full = encoded.setdefault("paged", {None: (raw, None)})
+    return full
+
+
+def preview_update(encoded, scope, nonce, since="", saved_order=""):
+    """Answer a refresh of a retained preview: (status, payload, encoded).
+
+    The token names the body's content, so an unchanged preview is a 304 and a
+    changed one sends only its changed runs. Without a usable base the whole
+    body is sent, carrying the token the next refresh needs. `encoded` is set
+    for whole bodies, whose compressed forms are kept with the preview."""
+    history = _preview_history(encoded)
+    if history[1] is None:
+        return 200, None, encoded  # Rows without unique ids cannot be merged.
+    payload, _ = history_delta(history, scope, nonce, since, saved_order, order_spans=True)
+    if payload is None:
+        return 304, None, None
+    if payload.get("delta"):
+        return 200, payload, None
+    return 200, None, _preview_full(encoded, payload)
+
+
 def _encoded_run(rows, *, deflate=True, compact=False):
     encode = _COMPACT_JSON.encode if compact else json.dumps
     try:

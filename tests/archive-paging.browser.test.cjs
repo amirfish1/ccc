@@ -25,7 +25,8 @@ test('All paints its preview and searches past the loaded pages', async () => {
       all_lane_override: 'other',
     }));
     const previews = rows.slice(0, 500).concat(rows[801]);
-    const listReads = [], pageReads = [], errors = [];
+    const listReads = [], pageReads = [], errors = [], refreshes = [];
+    let refresh = null;
     page.on('pageerror', error => errors.push(error.message));
     await page.setViewport({width: 1440, height: 800});
     await page.evaluateOnNewDocument(() => {
@@ -51,8 +52,14 @@ test('All paints its preview and searches past the loaded pages', async () => {
         const initial = url.searchParams.has('initial');
         const titles = url.searchParams.has('startup_titles');
         listReads.push({initial, titles});
+        if (refresh && initial && !titles) {
+          refreshes.push(url.searchParams.get('since'));
+          if (refresh === 'drop') return request.abort('connectionreset').catch(() => {});
+          return request.respond({status: 304}).catch(() => {});
+        }
         return json({conversations: initial || titles ? previews : rows, selected_count: rows.length,
-          total_count: rows.length, window: 'all', complete: !initial, initial});
+          total_count: rows.length, window: 'all', complete: !initial, initial,
+          ...(url.searchParams.has('preview_delta') ? {delta_token: 'preview-1'} : {})});
       }
       if (url.pathname === '/api/conversations/list' && url.searchParams.has('archive_page')) {
         const query = url.searchParams.get('q') || '';
@@ -75,6 +82,23 @@ test('All paints its preview and searches past the loaded pages', async () => {
     assert.deepEqual(snapshot, {total: 803, loaded: 501, pinned: true});
     assert.equal(listReads.some(read => !read.initial && !read.titles), false);
     assert.equal(pageReads.length, 0);
+
+    // CCC-998: a refresh of the rows on screen is answered without a body,
+    // and one lost to a dropped connection keeps them instead of asking for
+    // the complete history over the same connection.
+    for (const mode of ['same', 'drop']) {
+      refresh = mode;
+      refreshes.length = 0;
+      const shown = await page.evaluate(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        return {paged: window.__cccArchiveProgress.paged, count: window.__cccArchiveProgress.count};
+      });
+      assert.deepEqual(shown, {paged: true, count: 501}, mode);
+      assert.ok(refreshes.length >= 1 && refreshes.every(since => since === 'preview-1'), mode);
+    }
+    refresh = null;
+    assert.equal(listReads.some(read => !read.initial && !read.titles), false);
 
     await page.evaluate(() => {
       window.CCCNavigation.setTab('archived');

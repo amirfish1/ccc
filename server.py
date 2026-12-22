@@ -23615,8 +23615,10 @@ def _archive_list_indexed_initial_encoded(cache_options, *, phases=None, source_
                 encoded = {None: (json.dumps(payload).encode(), None)}
                 if prefill:
                     from ccc_server.list_encoding import snapshot_representation
+                    # Pages ask for the body that carries a content token.
+                    _, _, full = _list_replay.preview_update(encoded, (key, "preview"), _ARCHIVE_DELTA_NONCE)
                     for encoding in _ARCHIVE_LIST_INITIAL_PREFILL:
-                        snapshot_representation(None, encoding, encoded,
+                        snapshot_representation(None, encoding, full,
                                                 zstd_level=_ARCHIVE_LIST_PREVIEW_ZSTD_LEVEL)
                 total_count = payload["total_count"]
                 if built.get("version") is not None:
@@ -42139,10 +42141,20 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                         cache_options, phases=indexed_phases, source_phases=indexed_source,
                         diagnostics=indexed_cache)
                 if indexed is not None:
+                    # CCC-998: the paged All view refreshes this preview for as
+                    # long as it is open. Only pages that can merge an update
+                    # ask for one; older open tabs still get the whole body.
+                    updates = qs.get("preview_delta") == ["1"] and not startup_titles
                     with _archive_history_timing(indexed_source, "send"):
-                        self._send_archive_list_preview(None, encoded=indexed, titles=startup_titles)
+                        if updates:
+                            _status = self._send_archive_list_preview_update(
+                                indexed, (list_cache_key, "preview"), since, saved_order)
+                        else:
+                            self._send_archive_list_preview(None, encoded=indexed, titles=startup_titles)
+                            _status = 200
                     record_diag("list_server", (time.perf_counter() - _lt0) * 1000.0, {
-                        "window": window, "initial": True, "indexed": True, "status": 200,
+                        "window": window, "initial": True, "indexed": True, "status": _status,
+                        "since": "sent" if since else "none",
                         "rows_src": indexed_cache.pop("total_count", None), "projection": indexed_phases,
                         "src": {"indexed_preview": indexed_source}, "initial_cache": indexed_cache,
                         "cpu_ms": round((time.thread_time() - _lc0) * 1000.0, 1),
@@ -53673,6 +53685,14 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             payload, self.headers.get("Accept-Encoding", ""), encoded,
             zstd_level=_ARCHIVE_LIST_PREVIEW_ZSTD_LEVEL)
         self._write_json_response(200, body, encoding, None, None, vary_encoding=True)
+
+    def _send_archive_list_preview_update(self, encoded, scope, since, saved_order):
+        status, payload, full = _list_replay.preview_update(
+            encoded, scope, _ARCHIVE_DELTA_NONCE, since, saved_order)
+        if status == 304:
+            return self._send_archive_list_representation(None, None, '"d-' + since + '"')
+        self._send_archive_list_preview(payload, encoded=full)
+        return status
 
     def _send_archive_list_body(self, raw, gzip_body, etag_val, extra_headers=()):
         from ccc_server.list_encoding import gzip_list, representation

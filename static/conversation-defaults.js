@@ -171,9 +171,11 @@
     }, 45 * 1000);
     try {
       const _archiveBootstrapInit = { signal: _archiveBootstrapController.signal };
+      const previewUrl = sharedState._archiveBootstrapUrl
+        + (sharedState._archiveBootstrapWindow === 'all' ? '&preview_delta=1' : '');
       return await (window.__cccListFetch
-        ? window.__cccListFetch(sharedState._archiveBootstrapUrl, _archiveBootstrapInit, sharedState.backgroundApiFetch)
-        : (0, sharedState.backgroundApiFetch)(sharedState._archiveBootstrapUrl, _archiveBootstrapInit));
+        ? window.__cccListFetch(previewUrl, _archiveBootstrapInit, sharedState.backgroundApiFetch)
+        : (0, sharedState.backgroundApiFetch)(previewUrl, _archiveBootstrapInit));
     } catch (_) {
       return null;
     } finally {

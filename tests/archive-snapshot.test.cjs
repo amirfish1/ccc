@@ -1410,6 +1410,38 @@ test('a background refresh of the window on screen reports list_poll; waited-for
   }
 });
 
+test('the paged All preview refreshes by token, keeps its total and reports list_poll (CCC-998)', async () => {
+  const f = setup({response:reply({conversations:rows, initial:true, selected_count:803,
+    delta_token:'p1', order_token:'a'.repeat(64)})}), events = [], totals = [], polls = [];
+  Object.assign(f.context, {_archiveWindow:()=>'all', refreshLiveSessionsActivity(){},
+    _perfActiveElapsed:(a,b)=>b-a, _perfLongTaskMs:()=>0, _convResourceTiming:()=>null,
+    _perfEvent:(kind)=>events.push(kind)});
+  f.context.window.__cccPerfRow=()=>{};
+  const read = pagedRefresh => f.context.loadArchiveAll({window:'all', initial:true, pagedRefresh,
+    onPage:page=>totals.push(page.selected_count)});
+  await read(false);
+  Object.assign(f.state, {archiveLoaded:true, archiveDataWindow:'all', _archiveFromLocalCache:false});
+  const answer = response => {
+    f.context.window.__cccListFetch = async (url, init, via, conditionalPoll) => {
+      polls.push(conditionalPoll); f.reads.push({url, init}); return response;
+    };
+  };
+  answer(reply(null, 304));
+  assert.deepEqual((await read(true)).map(row=>row.session_id).join(), 'recent,older');
+  answer(reply({delta:true, since:'p1', initial:true, selected_count:804, delta_token:'p2',
+    ids:['new','recent','older'], conversations:[{session_id:'new'}]}));
+  assert.equal((await read(true)).map(row=>row.session_id).join(), 'new,recent,older');
+  answer(reply(null, 304));
+  await read(false); // A forced refresh is still a read the user waits for.
+  assert.deepEqual(totals, [803, 803, 804, 804]);
+  assert.deepEqual(events.filter(kind=>kind.startsWith('list_')), ['list_read','list_poll','list_poll','list_read']);
+  assert.deepEqual(polls, [true, true, false]);
+  const sent = f.reads.map(read => new URL(read.url, 'http://localhost').searchParams);
+  assert.deepEqual(sent.map(q=>q.get('since')), [null, 'p1', 'p1', 'p2']);
+  assert.ok(sent.every(q=>q.get('preview_delta') === '1' && q.get('initial') === '1' && !q.has('history_layer')));
+  assert.equal(f.saves.length, 0, 'a partial preview is never saved as the complete list');
+});
+
 test('the full read behind a painted preview reports list_fill; before the paint it stays list_read', async () => {
   // Owner Q1223 (CCC-742): the background fill has its own metric.
   for (const [fill, want] of [[{painted:true}, 'list_fill'], [{painted:false}, 'list_read'], [undefined, 'list_read']]) {

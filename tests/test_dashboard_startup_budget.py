@@ -122,7 +122,7 @@ def test_archive_network_request_starts_before_optional_boot_probes():
     # Both the conv_reader list fetch and the backgroundApiFetch fallback take
     # the same abortable init, so the 45 s timeout covers either path.
     assert "_archiveBootstrapInit = { signal: _archiveBootstrapController.signal }" in bootstrap
-    assert bootstrap.count("_archiveBootstrapUrl, _archiveBootstrapInit") == 2
+    assert bootstrap.count("(previewUrl, _archiveBootstrapInit") == 2
     assert "const _archiveBootstrapController = new AbortController()" in bootstrap
     assert "_archiveBootstrapController.abort()" in bootstrap
     assert "clearTimeout(_archiveBootstrapTimeout)" in bootstrap

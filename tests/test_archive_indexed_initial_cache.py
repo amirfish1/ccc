@@ -161,10 +161,70 @@ def test_reader_warm_prebuilds_the_indexed_all_preview(indexed, monkeypatch):
     server._archive_list_warm_initial({}, "all")
     entry = server._ARCHIVE_LIST_INDEXED_INITIAL[server._archive_response_cache_key()]
     # Prefilled like the 7d preview, so a read only replays bytes.
-    assert {None, "zstd", "gzip"} <= set(entry[2])
+    assert {None, "zstd", "gzip"} <= set(entry[2]["paged"])
     builds = indexed["builds"]
     server._archive_list_warm_initial({}, "all")
     assert indexed["builds"] == builds
+
+
+def update(encoded_preview, since="", saved_order=""):
+    status, payload, full = server._list_replay.preview_update(
+        encoded_preview, ("scope", "preview"), "nonce", since, saved_order)
+    if full is not None:
+        payload = json.loads(full[None][0])
+    return status, payload
+
+
+def test_refresh_of_an_unchanged_preview_sends_nothing(indexed):
+    # CCC-998: the paged All view re-reads this preview for as long as it is
+    # open; every refresh used to download the whole body again.
+    first, _ = encoded()
+    status, body = update(first)
+    assert status == 200 and "delta" not in body
+    tokens = {name: body.pop(name) for name in ("delta_token", "order_token")}
+    assert body == json.loads(first[None][0])
+    assert update(first, tokens["delta_token"], tokens["order_token"]) == (304, None)
+    # A rebuild with the same content still matches: the token names content.
+    indexed["hot_ver"] = 4
+    again, diag = encoded(now=NOW + 5)
+    assert diag["reason"] == "built" and again is not first
+    assert update(again, tokens["delta_token"], tokens["order_token"]) == (304, None)
+
+
+def test_refresh_of_a_changed_preview_sends_a_small_mergeable_update(indexed):
+    first, _ = encoded()
+    _, base = update(first)
+    indexed["archived"] = {"archived", "row-1"}
+    indexed["overlay"] = [{"session_id": "acp-live", "mtime": NOW + 5}]
+    second, _ = encoded(now=NOW + 5)
+    status, delta = update(second, base["delta_token"], base["order_token"])
+    assert status == 200 and delta["delta"] is True and delta["since"] == base["delta_token"]
+    assert delta["selected_count"] == json.loads(second[None][0])["selected_count"]
+    assert len(delta["conversations"]) < len(base["conversations"]) / 4
+    # Merge as the page does: changed rows by id, then the described order.
+    rows = {row["session_id"]: row for row in base["conversations"] + delta["conversations"]}
+    if "order_spans" in delta:
+        assert delta["base_order"] == base["order_token"]
+        previous = [row["session_id"] for row in base["conversations"]]
+        order = []
+        for span in delta["order_spans"]:
+            order.extend([span] if isinstance(span, str) else previous[span[0]:span[0] + span[1]])
+    else:
+        order = delta["ids"]
+    assert [rows[sid] for sid in order] == json.loads(second[None][0])["conversations"]
+
+
+def test_unknown_token_gets_the_whole_preview(indexed):
+    first, _ = encoded()
+    status, body = update(first, "other.history.beef", "0" * 64)
+    assert status == 200 and "delta" not in body and body["delta_token"]
+    assert len(body["conversations"]) == len(json.loads(first[None][0])["conversations"])
+
+
+def test_preview_without_unique_ids_carries_no_token():
+    raw = json.dumps({"conversations": [{"session_id": "a"}, {"session_id": "a"}]}).encode()
+    status, body = update({None: (raw, None)})
+    assert status == 200 and "delta_token" not in body
 
 
 def test_warm_renews_a_preview_before_reads_see_it_expire(indexed):

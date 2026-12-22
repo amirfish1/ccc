@@ -5018,15 +5018,17 @@
       if (name === 'window' && opts.staleOk === false) keyParams.set('stale_ok', '1');
     }
     const key = '/api/conversations/list?' + keyParams.toString();
-    const requestUrl = !opts.initial && !opts.includePrs && params.get('window') === 'all'
-      ? url + '&row_layouts=1&order_spans=1' : url;
+    const requestUrl = !opts.includePrs && params.get('window') === 'all'
+      ? url + (opts.initial ? '&preview_delta=1' : '&row_layouts=1&order_spans=1') : url;
     const pending = sharedState._archiveAllInflight.get(url);
     if (pending) return pending;
     // A background refresh of the window already on screen is list_poll: the
     // user is not waiting on it, so it has its own looser gate (owner Q1416,
     // CCC-691). Boot, preview, window-switch, forced, PR and saved-copy
-    // reads stay list_read, the reads a user waits for.
-    const _perfKind = !opts.initial && !opts.includePrs && opts.staleOk !== false
+    // reads stay list_read, the reads a user waits for. The paged All view
+    // refreshes by re-reading its preview, so that read is a poll too once
+    // its rows are on screen (opts.pagedRefresh, CCC-998).
+    const _perfKind = (!opts.initial || opts.pagedRefresh) && !opts.includePrs && opts.staleOk !== false
       && sharedState.archiveLoaded === true && !sharedState._archiveFromLocalCache
       && sharedState.archiveDataWindow === params.get('window')
       && Array.isArray(sharedState._archiveAllData.get(key)) ? 'list_poll' : 'list_read';
@@ -5190,7 +5192,7 @@
               && url === sharedState._archiveBootstrapUrl) return null;
           if (!r) {
             _perfFetchUrl = requestUrl;
-            if (requestUrl !== url) {
+            if (!opts.initial && requestUrl !== url) {
               _perfFetchUrl += '&history_layer=1' + (window.CCCArchiveWire?.wideOrderSpanQuery || '');
             } else if (!opts.initial && params.get('window') === '7d') {
               _perfFetchUrl += '&row_layouts=1&order_spans=1';
@@ -5271,6 +5273,9 @@
             refreshLiveSessionsActivity();
           }
           if (typeof opts.onValidated === 'function') opts.onValidated();
+          if (typeof opts.onPage === 'function') {
+            opts.onPage({ selected_count: sharedState._archiveAllDelta.get(key)?.total });
+          }
           return cached.slice();
         }
         if (!r.ok) {
@@ -5379,7 +5384,7 @@
           && sharedState._archiveAllDelta.get(key) === deltaBase
           && new URLSearchParams(String(_perfFetchUrl).split('?')[1] || '').get('since') === deltaToken;
         if (d.delta_token) sharedState._archiveAllDelta.set(key, {
-          rows: convs, token: d.delta_token, order: d.order_token,
+          rows: convs, token: d.delta_token, order: d.order_token, total: d.selected_count,
         });
         else if (keepToken) sharedState._archiveAllDelta.set(key, {...deltaBase, detached: convs});
         else sharedState._archiveAllDelta.delete(key);
@@ -5668,7 +5673,7 @@
       const isCurrentWindow = () => requestedWindow === (_archiveQuery().trim() ? 'all' : _archiveWindow());
       if (requestedWindow === 'all' && _archiveWindow() === 'all'
           && !opts.includePrs && !opts.full && hostServices.canPageArchive?.()) {
-        const preview = await refreshArchivePreview(isCurrentWindow);
+        const preview = await refreshArchivePreview(isCurrentWindow, opts.force || opts.staleOk === false);
         if (preview) {
           archiveSettled = true;
           return preview;
@@ -5828,12 +5833,22 @@
   const paging = { browse: null, search: null };
   const makePage = () => ({ rows: new Map(), cursor: '', loading: false, failed: false });
 
-  async function refreshArchivePreview(isCurrentWindow) {
+  async function refreshArchivePreview(isCurrentWindow, forced) {
     let total;
+    const onScreen = !!paging.browse && sharedState.archiveLoaded
+      && sharedState.archiveDataWindow === 'all' && !!window.__cccArchiveProgress?.paged;
     const rows = await loadArchiveAll({ staleOk: true, window: 'all', initial: true,
+      pagedRefresh: onScreen && !forced,
       onPage: payload => { total = payload.selected_count; },
     });
-    if (!Array.isArray(rows) || !Number.isInteger(total) || !isCurrentWindow()) return null;
+    if (!isCurrentWindow()) return null;
+    if (!Array.isArray(rows) || !Number.isInteger(total)) {
+      if (!onScreen) return null;
+      // Rows are already showing. Falling back to the complete history would
+      // send megabytes over the connection that just failed a small read.
+      _scheduleArchiveStaleRetry();
+      return sharedState.archiveData;
+    }
     const existing = paging.browse;
     const view = existing || makePage();
     if (view.cursor === null && total !== view.total) view.cursor = '';

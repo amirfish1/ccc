@@ -648,7 +648,10 @@
     const start = recentStart = performance.now();
     if (snapshot) snapshot.recentStart = start;
     const headers = bootId && !savedHint ? {'X-CCC-Archive-Boot':bootId} : undefined;
-    window.__cccListFetch(url, {signal:controller.signal, headers}).then(response => {
+    // The paged All view keeps refreshing this preview: ask for the token that
+    // lets its next read fetch only what changed (CCC-998).
+    const previewUrl = windowName === 'all' ? url + '&preview_delta=1' : url;
+    window.__cccListFetch(previewUrl, {signal:controller.signal, headers}).then(response => {
       response._cccArchiveTiming = {start,headers:response._cccHeadersAt ?? performance.now()};
       finishRecent(response);
     }).catch(() => finishRecent(null)).finally(() => clearTimeout(timeout));
