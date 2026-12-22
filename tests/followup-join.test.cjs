@@ -91,12 +91,13 @@ test('later updates fold and their reply joins the report above', async () => {
         // A notice that lands while the owner's question is being worked on folds
         // alone; the work around it and the answer stay (CCC-999).
         const eve = n => peer('chat-activity', 'Announced from: chat-activity\n\n[Bot] FYI only. New activity ' + n + '.\nDo not reply in the chat.');
+        const hook = () => ({ type: 'attachment', name: 'UserPromptSubmit', hook_event: 'UserPromptSubmit', text: 'short footer', content: 'short footer' });
         view.replaceChildren();
         render(eve(0));
         out.opening = [lines().length, seen('New activity 0')];
         view.replaceChildren();
-        render({ type: 'user_text', text: 'Owner question' }, run('m1'), eve(1), eve(2), run('m2'));
-        out.midWorking = { lines: lines(), notice: seen('New activity 1'), activity: [...view.querySelectorAll('.activity-run')].at(-1).checkVisibility() };
+        render({ type: 'user_text', text: 'Owner question' }, run('m1'), eve(1), hook(), eve(2), hook(), run('m2'));
+        out.midWorking = { lines: lines(), notice: seen('New activity 1'), hooks: [...view.querySelectorAll('.attachment-event')].map(el => el.checkVisibility()), activity: [...view.querySelectorAll('.activity-run')].at(-1).checkVisibility() };
         render(eve(3), run('m3'), say('Here is the **answer**.'));
         out.mid = { lines: lines(), notice: seen('New activity'), ask: seen('Owner question'), answer: seen('Here is the answer'),
           activity: [...view.querySelectorAll('.activity-run')].filter(el => el.checkVisibility()).length };
@@ -139,7 +140,7 @@ test('later updates fold and their reply joins the report above', async () => {
       assert.equal(got.closedAgain, false, label);
       assert.deepEqual(got.chain.lines.slice(1), ['other-session: First ping (+1 more)2 actions'], label);
       const bot = n => 'chat-activity: [Bot] FYI only. New activity ' + n + '.';
-      assert.deepEqual(got.midWorking, { lines: [bot(1) + ' (+1 more)'], notice: false, activity: true }, label);
+      assert.deepEqual(got.midWorking, { lines: [bot(1) + ' (+1 more)'], notice: false, hooks: [false, false], activity: true }, label);
       assert.deepEqual([got.mid.lines, got.mid.notice], [[bot(1) + ' (+1 more)', bot(3)], false], label);
       assert.equal(got.mid.activity, 3, label);
       assert.deepEqual(got.midOpened, [true, true, false], label);

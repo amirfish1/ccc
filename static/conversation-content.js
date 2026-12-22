@@ -2216,14 +2216,18 @@
       if (!outside || !(report || group)) {
         if (outside && started) {
           if (!midTurn) midTurn = { prompts: [], units: [] };
+          // The notice's own hook rows fold with it; the first other piece is work.
+          const work = units.findIndex(unit => !unit.el.matches('.attachment-event:not(.hook-failed)'));
           midTurn.prompts.push(prompt);
+          midTurn.units.push(...units.slice(0, work < 0 ? units.length : work));
           const open = _placeFollowUpLine(midTurn, staleLines, false);
-          for (const el of midTurn.prompts) {
+          for (const el of [...midTurn.prompts, ...midTurn.units.map(unit => unit.el)]) {
             mark(el, 'followup-folded');
             el.classList.toggle('followup-open', open);
           }
+          if (work >= 0) midTurn = null;
         }
-        if (!outside || units.length) midTurn = null;
+        if (!outside) midTurn = null;
         started = started || !!prompt || units.length > 0;
         report = reply.length ? reply[reply.length - 1] : null;
         group = null;
