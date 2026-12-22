@@ -892,6 +892,67 @@ def _control_plane_request(method, params=None, *, engine_timeout=False):
     return response
 
 
+_RESTART_DRAIN_PREFIXES = (
+    "dashboard-restart:", "worker-restart:", "worker-compat-selfheal:",
+)
+_RESTART_DRAIN_RETRY_INTERVAL_S = 3.0
+_RESTART_DRAIN_RETRY_WINDOW_S = 900.0
+
+
+def _release_restart_drain(worker_health, *, requested_before=None):
+    """Lift a restart drain the worker still holds. Returns the number of
+    replayed actions, or None when there was nothing of ours to lift.
+
+    ``requested_before`` keeps a late retry away from a drain set by a newer
+    restart of this same process.
+    """
+    drain = (worker_health or {}).get("drain") or {}
+    if not drain.get("enabled"):
+        return None
+    if not str(drain.get("reason") or "").startswith(_RESTART_DRAIN_PREFIXES):
+        return None
+    if requested_before is not None:
+        try:
+            requested_at = float(drain.get("requested_at") or 0)
+        except (TypeError, ValueError):
+            requested_at = 0.0
+        if requested_at >= requested_before:
+            return None
+    resumed = _control_plane_request("drain.release", {
+        "expected": drain,
+        "reason": "dashboard online",
+    })
+    return int(resumed.get("replayed") or 0)
+
+
+def _retry_restart_drain_release(
+    *, interval=None, window=None, sleep=time.sleep,
+):
+    """Finish the boot-time drain release once the worker answers."""
+    interval = _RESTART_DRAIN_RETRY_INTERVAL_S if interval is None else interval
+    window = _RESTART_DRAIN_RETRY_WINDOW_S if window is None else window
+    deadline = time.monotonic() + window
+    while time.monotonic() < deadline:
+        sleep(interval)
+        health = _control_plane_request("health")
+        if not health.get("ok"):
+            continue
+        replayed = _release_restart_drain(
+            health, requested_before=_SERVER_START_TS,
+        )
+        if replayed is not None:
+            _log_activity(
+                "control-plane", "RESTART_DRAIN_RELEASED",
+                f"late release after boot, replayed={replayed}",
+            )
+        return replayed
+    _log_activity(
+        "control-plane", "RESTART_DRAIN_RELEASE_GAVE_UP",
+        f"worker unavailable for {int(window)}s after dashboard boot",
+    )
+    return None
+
+
 def _control_plane_routes_engines():
     return (
         os.environ.get("CCC_WORKER_PROCESS") != "1"
@@ -56493,25 +56554,26 @@ def main():
             )
     if worker_owns_engines:
         _reattach_spawned_orphans(skip_engines=("claude", "codex", "kimi"))
-        drain = worker_health.get("drain") or {}
-        if (
-            drain.get("enabled")
-            and str(drain.get("reason") or "").startswith(
-                ("dashboard-restart:", "worker-restart:", "worker-compat-selfheal:")
-            )
-        ):
-            # "worker-restart:" drains are normally lifted by the restart
-            # handler itself once the worker is healthy; this catches the
-            # ones it leaked (dashboard died mid-restart), which otherwise
-            # defer every queued submit forever.
-            resumed = _control_plane_request("drain.release", {
-                "expected": drain,
-                "reason": "dashboard online",
-            })
+        # "worker-restart:" drains are normally lifted by the restart
+        # handler itself once the worker is healthy; this catches the
+        # ones it leaked (dashboard died mid-restart), which otherwise
+        # defer every queued submit forever.
+        replayed = _release_restart_drain(worker_health)
+        if replayed is not None:
             print(
                 "  [control-plane] restart handoff resumed "
-                f"({int(resumed.get('replayed') or 0)} queued action(s))"
+                f"({replayed} queued action(s))"
             )
+    elif not worker_health.get("ok") and _control_plane_routes_engines():
+        # The worker did not answer the one boot health call (it restarts
+        # just before the dashboard on "restart all", and a loaded host makes
+        # it slow). Without a retry the restart drain stays on, and the
+        # "CCC is restarting" banner holds every message until the next boot.
+        threading.Thread(
+            target=_retry_restart_drain_release,
+            daemon=True,
+            name="ccc-restart-drain-release",
+        ).start()
     threading.Thread(
         target=_claude_desktop_visibility_backfill_once,
         daemon=True,
