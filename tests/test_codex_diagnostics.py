@@ -243,6 +243,7 @@ class CodexDiagnosticsTests(unittest.TestCase):
                 r.stdout = 'node /Users/x/bin/gemini --output-format stream-json\n'
             return r
         with mock.patch.object(server, '_pid_is_zombie', return_value=False), \
+                mock.patch.object(server, '_proc_command_line', return_value=''), \
                 mock.patch.object(server.subprocess, 'run', side_effect=fake_run):
             self.assertTrue(server._pid_is_engine_process(55555, 'codex'))
             self.assertFalse(server._pid_is_engine_process(55556, 'codex'))

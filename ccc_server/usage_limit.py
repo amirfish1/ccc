@@ -1573,11 +1573,37 @@ def backfill_spawn_parent_session_ids(dry_run=False):
 
 
 
+def _proc_command_line(pid):
+    """Linux: a process's command line from /proc, or "" when unreadable."""
+    try:
+        with open(f"/proc/{int(pid)}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except (OSError, TypeError, ValueError):
+        return ""
+    return raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()
+
+
+def _pid_command_line(pid):
+    """A process's command line, or "" when it is gone. `ps` is only the
+    fallback (macOS): one per agent took 0.8 s of a loaded boot (CCC-1000)."""
+    command = _core._proc_command_line(pid)
+    if command:
+        return command
+    try:
+        out = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="],
+            capture_output=True, text=True, timeout=2,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
 def _pid_is_engine_process(pid, engine):
     """Verify a PID is actually a process for the given engine before
     treating it as one of ours. PIDs get reused, so a bare `os.kill(pid, 0)`
     isn't enough — we could end up trying to inject into someone's vim.
-    Uses `ps -p <pid> -o command=` (works on macOS + Linux) and matches
+    Reads the command line (`_pid_command_line`) and matches
     strictly on argv[0] basename — substring matching is too lenient
     (any python process whose argv mentions the engine name would otherwise
     pass).
@@ -1589,19 +1615,7 @@ def _pid_is_engine_process(pid, engine):
         return False
     if _core._pid_is_zombie(pid):
         return False
-    try:
-        out = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "command="],
-            capture_output=True, text=True, timeout=2,
-        )
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return False
-    if out.returncode != 0:
-        return False
-    cmd = out.stdout.strip()
-    if not cmd:
-        return False
-    parts = cmd.split()
+    parts = _core._pid_command_line(pid).split()
     if not parts:
         return False
     first = parts[0].rsplit("/", 1)[-1]

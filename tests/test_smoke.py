@@ -11421,7 +11421,8 @@ class TestRepoContextHelpers(unittest.TestCase):
                     r.stdout = "/Users/test/.local/bin/cursor-agent --resume 00000000-0000-4000-8000-000000000005\n"
             return r
 
-        with mock.patch.object(server.subprocess, "run", side_effect=fake_run):
+        with mock.patch.object(server, "_proc_command_line", return_value=""), \
+             mock.patch.object(server.subprocess, "run", side_effect=fake_run):
             self.assertTrue(server._pid_is_engine_process(11111, "claude"))
             self.assertFalse(server._pid_is_engine_process(11111, "codex"))
             self.assertTrue(server._pid_is_engine_process(22222, "codex"))

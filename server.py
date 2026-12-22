@@ -892,6 +892,40 @@ def _control_plane_request(method, params=None, *, engine_timeout=False):
     return response
 
 
+_BOOT_HEALTH_WAIT_S = 1.5
+
+
+def _start_boot_worker_health():
+    """Ask the worker for its health while boot loads the stores.
+
+    "Restart all" starts the worker alongside the dashboard, so asking at the
+    point of use spent the whole 1.5 s timeout before serving (CCC-1000). The
+    request thread only waits on a socket. Returns a callable giving the
+    answer; it blocks until ``_BOOT_HEALTH_WAIT_S`` after this call at most.
+    """
+    client = ControlPlaneClient(timeout=10.0)
+    started = time.monotonic()
+    answer = []
+
+    def ask():
+        try:
+            response = client.request("health")
+        except Exception as exc:
+            response = {"ok": False, "available": False, "error": str(exc)}
+        answer.append(response)
+
+    thread = threading.Thread(target=ask, name="ccc-boot-worker-health", daemon=True)
+    thread.start()
+
+    def result():
+        thread.join(max(0.0, started + _BOOT_HEALTH_WAIT_S - time.monotonic()))
+        if answer and isinstance(answer[0], dict):
+            return answer[0]
+        return {"ok": False, "available": False, "error": "worker did not answer during boot"}
+
+    return result
+
+
 _RESTART_DRAIN_PREFIXES = (
     "dashboard-restart:", "worker-restart:", "worker-compat-selfheal:",
 )
@@ -56462,6 +56496,7 @@ def main():
     # and took 2-3.5 s on a busy host, all of it before serving (CCC-1000).
     # The archive goes last: when that ~640 MB store is cold, the prefetch
     # reads it while the others decode (CCC-987).
+    boot_worker_health = _start_boot_worker_health()
     _start_boot_store_prefetch()
     with _boot_gc_paused():
         _load_boot_metadata()
@@ -56511,7 +56546,7 @@ def main():
     _sync_hook_scripts()
     config_consent.startup()
     _schedule_claude_spawn_capability_probe()
-    worker_health = _control_plane_request("health")
+    worker_health = boot_worker_health()
     _boot_mark("control-plane-health")
     worker_capabilities = set(
         ((worker_health.get("worker") or {}).get("capabilities") or [])
