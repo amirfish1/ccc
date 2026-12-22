@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.9.0] - 2026-12-22
+
+### Added
+- Open the homepage with `?try=demo` for a direct link to the sample sessions above the screenshot, including on phones.
+- Credential requests now include "For more info, talk to the session". It opens the requesting conversation and shrinks the prompt to a small bar; Show brings it back.
+- The session list has a new **On autopilot** section above Active. It holds sessions that carry on without you: still working 10 minutes after your last message, started by a ticket or another session, or waiting on something other than you. A session returns to Active when it needs you or you write to it. Drag a session into On autopilot or back to Active, or use **Move to On autopilot** in its row menu, to place it yourself.
+- Hand off a task from a conversation or the start screen. Save it for later, request a single run or cancel while waiting. The optional tour stays in Settings.
+- New Metrics app (`/metrics`, API `GET /api/metrics/tickets`): hourly or daily history of tickets filed and closed, what is waiting on you and how each wait ended, time spent waiting, Decision Desk self-decisions, reversals and rule hits, and duplicate and reopen counts. You can filter by queue and by machine, and paired machines are added in (a machine that can't be reached is labelled, not dropped silently). History is rebuilt from WatchTower's ticket records. An hourly snapshot now records the backlog per lane going forward.
+
+### Changed
+- The phone and pane session menus now list "Copy session id" first.
+- When a notice or another session wakes an agent after it reported, the notice and the work behind it now fold into one line and the new reply joins the report above it. Click the line to see everything; Verbose view is unchanged.
+- The project task window shows a short result when the worker supplies one and refreshes worker warnings while the task waits.
+- **Saved model prompts are readable.** Opening "Prompt sent to…" now shows the chat message, earlier messages and added instructions separately, and lays out tool inputs and results as fields. Older turns stay collapsed, and formatted parts keep a Raw view.
+- Reply times in conversations stay visible in compact view instead of appearing only on hover.
+- Collapsed activity in a conversation now names the tools it used next to the action count, and tool names are shown in purple.
+
+### Fixed
+- The conversation list opens quickly on the All view after a dashboard restart or a long quiet spell. It no longer has to be rebuilt while you wait.
+- Dashboard restarts accept requests about a second sooner, including when the disk cache is cold: saved session details load in batches, without garbage-collection passes, and are read ahead of the rest of the archive.
+- The model picker now offers Claude Opus 5.6 and Sonnet 5.6, and model discovery no longer freezes when Anthropic renames the models-table heading on its docs page.
+- The Claude session model menu no longer lists bring-your-own-key provider models you have no key for; keyed ones show readable names.
+- **Client chats show when someone last wrote.** The time on each chat now comes from its last message, not from when its transcript was last exported.
+- A dashboard restart no longer waits up to 30 s for its saved session stores when the system has dropped them from memory: cold stores are now read in one pass ahead of loading, and the metadata store is compacted on disk (512 MB to 155 MB).
+- The first sidebar list after a dashboard restart no longer stalls for seconds while the server is busy: it skips old Devin replay logs it would discard anyway, and reads the topic-continuation inputs in one database row instead of about 1,200.
+- Error toasts no longer show a green success check, and a queue whose worker routing is locked now shows its engine dropdown disabled instead of refusing the change afterwards.
+- **Open Eve chats stay current.** When an export adds or changes a message above the latest one, the open conversation now reloads by itself instead of missing the message until a page refresh.
+- A finished task list above the composer now goes away when you send the session a new message, instead of staying there after the conversation has moved on. New tasks then start a fresh list.
+- The interactive demo opens on the sample decision even on a phone, with a direct link to the installation guide.
+- The homepage now links directly to the Mac download in the renamed CCC repository.
+- The phone Workers list no longer jumps back to the top a few seconds after you scroll it on iPhone. The ticket list now keeps your place when it refreshes.
+- Opening a very long session no longer slows the whole dashboard or delays queued messages. Reconnecting to its live view now continues from where the page left off, and work for closed pages stops.
+- Queued messages no longer get stuck or disappear. When a delivery attempt sent nothing, the next attempt now really tries again; before, CCC repeated the first answer, so a message could sit in the queue forever or be dropped without reaching the session.
+- Changing a Claude session's model no longer blocks your next message while a background command is running. The message is sent right away on the current model, the background command keeps running, and the new model starts with the first message after it ends. If the current model has hit its usage limit, or the change involves a paid provider, the switch happens immediately.
+- The sidebar list loads quickly right after a dashboard restart: pages opened while the new list reader starts up now read from the previous one instead of waiting on the warming dashboard.
+- The daily release check now recognizes locally reviewed branch tips and clean worktrees. New commits and checkout changes still trigger warnings.
+
 ## [7.8.0] - 2026-12-20
 
 ### Added
@@ -6460,7 +6497,8 @@ Initial public release.
 - `/api/repo/switch` validates targets against the picker allow-list.
 - See [`SECURITY.md`](SECURITY.md) for the full threat model.
 
-[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.8.0...HEAD
+[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.9.0...HEAD
+[7.9.0]: https://github.com/amirfish1/ccc/releases/tag/v7.9.0
 [7.8.0]: https://github.com/amirfish1/ccc/releases/tag/v7.8.0
 [7.7.0]: https://github.com/amirfish1/claude-command-center/releases/tag/v7.7.0
 [7.6.0]: https://github.com/amirfish1/claude-command-center/releases/tag/v7.6.0

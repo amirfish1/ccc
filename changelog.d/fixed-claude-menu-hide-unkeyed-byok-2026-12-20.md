@@ -1,1 +1,0 @@
-- The Claude session model menu no longer lists bring-your-own-key provider models you have no key for; keyed ones show readable names.

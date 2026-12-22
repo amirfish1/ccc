@@ -1,1 +1,0 @@
-- When a notice or another session wakes an agent after it reported, the notice and the work behind it now fold into one line and the new reply joins the report above it. Click the line to see everything; Verbose view is unchanged.
