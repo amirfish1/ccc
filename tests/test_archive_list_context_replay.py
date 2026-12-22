@@ -36,7 +36,7 @@ def test_late_cold_parent_keeps_replay_and_delta_tracking(tmp_path, monkeypatch)
     monkeypatch.setattr(server, '_apply_pinned_conversation_fields', lambda rows: None)
     for name in ('_archive_overlay_codex_sessions', '_archive_overlay_acp_sessions',
                  '_archive_overlay_devin_cli_sessions', '_archive_overlay_wt_worker_sessions',
-                 '_archive_overlay_claude_registry_sessions'):
+                 '_archive_overlay_claude_registry_sessions', '_archive_overlay_headless_claude_sessions'):
         monkeypatch.setattr(server, name, lambda rows, **kw: [])
     monkeypatch.setattr(antigravity, 'archive_terminal_overlay', lambda rows, **kw: [])
 
