@@ -12,10 +12,12 @@ const css = fs.readFileSync('static/app.css', 'utf8');
 // moves .conv-meta-col or re-parents the ticket chips -- which is precisely
 // the change that would break the table's column placement.
 const TPL_START = `      return '<div class="conv-item'`;
-const TPL_END = `          : '');`;
+// _renderRow's closing brace, so a term added to the row stays in the slice.
+const TPL_END = '\n    };';
 const tplFrom = app.indexOf(TPL_START);
 assert.notEqual(tplFrom, -1, "could not find _renderRow's return template");
-const tplTo = app.indexOf(TPL_END, tplFrom) + TPL_END.length;
+const tplTo = app.indexOf(TPL_END, tplFrom);
+assert.notEqual(tplTo, -1, "could not find the end of _renderRow's return template");
 const template = app.slice(tplFrom, tplTo);
 
 const escape = (v) => String(v ?? '').replace(/[&<>"]/g, ch => (

@@ -7,9 +7,10 @@ const { findChromePath } = require('../puppeteer-browser-config.js');
 
 const app = require('./legacy-dashboard-source.cjs');
 const start = app.indexOf(`      return '<div class="conv-item'`);
-const endMarker = `          : '');`;
-assert.ok(start >= 0);
-const template = app.slice(start, app.indexOf(endMarker, start) + endMarker.length);
+// _renderRow's closing brace, so a term added to the row stays in the slice.
+const end = app.indexOf('\n    };', start);
+assert.ok(start >= 0 && end > start);
+const template = app.slice(start, end);
 function row() {
   const values = {
     c: { id: 'layout-test', session_id: 'layout-test' },
