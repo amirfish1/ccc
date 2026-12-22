@@ -178,3 +178,92 @@ def test_dashboard_keeps_a_locally_minted_all_view(monkeypatch):
     assert relay_calls == []
     assert handler._list_reader_relay(foreign)
     assert relay_calls == [19081]
+
+
+def _dashboard_handler(monkeypatch, status, headers=None, reply=True):
+    import server
+
+    calls = []
+    monkeypatch.setattr(server._conv_reader, "is_child", lambda: False)
+    monkeypatch.setattr(server._conv_reader, "status", lambda: status)
+    monkeypatch.setattr(list_reader, "enabled", lambda: True)
+    monkeypatch.setattr(list_reader, "relay",
+                        lambda handler, port, **kwargs: calls.append(port) or reply)
+    handler = object.__new__(server.CommandCenterHandler)
+    handler.server = type("Server", (), {"server_address": ("127.0.0.1", 9081)})()
+    handler.headers = headers or {}
+    return handler, calls
+
+
+def test_previous_reader_answers_until_the_new_one_is_ready(monkeypatch):
+    # CCC-1001: the new reader takes up to ~17 s to hydrate after a restart.
+    handoff = {"ready": False, "handoff": True, "http_port": 19081}
+    handler, calls = _dashboard_handler(monkeypatch, handoff)
+    assert handler._list_preview_reader_relay("")
+    assert handler._list_reader_relay("layer-view." + "1" * 32)
+    assert calls == [19081, 19081]
+
+
+def test_no_relay_to_a_crashed_reader_or_with_credentials_in_handoff(monkeypatch):
+    handler, calls = _dashboard_handler(
+        monkeypatch, {"ready": False, "handoff": False, "http_port": 19081})
+    assert not handler._list_preview_reader_relay("")
+    for name in ("X-CCC-Proxy-Secret", "Authorization"):
+        handler, calls = _dashboard_handler(
+            monkeypatch, {"ready": False, "handoff": True, "http_port": 19081}, {name: "x"})
+        assert not handler._list_preview_reader_relay("")
+        assert calls == []
+
+
+def test_all_preview_read_is_relayed_instead_of_built(monkeypatch):
+    import server
+
+    handler, calls = _dashboard_handler(monkeypatch, {"ready": True, "http_port": 19081})
+    handler.path = "/api/conversations/list?window=all&stale_ok=1&initial=1&preview_delta=1"
+    handler.client_address = ("127.0.0.1", 1)
+    built, diags = [], []
+    monkeypatch.setattr(server, "_archive_list_indexed_initial_encoded",
+                        lambda *args, **kwargs: built.append(1))
+    monkeypatch.setattr(server, "record_diag", lambda kind, ms, detail=None: diags.append((kind, detail)))
+    handler._do_GET()
+    assert calls == [19081]
+    assert built == []
+    assert [(k, d["status"], d["initial"]) for k, d in diags if k == "list_server"] == [
+        ("list_server", "relayed", True)]
+
+
+def test_own_preview_token_stays_on_the_dashboard(monkeypatch):
+    import server
+
+    handler, calls = _dashboard_handler(monkeypatch, {"ready": True, "http_port": 19081})
+    assert not handler._list_preview_reader_relay(server._ARCHIVE_DELTA_NONCE + ".history.ff")
+    assert calls == []
+
+
+def test_handoff_ends_when_the_first_reader_is_ready(monkeypatch, tmp_path):
+    from ccc_server import conv_reader
+
+    class Done(Exception):
+        pass
+
+    class Child:
+        pid, returncode = 1, 0
+
+        def poll(self):
+            return None
+
+        def wait(self):
+            seen.append(conv_reader.status())
+            raise Done
+
+    seen = []
+    sock = tmp_path / "reader.sock"
+    sock.touch()
+    monkeypatch.setattr(conv_reader, "_state", dict(conv_reader._state, handoff=True, ready=False))
+    monkeypatch.setattr(conv_reader, "socket_path", lambda: sock)
+    monkeypatch.setattr(conv_reader, "_spawn", lambda path: Child())
+    try:
+        conv_reader._supervise()
+    except Done:
+        pass
+    assert seen[0]["ready"] and not seen[0]["handoff"]

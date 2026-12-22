@@ -76,7 +76,11 @@ MAX_CONSECUTIVE_ERRORS = 3
 
 _lock = threading.Lock()
 _state = {"sock": None, "proc": None, "ready": False, "errors": 0,
-          "http_port": None}
+          "http_port": None,
+          # True from start() until this dashboard's first child is ready.
+          # After an exec restart the previous child still answers the shared
+          # direct port in that stretch (_watch_parent).
+          "handoff": False}
 _stats = {"served": 0, "declined": 0, "errors": 0}
 
 
@@ -133,6 +137,7 @@ def start(dashboard_port=None, acp_state=None):
     with _lock:
         _state["dashboard_port"] = dashboard_port
         _state["http_port"] = http_port(dashboard_port)
+        _state["handoff"] = True
     thread = threading.Thread(target=_supervise, name="conv-reader-supervisor",
                               daemon=True)
     thread.start()
@@ -223,7 +228,7 @@ def _supervise():
         while proc.poll() is None and time.monotonic() < deadline:
             if path.exists():
                 with _lock:
-                    _state["ready"] = True
+                    _state.update(ready=True, handoff=False)
                 print(f"  [conv-reader] pid {proc.pid} ready on {path}", flush=True)
                 break
             time.sleep(0.1)
@@ -355,6 +360,7 @@ def status():
         return {"enabled": enabled(), "ready": bool(_state["ready"]),
                 "pid": proc.pid if proc is not None else None,
                 "http_port": _state.get("http_port"),
+                "handoff": bool(_state["handoff"]),
                 **dict(_stats)}
 
 

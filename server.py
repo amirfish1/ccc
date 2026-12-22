@@ -42221,6 +42221,12 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 })
                 return
             if initial and window == "all" and stale_ok and not any(cache_options.values()):
+                if self._list_preview_reader_relay(since):
+                    record_diag("list_server", (time.perf_counter() - _lt0) * 1000.0, {
+                        "window": window, "initial": True, "status": "relayed", "since": "none",
+                        "cpu_ms": round((time.thread_time() - _lc0) * 1000.0, 1),
+                    })
+                    return
                 indexed_phases = {}
                 indexed_source = {}
                 indexed_cache = {}
@@ -43004,11 +43010,39 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
         # can be validated here without a cross-process restore or full body.
         if since in _ARCHIVE_HISTORY_STATE["views"]:
             return False
+        port = self._list_reader_port()
+        return bool(port) and list_reader.relay(
+            self, port, headers_s=list_reader.relay_headers_s(since))
+
+    def _list_reader_port(self):
+        """Loopback port of the reader answering list reads now, or None.
+
+        For the first seconds after a restart that is the previous
+        dashboard's reader: it keeps the shared port until the new one is
+        ready (CCC-1001). That one is not our child, so requests carrying
+        credentials wait for ours."""
         status = _conv_reader.status()
         port = status.get("http_port")
-        if not (status.get("ready") and type(port) is int and port != self.server.server_address[1]):
+        if type(port) is not int or port == self.server.server_address[1]:
+            return None
+        if status.get("ready"):
+            return port
+        if status.get("handoff") and not (self.headers.get("X-CCC-Proxy-Secret")
+                                          or self.headers.get("Authorization")):
+            return port
+        return None
+
+    def _list_preview_reader_relay(self, since):
+        """CCC-1001: answer an All preview read from the reader, which keeps
+        it prebuilt. Built here just after a restart it competed with every
+        start-up thread for the GIL: 17 s of wall time for 1.3 s of CPU.
+        A `since` read is ours (this process minted the token) or was
+        already offered to the reader by _list_reader_relay."""
+        from ccc_server import list_reader
+        if since or _conv_reader.is_child() or not list_reader.enabled():
             return False
-        return list_reader.relay(self, port, headers_s=list_reader.relay_headers_s(since))
+        port = self._list_reader_port()
+        return bool(port) and list_reader.relay(self, port)
 
     def _archive_page_reader_relay(self):
         """Keep full-corpus projection on the existing sidebar reader when present."""

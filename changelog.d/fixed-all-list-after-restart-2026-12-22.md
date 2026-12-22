@@ -1,0 +1,1 @@
+- After a dashboard restart, a sidebar read of All sessions that falls back to the dashboard is answered by the session reader instead of waiting up to 17 seconds for the dashboard to build the list.
