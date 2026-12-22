@@ -56,12 +56,15 @@ working on, include them in the session-state summary block.
 # reminder is already in the conversation, and repeating the footer there was
 # most of what such replies cost.
 UNCHANGED_FOOTER_CONTEXT = """CCC short footer: when a background task notification or a message from
-another session or service woke this turn, and what the user must do and the
-remaining plan are the same as in your last <session-state> footer, end with
+another session or service woke this turn or arrived during it, and what the
+user must do and the remaining plan are the same as in your last <session-state> footer, end with
 exactly this line instead of the full footer:
 <session-state>UNCHANGED</session-state>
 CCC keeps showing the earlier footer and its buttons. Do not restate the open
-question in prose either. Reworded text, new evidence, a new DID or INSIGHT, or
+question in prose either. If the message arrived while you were answering the
+user, keep answering the user and mention it only if it changes that answer.
+Otherwise reply to it in one or two short sentences, unless it needs more from
+the user. Reworded text, new evidence, a new DID or INSIGHT, or
 a small score change is not a change. If the user's next step or the plan did
 change, put UNCHANGED on the first line inside the tags, then only the changed
 lines: NEXT_STEP_USER with its NEXT_ACTION, or a full COMPLETION. Write the full

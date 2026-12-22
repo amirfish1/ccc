@@ -1,0 +1,1 @@
+Automated notices that arrive while an agent is still working on your question now collapse to one line, like notices that follow a finished report. Agents are also told to keep the short footer for them when nothing changed for you.

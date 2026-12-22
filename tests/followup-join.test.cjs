@@ -88,6 +88,24 @@ test('later updates fold and their reply joins the report above', async () => {
         // The owner's own message is never folded and starts a new report.
         render({ type: 'user_text', text: 'Owner follow up' }, say('Owner **answer**.'));
         out.owner = seen('Owner follow up') && !view.querySelector('.followup-line:last-child');
+        // A notice that lands while the owner's question is being worked on folds
+        // alone; the work around it and the answer stay (CCC-999).
+        const eve = n => peer('chat-activity', 'Announced from: chat-activity\n\n[Bot] FYI only. New activity ' + n + '.\nDo not reply in the chat.');
+        view.replaceChildren();
+        render(eve(0));
+        out.opening = [lines().length, seen('New activity 0')];
+        view.replaceChildren();
+        render({ type: 'user_text', text: 'Owner question' }, run('m1'), eve(1), eve(2), run('m2'));
+        out.midWorking = { lines: lines(), notice: seen('New activity 1'), activity: [...view.querySelectorAll('.activity-run')].at(-1).checkVisibility() };
+        render(eve(3), run('m3'), say('Here is the **answer**.'));
+        out.mid = { lines: lines(), notice: seen('New activity'), ask: seen('Owner question'), answer: seen('Here is the answer'),
+          activity: [...view.querySelectorAll('.activity-run')].filter(el => el.checkVisibility()).length };
+        if (mode !== 'verbose') {
+          const row = view.querySelector('.followup-line');
+          row.click();
+          out.midOpened = [seen('New activity 1'), seen('New activity 2'), seen('New activity 3')];
+          row.click();
+        }
         out.overflow = view.scrollWidth > view.clientWidth + 1;
         // An update whose report is on an earlier page joins it once loaded.
         view.replaceChildren();
@@ -105,8 +123,11 @@ test('later updates fold and their reply joins the report above', async () => {
       assert.equal(got.overflow, false, label);
       assert.equal(got.question, true, label);
       assert.equal(got.owner, true, label);
+      assert.deepEqual(got.opening, [0, true], label);
+      assert.ok(got.mid.ask && got.mid.answer, label);
       assert.ok(got.done.report && got.done.reply && got.chain.previous && got.chain.reply, label);
       if (verbose) {
+        assert.deepEqual([got.mid.lines, got.mid.notice], [[], true], label);
         assert.deepEqual([got.done.lines, got.done.notice, got.done.note, got.paged], [[], true, true, [0, 0]], label);
         continue;
       }
@@ -117,6 +138,11 @@ test('later updates fold and their reply joins the report above', async () => {
       assert.deepEqual(got.opened, { notice: true, reply: true, expanded: 'true' }, label);
       assert.equal(got.closedAgain, false, label);
       assert.deepEqual(got.chain.lines.slice(1), ['other-session: First ping (+1 more)2 actions'], label);
+      const bot = n => 'chat-activity: [Bot] FYI only. New activity ' + n + '.';
+      assert.deepEqual(got.midWorking, { lines: [bot(1) + ' (+1 more)'], notice: false, activity: true }, label);
+      assert.deepEqual([got.mid.lines, got.mid.notice], [[bot(1) + ' (+1 more)', bot(3)], false], label);
+      assert.equal(got.mid.activity, 3, label);
+      assert.deepEqual(got.midOpened, [true, true, false], label);
       assert.deepEqual(got.paged, [0, 1], label);
     }
   } finally { await browser.close(); }

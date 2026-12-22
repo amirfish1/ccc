@@ -2150,7 +2150,9 @@
   // A finished report stays the thing to read. When something other than the
   // owner (a WatchTower notice, another session, a background task) wakes the
   // agent afterwards, the notice and the work behind it fold into one line and
-  // the new reply joins the report above it (CCC-984). Rows stay in place for
+  // the new reply joins the report above it (CCC-984). A notice that lands while
+  // the agent is still working folds alone: the work and reply after it answer
+  // the earlier message, so they stay (CCC-999). Rows stay in place for
   // reconciliation and paging; only classes and the line itself change.
   const FOLLOWUP_CHROME = '.line-num, .msg-ts, .actor-chip, .event-model-meta, .event-token-chips, .assistant-message-actions, .tapback-bar, .kimi-marker';
   const FOLLOWUP_ACTIVITY = '.tool-call-group, .tool-call, .kimi-tool-group, .kimi-tool, .event.tool_use, .event.tool_result';
@@ -2161,9 +2163,12 @@
     const message = row.querySelector('.user-msg');
     const summary = row.querySelector('.tn-summary')?.textContent.trim();
     const raw = summary || message?.getAttribute('data-raw-text') || message?.textContent || '';
-    const first = raw.split('\n').map(part => part.trim()).find(Boolean) || 'Update';
+    const parts = raw.split('\n').map(part => part.trim()).filter(Boolean);
+    // The delivery header only repeats the sender's name.
+    const announced = parts.length > 1 && /^Announced from: (.+)$/.exec(parts[0]);
+    const first = parts[announced ? 1 : 0] || 'Update';
     const notice = first.replace(/^\[watchtower\]\s*/i, '').replace(/^([A-Z][A-Z0-9_-]*-\d+):[a-z0-9-]+/, '$1');
-    const sender = summary || notice !== first ? '' : row.querySelector('.peer-sender-name')?.textContent.trim();
+    const sender = summary || notice !== first ? '' : row.querySelector('.peer-sender-name')?.textContent.trim() || announced?.[1];
     return (sender ? sender + ': ' : '') + notice + (prompts.length > 1 ? ' (+' + (prompts.length - 1) + ' more)' : '');
   }
 
@@ -2202,15 +2207,29 @@
 
     let report = null;   // reply the next update joins
     let group = null;    // updates still waiting for their reply
+    let midTurn = null;  // updates that landed before any reply to join
+    let started = false; // something came before, so this is not the opening task
     for (const { prompt, outside, units, acked } of turns) {
       let lastTool = -1;
       units.forEach((unit, i) => { if (unit.kind === 'tool') lastTool = i; });
       const reply = units.slice(lastTool + 1).filter(unit => unit.kind === 'text' && !unit.el.matches('.activity-run-source'));
       if (!outside || !(report || group)) {
+        if (outside && started) {
+          if (!midTurn) midTurn = { prompts: [], units: [] };
+          midTurn.prompts.push(prompt);
+          const open = _placeFollowUpLine(midTurn, staleLines, false);
+          for (const el of midTurn.prompts) {
+            mark(el, 'followup-folded');
+            el.classList.toggle('followup-open', open);
+          }
+        }
+        if (!outside || units.length) midTurn = null;
+        started = started || !!prompt || units.length > 0;
         report = reply.length ? reply[reply.length - 1] : null;
         group = null;
         continue;
       }
+      midTurn = null;
       if (!group) group = { report, prompts: [], units: [] };
       const answered = reply.length > 0 || !!acked;
       group.prompts.push(prompt);
@@ -2265,6 +2284,7 @@
       });
     }
     staleLines.delete(line);
+    line.classList.toggle('followup-line-alone', !group.report);
     if (line.nextElementSibling !== first) first.before(line);
     const calls = !answered ? 0 : group.units.filter(unit => unit.kind === 'tool')
       .reduce((n, { el }) => n + (el.matches('.tool-call, .kimi-tool') ? 1 : el.querySelectorAll('.tool-call, .kimi-tool').length), 0);

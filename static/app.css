@@ -34233,6 +34233,8 @@ body:not([data-conv-view="verbose"]) .conversations-view .followup-line {
   margin: 0; padding: 6px 14px; border: 0; background: transparent;
   color: var(--text-muted); font: 400 12px/1.5 system-ui, sans-serif; text-align: start; cursor: pointer;
 }
+/* A notice that lands mid-turn has no card to join: plain, like Working. */
+body:not([data-conv-view="verbose"]) .conversations-view .followup-line.followup-line-alone { padding: 2px 10px; }
 .followup-line::before { content: '\25B8'; flex: none; }
 .followup-line[aria-expanded="true"]::before { content: '\25BE'; }
 .followup-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -34246,8 +34248,8 @@ body:not([data-conv-view="verbose"]):not(#cc-followup) .conversations-view .assi
   margin-bottom: 0 !important; border-end-end-radius: 0 !important; box-shadow: none !important;
 }
 /* Themes and Compact that draw replies as cards carry the card through. */
-body.conv-compact:not(#cc-followup) .conversations-view .followup-line,
-body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-line,
+body.conv-compact:not(#cc-followup) .conversations-view .followup-line:not(.followup-line-alone),
+body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-line:not(.followup-line-alone),
 body.conv-compact:not(#cc-followup) .conversations-view .followup-report + .kimi-answer-meta,
 body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-report + .kimi-answer-meta,
 body:not([data-conv-view="verbose"]):not(#cc-followup) .conv-pane[data-conv-bg="stitch"] .conversations-view .followup-report ~ :is(.event-token-chips, .event-model-meta),

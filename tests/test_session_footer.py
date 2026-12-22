@@ -78,11 +78,15 @@ def _context(prompt, tmp_path):
     "[sender: wt:notify (service) · msg 1]\n[watchtower] X-1 closed",
     'Another Claude session sent a message:\n<cross-session-message from-name="a">\n'
     "[sender: a (session) · msg 1]\nhi",
+    '<cross-session-message from-name="chat-activity">\n[sender: chat-activity (session) · msg 1]\n'
+    "Announced from: chat-activity\n\n[Bot] FYI only.",
 ])
 def test_hook_asks_automated_turns_for_the_short_footer(prompt, tmp_path):
     text = _context(prompt, tmp_path)
     assert "<session-state>UNCHANGED</session-state>" in text
     assert "reply-chip reminder" not in text
+    # Notices also land while the owner's own question is being answered (CCC-999).
+    assert "arrived during it" in text and "keep answering the user" in text
 
 
 @pytest.mark.parametrize("prompt", [
