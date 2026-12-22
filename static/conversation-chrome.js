@@ -1854,6 +1854,10 @@
         el.classList.toggle('in-other-pane', !isActive && otherIds.has(el.dataset.id));
         el.classList.remove('mobile-tapped');
       });
+      sharedState.$convList.querySelectorAll('.client-session').forEach(el => {
+        const sid = el.dataset.clientSession;
+        el.classList.toggle('is-selected', sid === convId || otherIds.has(sid));
+      });
     }
     if (sharedState.$kanbanBoard) {
       sharedState.$kanbanBoard.querySelectorAll('.kanban-card').forEach(el => {

@@ -42,7 +42,7 @@ for (const width of [1440, 390]) {
         const selectedListIds=new Set(); const isMobile=()=>${width < 600};
         const shouldUseTouchRowMode=()=>${width < 600}; const trackedTableOpen=()=>false;
         const paneByPaneId=()=>null; const activePaneId=()=>'';
-        const clearSelectedConversationRows=()=>{};
+        const clearSelectedConversationRows=()=>{}; const openClientRow=()=>false;
         const details=[{id:'agent-one',convId:'parent:agent-one',name:'Inspect <layout>',isTaskSubagent:true},
           {id:'agent-two',convId:'parent:agent-two',name:'Check behavior',isTaskSubagent:true}];
         let _orchFamily={root:'parent',lanes:details.map(l=>l.convId),details};

@@ -27,7 +27,7 @@ test('touching the row report icon or target edge opens its editor without openi
       const $convList=document.querySelector('#convList');
       const selectedListIds=new Set(); const isMobile=()=>true; const shouldUseTouchRowMode=()=>true;
       const trackedTableOpen=()=>false; const paneByPaneId=()=>null; const activePaneId=()=>'';
-      const clearSelectedConversationRows=()=>{};
+      const clearSelectedConversationRows=()=>{}; const openClientRow=()=>false;
       window.opened=[]; window.sent=[];
       const selectConversation=id=>opened.push(id);
       const _rowDecisionReportPending=new Map(); const _rowDecisionReportSending=new Set(); let _rowDecisionReportEditor=null;

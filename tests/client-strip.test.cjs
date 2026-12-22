@@ -124,7 +124,7 @@ test('each draft says who wrote it and when it reached the inbox', () => {
 });
 
 const sessions = n => Array.from({ length: n }, (_, i) => ({ session_id: 'w' + i, title: 'Task ' + i, engine: 'claude', modified: 100 - i }));
-const view = { icon: () => '', time: () => '1h', working: sid => sid === 'w1', selected: 'w2' };
+const view = { icon: () => '', time: () => '1h', working: sid => sid === 'w1', shown: sid => sid === 'w2', chat: 'a1' };
 
 async function loadWithSessions(answer) {
   const ctx = { document: { hidden: false }, fetch: async () => ({ ok: true, json: async () => answer }) };
@@ -158,7 +158,7 @@ test('a client shows three sessions until expanded, and titles are escaped', asy
   assert.doesNotMatch(s.relatedHtml('few', view), /data-client-more/);
 
   const click = (key, value, repaint) => s.relatedClick({ stopPropagation() {}, target: {
-    closest: sel => sel === '[data-' + key + ']' ? { dataset: value } : null } }, repaint);
+    closest: sel => sel === '[data-' + key + ']' ? { dataset: value, closest: () => ({ dataset: { clientChat: 'a1' } }) } : null } }, repaint);
   let painted = 0, opened = '';
   ctx.cccOpenSession = sid => { opened = sid; };
   click('client-more', { clientMore: 'demo' }, () => painted++);
@@ -167,6 +167,9 @@ test('a client shows three sessions until expanded, and titles are escaped', asy
   assert.match(html, /aria-expanded="true">Show fewer · latest 5 of 40</);
   click('client-session', { clientSession: 'w3' }, () => painted++);
   assert.deepEqual([opened, painted], ['w3', 1]);
+  ctx.cccOpenClientSession = (chat, sid) => { opened = chat + '+' + sid; return true; };
+  click('client-session', { clientSession: 'w1' });
+  assert.equal(opened, 'a1+w1');
 });
 
 test('a failed coding-sessions request retries without waiting for a repaint', async () => {
@@ -181,4 +184,110 @@ test('a failed coding-sessions request retries without waiting for a repaint', a
   await new Promise(done => ctx.CCCClientStrip.loadRelated(done));
   assert.deepEqual([waits, repaints], [[5000], 0]);
   assert.equal(answers.length, 0);
+});
+
+// Two clients; the fake dashboard has one pane showing an unrelated session.
+async function pairSetup({ fits = true, railOpen = false } = {}) {
+  const heard = {}, store = {};
+  const related = { chats: { a1: 'demo', a2: 'demo', b1: 'other', c1: 'none' }, clients: {
+    demo: { total: 2, sessions: sessions(2) }, other: { total: 1, sessions: [{ session_id: 'x0' }] } } };
+  const ctx = { document: { hidden: false }, localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
+    addEventListener: (name, fn) => { heard[name] = fn; },
+    fetch: async () => ({ ok: true, json: async () => related }) };
+  ctx.window = ctx;
+  vm.runInNewContext(code.replace(/\}\)\(window\);\s*$/, '})(this);'), ctx);
+  const ui = { panes: [{ id: 'p1', conversationId: 'plain' }], active: 'p1', trashed: [], rail: railOpen, selects: [] };
+  const select = async (id, pane) => {
+    ui.selects.push(id);
+    ui.panes.find(p => p.id === pane).conversationId = id;
+    ui.active = pane;
+    heard['ccc:conversation-selected']({ detail: { threadId: id } });
+    await null;
+  };
+  const pair = ctx.CCCClientStrip.pairing({
+    panes: () => ui.panes, active: () => ui.panes.find(p => p.id === ui.active).conversationId,
+    fits: () => fits, isClient: id => /^[abc]\d$/.test(id), trashed: id => ui.trashed.includes(id),
+    select, focus: id => { ui.active = id; }, sideBySide() {}, repaint() {},
+    openBeside: sid => { ui.rail = false; ui.panes.push({ id: 'p2', conversationId: '' }); return select(sid, 'p2'); },
+    close: id => { ui.panes = ui.panes.filter(p => p.id !== id); ui.active = 'p1'; },
+    railOpen: () => ui.rail, openRail: () => { ui.rail = true; },
+  });
+  const settle = () => new Promise(done => setTimeout(done, 5));
+  const shown = () => ui.panes.map(p => p.conversationId).join('|') + ' @' + ui.active;
+  return { ui, pair, related, settle, shown, select, open: async id => { const taken = pair.open(id); await settle(); return taken; } };
+}
+
+test('a client row opens its chat beside the coding session shown last', async () => {
+  const t = await pairSetup();
+  assert.equal(await t.open('a1'), true);
+  assert.equal(t.shown(), 'a1|w0 @p1', 'the newest session until one was shown');
+  assert.equal(t.pair.openSession('a1', 'w1'), true);
+  await t.settle();
+  assert.equal(t.shown(), 'a1|w1 @p2', 'a picked session opens on the right');
+  await t.open('b1');
+  assert.equal(t.shown(), 'b1|x0 @p1');
+  await t.open('a2');
+  assert.equal(t.shown(), 'a2|w1 @p1', 'every chat of the client brings back the last one');
+  t.pair.openSession('a1', 'w0');
+  await t.settle();
+  assert.equal(t.shown(), 'a2|w0 @p2', 'the open chat of the same client stays');
+  t.ui.selects.length = 0;
+  await t.open('a2');
+  assert.deepEqual([t.shown(), t.ui.selects], ['a2|w0 @p1', []], 'a complete pair reloads nothing');
+  t.ui.trashed.push('w0');
+  await t.open('b1');
+  await t.open('a1');
+  assert.equal(t.shown(), 'a1|w0 @p1', 'the listed newest is used when the last one is trashed');
+});
+
+test('a session opened before the client list loaded counts as shown', async () => {
+  const t = await pairSetup();
+  await t.select('w1', 'p1');
+  await t.open('a1');
+  assert.equal(t.shown(), 'a1|w1 @p1');
+});
+
+test('a session two clients share does not replace the other client\'s last one', async () => {
+  const t = await pairSetup();
+  t.related.clients.other.sessions.unshift({ session_id: 'w0' });
+  await t.open('a1');
+  t.pair.openSession('a1', 'w1');
+  await t.settle();
+  await t.open('b1');
+  assert.equal(t.shown(), 'b1|w0 @p1');
+  await t.open('a1');
+  assert.equal(t.shown(), 'a1|w1 @p1');
+});
+
+test('leaving the client goes back to one pane and restores the side rail', async () => {
+  const t = await pairSetup({ railOpen: true });
+  await t.open('a1');
+  assert.equal(t.ui.rail, false);
+  assert.equal(t.pair.incomplete('a1'), false);
+  assert.equal(await t.open('plain'), false, 'an ordinary row opens the usual way');
+  assert.deepEqual([t.ui.panes.length, t.ui.rail], [1, true]);
+  await t.select('a1', 'p1');
+  assert.equal(t.pair.incomplete('a1'), true);
+  await t.open('a1');
+  await t.open('c1');
+  assert.equal(t.shown(), 'c1 @p1', 'a client without sessions keeps no stale neighbour');
+  assert.equal(t.pair.incomplete('c1'), false);
+});
+
+test('a split the user arranged is left alone, and narrow screens stay single', async () => {
+  const t = await pairSetup();
+  t.ui.panes.push({ id: 'p2', conversationId: 'mine' });
+  await t.open('plain');
+  assert.equal(t.ui.panes.length, 2);
+  const phone = await pairSetup({ fits: false });
+  assert.equal(await phone.open('a1'), false);
+  assert.equal(phone.pair.openSession('a1', 'w0'), false);
+  assert.equal(phone.ui.panes.length, 1);
+});
+
+test('the later of two quick client clicks wins', async () => {
+  const t = await pairSetup();
+  t.pair.open('a1');
+  await t.open('b1');
+  assert.equal(t.shown(), 'b1|x0 @p1');
 });

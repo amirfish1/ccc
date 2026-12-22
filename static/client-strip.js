@@ -297,19 +297,20 @@
   // can have several chats, so its sessions show once, under the newest one.
   const SHOWN = 3, RETRY = 5000;
   const openClients = new Set();
-  let related = null, relatedAt = 0, relatedBusy = false;
+  let related = null, relatedAt = 0, relatedBusy = false, relatedLoad = null;
 
   // Refreshes in the background; repaint runs only when the answer changed.
   function loadRelated(repaint) {
     if (relatedBusy || document.hidden || Date.now() - relatedAt < TTL) return;
     relatedBusy = true;
-    fetch('/api/client-sessions', { cache: 'no-store' })
+    relatedLoad = fetch('/api/client-sessions', { cache: 'no-store', cccPriority: 'user' })
       .then(res => res.ok ? res.json() : null)
       .then(next => {
         if (!next) throw new Error('client sessions unavailable');
         const changed = JSON.stringify(next) !== JSON.stringify(related);
         related = next;
         relatedAt = Date.now();
+        openedEarly.splice(0).forEach(rememberShown);
         if (changed) repaint();
       })
       // Nothing else may repaint the list for a while, so a miss retries itself.
@@ -332,15 +333,15 @@
     return new Map([...newest].map(([client, best]) => [best.sid, client]));
   }
 
-  // view: { icon(engine), time(seconds), working(session id), selected }
+  // view: { chat, icon(engine), time(seconds), working(session id), shown(session id) }
   function relatedHtml(client, view) {
     const entry = related && related.clients[client];
     if (!entry) return '';
     const open = openClients.has(client), rest = entry.sessions.length > SHOWN;
-    return '<div class="client-sessions" role="group" aria-label="Coding sessions">'
+    return '<div class="client-sessions" role="group" aria-label="Coding sessions" data-client-chat="' + esc(view.chat) + '">'
       + (open ? entry.sessions : entry.sessions.slice(0, SHOWN)).map(s =>
         '<button type="button" class="client-session' + (view.working(s.session_id) ? ' is-working' : '')
-        + (s.session_id === view.selected ? ' is-selected' : '') + '" data-client-session="' + esc(s.session_id)
+        + (view.shown(s.session_id) ? ' is-selected' : '') + '" data-client-session="' + esc(s.session_id)
         + '" title="' + esc(s.title) + '"><span class="client-session-icon" aria-hidden="true">' + view.icon(s.engine)
         + '</span><span class="client-session-title" dir="auto">' + esc(s.title) + '</span><span class="client-session-time">'
         + esc(view.time(s.modified)) + '</span></button>').join('')
@@ -355,10 +356,99 @@
     const more = !session && event.target.closest('[data-client-more]');
     if (!session && !more) return;
     event.stopPropagation();
-    if (session) return root.cccOpenSession(session.dataset.clientSession);
+    if (session) {
+      const chat = session.closest('[data-client-chat]')?.dataset.clientChat, sid = session.dataset.clientSession;
+      if (!root.cccOpenClientSession?.(chat, sid)) root.cccOpenSession(sid);
+      return;
+    }
     const client = more.dataset.clientMore;
     if (!openClients.delete(client)) openClients.add(client);
     repaint();
+  }
+
+  // A client's chat opens with one of its coding sessions beside it: the one
+  // shown last, else the newest (CCC-992).
+  const SHOWN_KEY = 'ccc-client-shown-sessions';
+  const openedEarly = []; // opened before the client list was loaded
+  function shownLast() {
+    try { return JSON.parse(root.localStorage.getItem(SHOWN_KEY)) || {}; } catch (_) { return {}; }
+  }
+  function setShown(client, sid) {
+    const shown = shownLast();
+    if (!client || shown[client] === sid) return;
+    shown[client] = sid;
+    try { root.localStorage.setItem(SHOWN_KEY, JSON.stringify(shown)); } catch (_) {}
+  }
+  // Opened from anywhere. A session two clients share says nothing about which
+  // client it was opened for; the pair view records that itself.
+  function rememberShown(sid) {
+    if (!related) { openedEarly.push(sid); return; }
+    const owners = Object.keys(related.clients).filter(c => related.clients[c].sessions.some(s => s.session_id === sid));
+    if (owners.length === 1) setShown(owners[0], sid);
+  }
+  root.addEventListener?.('ccc:conversation-selected', e => { if (e.detail?.threadId) rememberShown(String(e.detail.threadId)); });
+
+  const sessionsOf = chat => related?.clients[related.chats[chat]]?.sessions || [];
+
+  // host: the dashboard's panes. See clientPairing in app.js.
+  function pairing(host) {
+    let run = 0, railWasOpen = false;
+    const paired = () => {
+      const [left, right] = host.panes();
+      return !!right && host.isClient(left.conversationId) && Object.values(shownLast()).includes(right.conversationId);
+    };
+    function end() {
+      if (!paired()) return;
+      host.close(host.panes()[1].id);
+      if (railWasOpen) host.openRail();
+      railWasOpen = false;
+    }
+    async function sessionFor(chat) {
+      if (!related) { loadRelated(host.repaint); await relatedLoad; }
+      const sessions = sessionsOf(chat), last = sessions.length && shownLast()[related.chats[chat]];
+      return last && !host.trashed(last) ? last : sessions[0]?.session_id || '';
+    }
+    async function show(chat, picked) {
+      const mine = ++run, left = host.panes()[0];
+      // A later click wins over one still loading.
+      const current = () => mine === run && host.panes()[0].conversationId === chat;
+      if (left.conversationId === chat) host.focus(left.id);
+      else await host.select(chat, left.id);
+      if (!current()) return;
+      const sid = picked || await sessionFor(chat);
+      if (!current()) return;
+      if (!sid) { end(); return; }
+      setShown(related?.chats[chat], sid);
+      const right = host.panes()[1];
+      if (!right) {
+        railWasOpen = host.railOpen();
+        await host.openBeside(sid);
+      } else {
+        host.sideBySide();
+        if (right.conversationId !== sid) await host.select(sid, right.id);
+      }
+      if (current()) host.focus(host.panes()[picked ? 1 : 0]?.id);
+    }
+    return {
+      // Row click. False: not a client (or no room for two), open it as usual.
+      open(id) {
+        if (host.isClient(id) && host.fits()) { show(id); return true; }
+        run++;
+        if (host.active() !== id) end();
+        return false;
+      },
+      // Coding session picked under a client; another open chat of the same client stays.
+      openSession(chat, sid) {
+        if (!chat || !host.fits()) return false;
+        const open = host.panes()[0].conversationId;
+        const owner = related?.chats[chat];
+        show(owner && related.chats[open] === owner ? open : chat, sid);
+        return true;
+      },
+      // The open chat has a session to show but nothing beside it.
+      incomplete: id => host.isClient(id) && host.fits() && sessionsOf(id).length > 0
+        && !(paired() && host.panes()[0].conversationId === id),
+    };
   }
 
   let routed = false;
@@ -379,5 +469,5 @@
     if (row && document.querySelector('dialog.client-panel[open]')) root.cccOpenSession(row.session_id);
   }
 
-  root.CCCClientStrip = Object.freeze({ render, route, openPanel, loadRelated, relatedLeads, relatedHtml, relatedClick, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
+  root.CCCClientStrip = Object.freeze({ render, route, openPanel, loadRelated, relatedLeads, relatedHtml, relatedClick, pairing, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
 })(window);

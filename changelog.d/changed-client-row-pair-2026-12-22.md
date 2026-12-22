@@ -1,0 +1,1 @@
+- Clicking a client in the Clients tab opens two panes: the client's chat on the left and one of its coding sessions on the right, the one you looked at last or else the newest. Clicking a coding session under a client opens it beside that chat. Clicking any other session goes back to one pane. Phones keep a single view.

@@ -3207,13 +3207,21 @@
   window.cccOpenSession = function (sid) {
     try {
       if (!sid) return;
-      if (document.body && document.body.matches('.ccc-mobile-app-open, .ccc-core-app-open')) {
-        try { window.__cccLeaveAppAt = performance.now(); } catch (_) {}
-        if (typeof window.cccOpenApp === 'function') window.cccOpenApp('sessions');
-        else if (typeof window.cccSwitchCoreApp === 'function') window.cccSwitchCoreApp('sessions', { force: true });
-      }
+      leaveAppForSession();
       selectConversation(sid);
     } catch (_) {}
+  };
+  function leaveAppForSession() {
+    if (document.body && document.body.matches('.ccc-mobile-app-open, .ccc-core-app-open')) {
+      try { window.__cccLeaveAppAt = performance.now(); } catch (_) {}
+      if (typeof window.cccOpenApp === 'function') window.cccOpenApp('sessions');
+      else if (typeof window.cccSwitchCoreApp === 'function') window.cccSwitchCoreApp('sessions', { force: true });
+    }
+  }
+  // A coding session listed under a client opens beside that client's chat.
+  window.cccOpenClientSession = (chat, sid) => {
+    leaveAppForSession();
+    return !!clientPairing()?.openSession(chat, sid);
   };
   // Resolve notice details independently, using sidebar presentation rules.
   window.cccFleetSessionInfo = function (sid, resolved) {
@@ -19819,6 +19827,7 @@
     // On a phone the pane can hold that row behind the list (boot restore
     // loads it without sliding over), so the tap still brings the chat up.
     if (paneByPaneId(activePaneId())?.conversationId === el.dataset.id) {
+      openClientRow(el.dataset.id);
       mobileShowForCurrentMode();
       return true;
     }
@@ -19829,7 +19838,7 @@
       $convList.querySelectorAll('.conv-item.mobile-tapped').forEach(n => n.classList.remove('mobile-tapped'));
       el.classList.add('mobile-tapped');
     }
-    selectConversation(el.dataset.id);
+    if (!openClientRow(el.dataset.id)) selectConversation(el.dataset.id);
     if (opts && opts.source === 'pointer') {
       _lastMobileRowOpenId = el.dataset.id;
       _lastMobileRowOpenAt = Date.now();
@@ -24133,7 +24142,8 @@
       }
       const lead = _clientLeads.get(c.session_id || c.id);
       return lead ? strip.relatedHtml(lead, {
-        icon: getEngineSvg, time: relativeTime, selected: currentConversation,
+        chat: c.session_id || c.id, icon: getEngineSvg, time: relativeTime,
+        shown: sid => splitState.panes.some(p => p.conversationId === sid),
         working: sid => { const row = _sidebarLanes.byId.get(sid); return !!row && sidebarSessionWorking(row, _applyLiveOverlayToRow(row)); },
       }) : '';
     };
@@ -30998,8 +31008,8 @@
         // never hijack it for inline rename (the "two taps to get into a session"
         // bug). Rename on touch is the long-press above. Desktop keeps
         // click-the-active-title to rename.
-        if (!alreadyActive || isTouchPrimary()) {
-          selectConversation(item.dataset.id);
+        if (!alreadyActive || isTouchPrimary() || clientPairing()?.incomplete(item.dataset.id)) {
+          if (!openClientRow(item.dataset.id)) selectConversation(item.dataset.id);
           return;
         }
         startInlineRename(item);
@@ -32864,6 +32874,35 @@
     await openConversationInPane(besideId, null, 'vertical');
     setActivePaneById('p1');
   }
+
+  // CCC-992: a client row opens as two panes, the chat on the left and one of
+  // the client's coding sessions on the right. client-strip.js picks which.
+  let _clientPairing = null;
+  function clientPairing() {
+    const row = id => archiveData.find(r => (r.id || r.session_id) === id) || rowForConversationId(id);
+    return _clientPairing || (_clientPairing = window.CCCClientStrip?.pairing?.({
+      panes: () => splitState.panes,
+      active: () => currentConversation,
+      // Same width limit as handleViewportResize.
+      fits: () => !isMobile() && window.innerWidth >= 900,
+      isClient: id => { const r = row(id); return !!r && (r.source === 'eve' || r.engine === 'eve'); },
+      trashed: id => !!row(id)?.trashed,
+      select: selectConversation,
+      focus: setActivePaneById,
+      openBeside: sid => openConversationInPane(sid, null, 'vertical'),
+      sideBySide: () => {
+        if (splitState.orientation === 'vertical') return;
+        splitState.orientation = 'vertical';
+        renderSplitLayout();
+        saveSplitState();
+      },
+      close: closePane,
+      railOpen: () => document.body.classList.contains('status-pos-right') && !document.body.classList.contains('status-rail-collapsed'),
+      openRail: () => document.getElementById('statusRailRestoreBtn')?.click(),
+      repaint: () => renderArchiveList(document.getElementById('convSearch')?.value || '', { force: true }),
+    }) || null);
+  }
+  function openClientRow(id) { return !!clientPairing()?.open(id); }
 
   async function moveMainConversationToSplitAndAdvance() {
     const isNewSession = currentConversation === '__new__';

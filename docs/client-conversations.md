@@ -66,6 +66,10 @@ neither. To include work done in another folder, list it by queue:
 {"session_folders": {"EXAMPLE": ["~/projects/example-site"]}}
 ```
 
+On a screen wide enough for two panes, clicking a client opens its chat on the
+left and one of these sessions on the right: the one shown last in this
+browser, else the newest. Clicking a listed session puts it on the right.
+
 ## Cost
 
 Each source file is parsed only when its modification time or size changes;
