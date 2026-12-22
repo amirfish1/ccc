@@ -2749,6 +2749,10 @@ def _auto_titled_session_ids():
 
 
 def _auto_title_enabled():
+    # A throwaway test server sees the owner's real sessions; titling them there
+    # spends quota on names nobody keeps (CCC-989). Manual titling still works.
+    if os.environ.get("CCC_EPHEMERAL"):
+        return False
     return os.environ.get("CCC_AUTO_TITLE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 

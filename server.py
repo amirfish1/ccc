@@ -4777,6 +4777,30 @@ _SPAWN_IDLE_TTL_HOURS_DEFAULT = 1.0
 # project conversation store. Pinning cwd here makes those JSONLs easy to avoid
 # in repo-specific scans and easy to garbage-collect on demand.
 _SCRATCH_DIR = COMMAND_CENTER_STATE_DIR / "scratch"
+# Dropped into that folder at boot so any other CCC on the machine (custom
+# CCC_STATE_DIR, test server) can tell its helper calls from real sessions.
+# A user's own folder named "scratch" has no marker and stays visible.
+_SCRATCH_MARKER_NAME = ".ccc-scratch"
+
+
+def _prepare_scratch_dir():
+    """Create and mark the helper cwd. Best-effort: helpers still work without it."""
+    try:
+        _SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
+        (_SCRATCH_DIR / _SCRATCH_MARKER_NAME).touch()
+    except OSError:
+        pass
+
+
+def _is_ccc_scratch_cwd(cwd):
+    """True when `cwd` is the helper folder of this or any other CCC install."""
+    if not cwd:
+        return False
+    if _path_is_within(cwd, _SCRATCH_DIR) or "command-center/scratch" in cwd:
+        return True
+    return os.path.exists(os.path.join(cwd, _SCRATCH_MARKER_NAME))
+
+
 FLOW_STATE_DIR = COMMAND_CENTER_STATE_DIR / "flow"
 FLOW_INDEX_FILE = FLOW_STATE_DIR / "index.json"
 _FLOW_INDEX_LOCK = threading.Lock()
@@ -15922,7 +15946,7 @@ def _live_registry_conversation_row(
     if not sid:
         return None
     cwd = str((meta or {}).get("cwd") or "").strip()
-    if cwd and (_path_is_within(cwd, _SCRATCH_DIR) or "command-center/scratch" in cwd):
+    if _is_ccc_scratch_cwd(cwd):
         return None
     spawn_entry = _spawn_registry_entry_for_session(sid, engine="claude") or {}
     if (
@@ -56487,13 +56511,7 @@ def main():
         _INTERRUPT_EVENTS_ENABLED = True
     _load_cwd_relocation_cache()
     _load_session_cwd_overrides()
-    try:
-        _SCRATCH_DIR.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        # Best-effort — if we can't make the dir, the `claude -p` callers
-        # below will still work; their throwaways will just land in the
-        # parent dir's slug, same as before this fix.
-        pass
+    _prepare_scratch_dir()
     _gc_scratch_jsonls()
     _sweep_stale_archive_refresh_results()
     _boot_mark("state-caches")
