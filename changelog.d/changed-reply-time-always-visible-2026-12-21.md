@@ -1,1 +1,0 @@
-- Reply times in conversations stay visible in compact view instead of appearing only on hover.

@@ -1,1 +1,0 @@
-- The first sidebar list after a dashboard restart no longer stalls for seconds while the server is busy: it skips old Devin replay logs it would discard anyway, and reads the topic-continuation inputs in one database row instead of about 1,200.

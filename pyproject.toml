@@ -1,6 +1,6 @@
 [project]
 name = "claude-command-center"
-version = "7.8.0"
+version = "7.9.0"
 description = "The fastest way to ship with Claude Code, Codex, Cursor, OpenCode, Gemini CLI, Antigravity & more: next-step chips at the end of every turn, live web/app/file previews, and desktop or phone control — plus on-call agents that fix queued bugs and message you only for real decisions."
 readme = "README.md"
 requires-python = ">=3.9"

@@ -1,1 +1,0 @@
-- A finished task list above the composer now goes away when you send the session a new message, instead of staying there after the conversation has moved on. New tasks then start a fresh list.

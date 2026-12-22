@@ -1,1 +1,0 @@
-- **Open Eve chats stay current.** When an export adds or changes a message above the latest one, the open conversation now reloads by itself instead of missing the message until a page refresh.

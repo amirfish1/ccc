@@ -1,1 +1,0 @@
-- The phone Workers list no longer jumps back to the top a few seconds after you scroll it on iPhone. The ticket list now keeps your place when it refreshes.
