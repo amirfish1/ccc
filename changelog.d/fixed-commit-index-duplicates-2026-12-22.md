@@ -1,0 +1,1 @@
+- The commit index behind `ccc shipped` stores each commit once, however many clones and worktrees of the repo you have, and a new commit no longer rewrites a checkout's whole history. On a machine with many worktrees the file shrinks from gigabytes to well under 200 MB, and shipped commits are no longer missed because copies of other commits crowded them out.

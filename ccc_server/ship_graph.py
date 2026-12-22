@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -630,25 +631,21 @@ def _init_db(conn: sqlite3.Connection) -> None:
             origin_retry_at REAL DEFAULT 0
         );
 
-        CREATE TABLE IF NOT EXISTS commits (
-            commit_id TEXT PRIMARY KEY,
-            repo TEXT,
-            hash TEXT,
+        -- One row per distinct commit, however many checkouts contain it
+        -- (CCC-1006). repos.commit_marks says which checkouts do.
+        CREATE TABLE IF NOT EXISTS commit_index (
+            id INTEGER PRIMARY KEY,
+            hash TEXT UNIQUE,
             short_hash TEXT,
             ts REAL,
             subject TEXT,
             body TEXT,
             files TEXT
         );
-        CREATE INDEX IF NOT EXISTS idx_commits_hash ON commits(hash);
-        CREATE INDEX IF NOT EXISTS idx_commits_short ON commits(short_hash);
-        CREATE INDEX IF NOT EXISTS idx_commits_repo ON commits(repo);
+        CREATE INDEX IF NOT EXISTS idx_commit_index_ts ON commit_index(ts);
 
-        CREATE VIRTUAL TABLE IF NOT EXISTS commits_fts USING fts5(
-            commit_id UNINDEXED,
-            repo UNINDEXED,
-            hash UNINDEXED,
-            short_hash UNINDEXED,
+        -- rowid = commit_index.id
+        CREATE VIRTUAL TABLE IF NOT EXISTS commit_index_fts USING fts5(
             subject,
             body,
             files,
@@ -702,7 +699,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_transcripts_sid ON transcripts(sid);
 
-        CREATE VIRTUAL TABLE IF NOT EXISTS commits_vocab USING fts5vocab(commits_fts, 'row');
+        CREATE VIRTUAL TABLE IF NOT EXISTS commit_index_vocab USING fts5vocab(commit_index_fts, 'row');
         CREATE VIRTUAL TABLE IF NOT EXISTS tickets_vocab USING fts5vocab(tickets_fts, 'row');
 
         CREATE TABLE IF NOT EXISTS session_meta (
@@ -729,16 +726,16 @@ def _init_db(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_session_files_sid ON session_files(sid);
     """)
 
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(commits)")}
-    if "on_main" not in cols:
-        conn.execute("ALTER TABLE commits ADD COLUMN on_main INTEGER DEFAULT 0")
-
     repo_columns = {
         "origin_ref": "TEXT DEFAULT ''",
         "origin_head_sha": "TEXT DEFAULT ''",
         "fetched_at": "REAL DEFAULT 0",
         "checked_origin_sha": "TEXT DEFAULT ''",
         "origin_retry_at": "REAL DEFAULT 0",
+        # The HEAD and origin SHAs commit_marks was built from.
+        "commit_tips": "TEXT DEFAULT ''",
+        # zlib-compressed, one byte per commit_index.id: see _commit_marks.
+        "commit_marks": "BLOB",
     }
     repo_cols = {r[1] for r in conn.execute("PRAGMA table_info(repos)")}
     if repo_columns.keys() - repo_cols:
@@ -763,12 +760,6 @@ def _init_db(conn: sqlite3.Connection) -> None:
         "ON session_meta(continuation_origin)"
     )
 
-    row_v = conn.execute("SELECT val FROM meta WHERE key = 'schema_v'").fetchone()
-    # v3: the commit scan now walks origin/<default> too; force one rescan so
-    # already-gated repos pick up commits their behind clones never indexed.
-    if not row_v or row_v[0] != "3":
-        conn.execute("UPDATE repos SET head_sha = ''")
-        conn.execute("INSERT OR REPLACE INTO meta (key, val) VALUES ('schema_v', '3')")
     conn.commit()
 
 
@@ -830,23 +821,155 @@ def _cleanup_duplicate_commit_mentions(conn: sqlite3.Connection) -> None:
         )
 
 
+_ON_CHECKOUT = 1
+_ON_DEFAULT_BRANCH = 2
+
+
+def _commit_marks(conn: sqlite3.Connection, repo_name: str | None = None) -> dict[str, bytes]:
+    """Which indexed commits each checkout contains, by checkout name.
+
+    Byte ``id - 1`` is about ``commit_index.id``: 0 (or past the end) when the
+    checkout lacks the commit, _ON_CHECKOUT when it has it, _ON_DEFAULT_BRANCH
+    when it is also on the default branch as that checkout knows it.
+    """
+    where, params = ("AND name = ?", (repo_name,)) if repo_name is not None else ("", ())
+    return {name: zlib.decompress(blob) for name, blob in conn.execute(
+        f"SELECT name, commit_marks FROM repos WHERE commit_marks IS NOT NULL {where} ORDER BY indexed_at",
+        params,
+    )}
+
+
+def _mark(marks: bytes, commit_id: int) -> int:
+    return marks[commit_id - 1] if 0 < commit_id <= len(marks) else 0
+
+
+def _home_checkout(marks: dict[str, bytes], names: list[str], commit_id: int) -> str:
+    """The checkout to name for a commit that several contain: the first in
+    `names` that has it on its default branch, else the first that has it."""
+    home = ""
+    for name in names:
+        mark = _mark(marks.get(name, b""), commit_id)
+        if mark == _ON_DEFAULT_BRANCH:
+            return name
+        if mark and not home:
+            home = name
+    return home
+
+
+_COMMIT_READ_BATCH = 2000
+
+
+def _read_commits(repo_path: str, hashes: list[str]) -> tuple[list[tuple], bool]:
+    """(hash, short_hash, ts, subject, body, files) for each commit, and
+    whether all of them could be read. Batched, so a slow disk makes progress
+    within the per-command timeout."""
+    rows: list[tuple] = []
+    for i in range(0, len(hashes), _COMMIT_READ_BATCH):
+        batch = hashes[i:i + _COMMIT_READ_BATCH]
+        try:
+            res = subprocess.run(
+                ["git", "-C", repo_path, "log", "--no-walk", "--stdin", "--name-only",
+                 "--format=\x1e%H\x1f%h\x1f%ct\x1f%s\x1f%b\x1f"],
+                input="\n".join(batch) + "\n", capture_output=True, text=True,
+                errors="replace", timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return rows, False
+        if res.returncode != 0:
+            return rows, False
+        wanted = set(batch)
+        for rec in res.stdout.split("\x1e")[1:]:
+            parts = rec.split("\x1f")
+            h = parts[0].strip()
+            if len(parts) < 5 or h not in wanted:
+                continue
+            files_str = parts[5] if len(parts) > 5 else ""
+            files = [f.strip() for f in files_str.splitlines() if f.strip()][:100]
+            ct = parts[2].strip()
+            rows.append((h, parts[1].strip(), float(ct) if ct else 0.0,
+                         parts[3].strip(), parts[4].strip(), " ".join(files)))
+    return rows, True
+
+
+def _insert_commits(conn: sqlite3.Connection, ids: dict[str, int], rows: list[tuple]) -> None:
+    """Add the commits not yet in `ids`, and record their new ids there. Runs
+    inside the caller's write transaction."""
+    new = [r for r in rows if r[0] not in ids]
+    next_id = max(ids.values(), default=0) + 1
+    ids.update((r[0], next_id + n) for n, r in enumerate(new))
+    conn.executemany(
+        "INSERT INTO commit_index (id, hash, short_hash, ts, subject, body, files) VALUES (?,?,?,?,?,?,?)",
+        ((ids[r[0]], *r) for r in new),
+    )
+    conn.executemany(
+        "INSERT INTO commit_index_fts (rowid, subject, body, files) VALUES (?,?,?,?)",
+        ((ids[r[0]], *r[3:]) for r in new),
+    )
+    ticket_edges = []
+    for h, sh, _ts_, subj, body, _files in new:
+        for t in {t for t in TICKET_RE.findall(f"{subj}\n{body}") if not TICKET_STOP.match(t)}:
+            ticket_edges.append((f"ticket:{t}", f"commit:{h}"))
+            ticket_edges.append((f"ticket:{t}", f"commit:{sh}"))
+    conn.executemany(
+        """
+        INSERT INTO edges (src, dst, kind, w)
+        SELECT mention.src, mention.dst, 'mentioned', 1.0
+        FROM (SELECT ? AS src, ? AS dst) AS mention
+        WHERE NOT EXISTS (
+            SELECT 1 FROM edges INDEXED BY idx_edge_dst
+            WHERE dst = mention.dst AND src = mention.src
+              AND kind = 'mentioned' AND w = 1.0
+        )
+        """,
+        ticket_edges,
+    )
+
+
+def _drop_unreferenced_commits(conn: sqlite3.Connection) -> None:
+    """Forget commits no checkout contains any more (aged out, rewritten, or
+    the checkout is gone)."""
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        used = 0
+        for marks in _commit_marks(conn).values():
+            used |= int.from_bytes(marks, "little")
+        used_marks = used.to_bytes((used.bit_length() + 7) // 8, "little")
+        gone = [(i,) for (i,) in conn.execute("SELECT id FROM commit_index") if not _mark(used_marks, i)]
+        conn.executemany("DELETE FROM commit_index WHERE id = ?", gone)
+        conn.executemany("DELETE FROM commit_index_fts WHERE rowid = ?", gone)
+
+
+def _rev_list(repo_path: str, tips: list[str], days: float) -> set[str] | None:
+    args = ["git", "-C", repo_path, "rev-list", *dict.fromkeys(tips)]
+    if days > 0:
+        args.append(f"--since={int(days)}.days")
+    try:
+        res = subprocess.run([*args, "--"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return set(res.stdout.split()) if res.returncode == 0 else None
+
+
 def _sync_git_repos(conn: sqlite3.Connection, roots: dict[str, str], days: float) -> None:
-    cur = conn.execute("SELECT path, head_sha, origin_head_sha, origin_ref, checked_origin_sha FROM repos")
-    have = {path: (head, origin_head, ref if checked else "")
-            for path, head, origin_head, ref, checked in cur}
+    """Bring the commit index up to date with every checkout whose HEAD or
+    origin moved: read the commits no checkout had before, then replace that
+    checkout's marks. Other checkouts' data is not touched."""
+    cur = conn.execute("SELECT path, commit_tips, origin_ref, checked_origin_sha FROM repos")
+    have = {path: (tips, ref if checked else "") for path, tips, ref, checked in cur}
+    changed = False
+    all_read = True
 
     for repo_name, repo_path in roots.items():
         current_head = _get_repo_head_fast(repo_path)
         if not current_head:
             continue
-        indexed_head, indexed_origin_head, checked_ref = have.get(repo_path, ("", "", ""))
+        indexed_tips, checked_ref = have.get(repo_path, ("", ""))
         default_branch = checked_ref.removeprefix("origin/") or _default_branch_name_fast(repo_path)
         current_origin_head = _get_origin_head_fast(repo_path, default_branch)
-        if (indexed_head, indexed_origin_head) == (current_head, current_origin_head):
+        current_tips = f"{current_head} {current_origin_head}"
+        if indexed_tips == current_tips:
             continue
 
-        # HEAD changed or new repo: batch git log once
-        main_hashes: set[str] = set()
         main_ref = current_origin_head
         if not main_ref:
             for ref in ("main", "master"):
@@ -860,16 +983,7 @@ def _sync_git_repos(conn: sqlite3.Connection, roots: dict[str, str], days: float
                         break
                 except Exception:
                     continue
-        if main_ref:
-            rl_args = ["git", "-C", repo_path, "rev-list", main_ref]
-            if days > 0:
-                rl_args.append(f"--since={int(days)}.days")
-            try:
-                rl = subprocess.run(rl_args, capture_output=True, text=True, timeout=30)
-                if rl.returncode == 0:
-                    main_hashes = {x.strip() for x in rl.stdout.splitlines() if x.strip()}
-            except Exception:
-                pass
+        main_hashes = (_rev_list(repo_path, [main_ref], days) or set()) if main_ref else set()
 
         # Walk origin/<b> too, not just the local branch: a clone that is
         # behind origin (never pulled) would otherwise never index commits
@@ -890,91 +1004,91 @@ def _sync_git_repos(conn: sqlite3.Connection, roots: dict[str, str], days: float
         except Exception:
             pass
 
-        args = ["git", "-C", repo_path, "log"] + list(dict.fromkeys(branches))
-        if days > 0:
-            args.append(f"--since={int(days)}.days")
-        args += ["--name-only", "--format=\x1e%H\x1f%h\x1f%ct\x1f%s\x1f%b\x1f"]
-
-        try:
-            res = subprocess.run(args, capture_output=True, text=True, timeout=30)
-            stdout = res.stdout
-        except Exception:
+        members = _rev_list(repo_path, branches, days)
+        if members is None:
+            all_read = False
             continue
+        known = {h for (h,) in conn.execute("SELECT hash FROM commit_index")}
+        rows, complete = _read_commits(repo_path, sorted(members - known))
 
-        records = stdout.split("\x1e")[1:]
-        commits_to_insert = []
-        fts_to_insert = []
-        ticket_edges = []
-
-        for rec in records:
-            parts = rec.split("\x1f")
-            if len(parts) < 5:
-                continue
-            h, sh, ct, subj, body = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip(), parts[4].strip()
-            files_str = parts[5].strip() if len(parts) > 5 else ""
-            files = [f.strip() for f in files_str.splitlines() if f.strip()][:100]
-            cid = f"{repo_name}:{h}"
-            ts = float(ct) if ct else 0.0
-            files_blob = " ".join(files)
-
-            commits_to_insert.append((cid, repo_name, h, sh, ts, subj, body, files_blob, 1 if h in main_hashes else 0))
-            fts_to_insert.append((cid, repo_name, h, sh, subj, body, files_blob))
-
-            # Extract tickets mentioned in commit
-            mentioned_tickets = {t for t in TICKET_RE.findall(f"{subj}\n{body}") if not TICKET_STOP.match(t)}
-            for t in mentioned_tickets:
-                ticket_edges.append((f"ticket:{t}", f"commit:{h}"))
-                ticket_edges.append((f"ticket:{t}", f"commit:{sh}"))
-
+        changed = True
         with conn:
-            # Delete old commits for this repo
-            conn.execute("DELETE FROM commits WHERE repo = ?", (repo_name,))
-            conn.execute("DELETE FROM commits_fts WHERE repo = ?", (repo_name,))
-            conn.executemany(
-                "INSERT OR REPLACE INTO commits (commit_id, repo, hash, short_hash, ts, subject, body, files, on_main) VALUES (?,?,?,?,?,?,?,?,?)",
-                commits_to_insert,
-            )
-            conn.executemany(
-                "INSERT INTO commits_fts VALUES (?,?,?,?,?,?,?)",
-                fts_to_insert,
-            )
-            conn.executemany(
-                """
-                INSERT INTO edges (src, dst, kind, w)
-                SELECT mention.src, mention.dst, 'mentioned', 1.0
-                FROM (SELECT ? AS src, ? AS dst) AS mention
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM edges INDEXED BY idx_edge_dst
-                    WHERE dst = mention.dst AND src = mention.src
-                      AND kind = 'mentioned' AND w = 1.0
-                )
-                """,
-                ticket_edges,
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            # Another process may have added or dropped commits meanwhile.
+            ids = dict(conn.execute("SELECT hash, id FROM commit_index"))
+            _insert_commits(conn, ids, rows)
+            if not complete or not (members & known) <= ids.keys():
+                all_read = False  # Keep the rows; the next pass finishes the job.
+                continue
+            marks = bytearray(max(ids.values(), default=0))
+            for h in members & ids.keys():
+                marks[ids[h] - 1] = _ON_DEFAULT_BRANCH if h in main_hashes else _ON_CHECKOUT
             conn.execute(
                 """
-                INSERT INTO repos (path, name, head_sha, indexed_at, origin_ref, origin_head_sha)
-                VALUES (?,?,?,?,?,?)
+                INSERT INTO repos (path, name, head_sha, indexed_at, origin_ref, origin_head_sha,
+                                   commit_tips, commit_marks)
+                VALUES (?,?,?,?,?,?,?,?)
                 ON CONFLICT(path) DO UPDATE SET
                     name=excluded.name,
                     head_sha=excluded.head_sha,
                     indexed_at=excluded.indexed_at,
-                    origin_head_sha=excluded.origin_head_sha
+                    origin_head_sha=excluded.origin_head_sha,
+                    commit_tips=excluded.commit_tips,
+                    commit_marks=excluded.commit_marks
                 """,
                 (repo_path, repo_name, current_head, time.time(),
-                 f"origin/{default_branch}", current_origin_head),
+                 f"origin/{default_branch}", current_origin_head,
+                 current_tips, zlib.compress(bytes(marks).rstrip(b"\0"))),
             )
 
     # Prune repos that disappeared from discovery (e.g. hidden-path clones)
     root_paths = set(roots.values())
-    stale = [r for r in conn.execute("SELECT path, name FROM repos").fetchall() if r[0] not in root_paths]
+    stale = [(p,) for (p,) in conn.execute("SELECT path FROM repos").fetchall() if p not in root_paths]
     if stale:
         with conn:
-            for p_row, n_row in stale:
-                if n_row not in roots:
-                    conn.execute("DELETE FROM commits WHERE repo = ?", (n_row,))
-                    conn.execute("DELETE FROM commits_fts WHERE repo = ?", (n_row,))
-                conn.execute("DELETE FROM repos WHERE path = ?", (p_row,))
+            conn.executemany("DELETE FROM repos WHERE path = ?", stale)
+    # A commit read for a checkout that is not finished has no marks yet.
+    if (changed or stale) and all_read:
+        _drop_unreferenced_commits(conn)
+
+
+_LEGACY_STEP_ROWS = 250
+_LEGACY_STEP_PAUSE_S = 0.02
+
+
+def _drop_legacy_commit_tables(conn: sqlite3.Connection) -> None:
+    """Remove the tables that stored every checkout's copy of each commit
+    (before CCC-1006). They can hold gigabytes, so empty them in short steps
+    that let other writers in, and only then drop them."""
+    def exists(name: str) -> bool:
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (name,)).fetchone() is not None
+
+    # Renamed first, so that a process still running the old code sees no
+    # table instead of half of one.
+    for table in ("commits", "commits_fts"):
+        old = f"legacy_{table}"
+        if not exists(old):
+            if not exists(table):
+                continue
+            with conn:
+                conn.execute("DROP TABLE IF EXISTS commits_vocab")
+                conn.execute(f"ALTER TABLE {table} RENAME TO {old}")
+        parts = [old] if table == "commits" else [f"{old}_data", f"{old}_content"]
+        for part in parts:
+            while True:
+                with conn:
+                    n = conn.execute(
+                        # FTS5 cannot open, or drop, a table without its
+                        # header records, which have the lowest ids.
+                        f"DELETE FROM {part} WHERE rowid IN "
+                        f"(SELECT rowid FROM {part} WHERE rowid > 10 LIMIT ?)",
+                        (_LEGACY_STEP_ROWS,),
+                    ).rowcount
+                if n < _LEGACY_STEP_ROWS:
+                    break
+                time.sleep(_LEGACY_STEP_PAUSE_S)
+        with conn:
+            conn.execute(f"DROP TABLE {old}")
 
 
 def _clean_ticket_title(title: str, text: str) -> str:
@@ -1303,14 +1417,16 @@ def _sync_transcripts(conn: sqlite3.Connection, days: float) -> None:
         parsed = [_parse_transcript(item) for item in items_to_parse]
 
     # Pre-index commits by short hash and by repo for fast window matching
-    cur_cm = conn.execute("SELECT hash, short_hash, repo, ts, files FROM commits")
     by_short = defaultdict(list)
-    by_repo = defaultdict(list)
-    for h, sh, rep, ts, fl in cur_cm.fetchall():
+    rows_cm = []
+    for cid, h, sh, ts, fl in conn.execute("SELECT id, hash, short_hash, ts, files FROM commit_index"):
         f_set = {Path(f).name for f in fl.split()} if fl else set()
-        row_cm = {"hash": h, "short": sh, "repo": rep, "ts": ts, "files": f_set}
+        row_cm = {"id": cid, "hash": h, "ts": ts, "files": f_set}
         by_short[sh[:7]].append(row_cm)
-        by_repo[rep].append(row_cm)
+        rows_cm.append(row_cm)
+    parsed_repos = {r["repo"] for r in parsed if r and r.get("sid")}
+    by_repo = {name: [cm for cm in rows_cm if _mark(marks, cm["id"])]
+               for name, marks in _commit_marks(conn).items() if name in parsed_repos}
 
     session_rows = []
     edge_rows = []
@@ -1570,10 +1686,10 @@ def _start_background_sync() -> None:
             conn2 = _connect(_get_db_path())
             try:
                 _sync_all(conn2, force=True)
-                # Re-indexing deletes and re-adds whole repos; without this
-                # the file stays at its largest size ever (CCC-1005).
+                _drop_legacy_commit_tables(conn2)
+                # Without this the file stays at its largest size ever (CCC-1005).
                 freed = _state_shrink.compact_sqlite(
-                    conn2, _get_db_path(), fts_tables=("commits_fts",))
+                    conn2, _get_db_path(), fts_tables=("commit_index_fts",))
                 if freed:
                     print(f"[ship-graph] returned {freed // _state_shrink.MB} MB to the disk", flush=True)
             finally:
@@ -1603,7 +1719,8 @@ def _repo_is_active(conn: sqlite3.Connection, repo_name: str, now: float) -> boo
     indexed commits table -- no git subprocess."""
     cutoff = now - _ORIGIN_FRESHNESS_ACTIVITY_DAYS * 86400
     row = conn.execute(
-        "SELECT 1 FROM commits WHERE repo = ? AND ts >= ? LIMIT 1", (repo_name, cutoff)
+        "SELECT 1 FROM commit_index WHERE ts >= ? AND substr(?, id, 1) > x'00' LIMIT 1",
+        (cutoff, _commit_marks(conn, repo_name).get(repo_name, b"")),
     ).fetchone()
     return row is not None
 
@@ -1767,7 +1884,7 @@ def graph_health() -> dict:
     conn = _get_connection()
     _init_db(conn)
     transcripts_rows = conn.execute("SELECT COUNT(*) FROM transcripts").fetchone()[0]
-    commits_rows = conn.execute("SELECT COUNT(*) FROM commits").fetchone()[0]
+    commits_rows = conn.execute("SELECT COUNT(*) FROM commit_index").fetchone()[0]
     return {
         "transcripts_rows": transcripts_rows,
         "commits_rows": commits_rows,
@@ -1816,9 +1933,10 @@ def search_sessions(query: str, limit: int = 20, force_refresh: bool = False) ->
     if match_str:
         try:
             cur = conn.execute(
-                """SELECT hash, short_hash FROM commits_fts
-                   WHERE commits_fts MATCH ?
-                   ORDER BY bm25(commits_fts, 0, 0, 0, 0, 5.0, 1.5, 1.0)
+                """SELECT c.hash, c.short_hash
+                   FROM commit_index_fts JOIN commit_index c ON c.id = commit_index_fts.rowid
+                   WHERE commit_index_fts MATCH ?
+                   ORDER BY bm25(commit_index_fts, 5.0, 1.5, 1.0)
                    LIMIT 25""",
                 (match_str,),
             )
@@ -1916,7 +2034,7 @@ def _corpus_df(conn: sqlite3.Connection, stems: set[str]) -> dict[str, int]:
     params = tuple(stems)
     try:
         for term, doc in conn.execute(
-            f"SELECT term, doc FROM commits_vocab WHERE term IN ({ph})", params
+            f"SELECT term, doc FROM commit_index_vocab WHERE term IN ({ph})", params
         ):
             out[term] = out.get(term, 0) + doc
         for term, doc in conn.execute(
@@ -2053,10 +2171,9 @@ def _remote_branch_contains(repo_path: str, sha: str) -> bool | None:
 
 
 def _commit_on_main(conn: sqlite3.Connection, repo_name: str, sha: str) -> bool:
-    row = conn.execute(
-        "SELECT on_main FROM commits WHERE repo = ? AND hash = ?", (repo_name, sha)
-    ).fetchone()
-    return bool(row and row[0])
+    row = conn.execute("SELECT id FROM commit_index WHERE hash = ?", (sha,)).fetchone()
+    return bool(row) and _mark(
+        _commit_marks(conn, repo_name).get(repo_name, b""), row[0]) == _ON_DEFAULT_BRANCH
 
 
 _verdict_state_cache: dict[tuple[str, str], tuple[float, str]] = {}
@@ -2431,8 +2548,11 @@ def _is_shipped_impl(topic: str) -> dict:
     # 2. Search commits via FTS5
     candidate_commits: list[dict] = []
     seen_commits = set()
+    marks = _commit_marks(conn)
+    # A question about one repo is answered from that checkout alone.
+    checkout_names = [detected_repo] if detected_repo else list(dict.fromkeys([*roots, *marks]))
 
-    def process_commit(cid, repo, h, sh, subj, body, files, rank):
+    def process_commit(cid, repo, h, sh, ts, subj, body, files, rank):
         if h in seen_commits:
             return
         seen_commits.add(h)
@@ -2511,7 +2631,7 @@ def _is_shipped_impl(topic: str) -> dict:
                             has_phrase_body = True
 
         candidate_commits.append({
-            "commit_id": cid, "repo": repo, "hash": h, "short_hash": sh,
+            "id": cid, "repo": repo, "hash": h, "short_hash": sh, "ts": ts,
             "subject": subj, "subj_ratio": subj_ratio, "all_ratio": all_ratio,
             "matched_subj": matched_subj,
             "matched_all_stems": matched_all_stems,
@@ -2535,26 +2655,24 @@ def _is_shipped_impl(topic: str) -> dict:
         })
 
     try:
+        in_repo, params = "", (match_str,)
         if detected_repo:
-            cur_c = conn.execute(
-                """SELECT commit_id, repo, hash, short_hash, subject, body, files,
-                          bm25(commits_fts, 0, 0, 0, 0, 8.0, 2.0, 0.5) as rank
-                   FROM commits_fts
-                   WHERE commits_fts MATCH ? AND repo = ?
-                   ORDER BY rank LIMIT 80""",
-                (match_str, detected_repo),
-            )
-        else:
-            cur_c = conn.execute(
-                """SELECT commit_id, repo, hash, short_hash, subject, body, files,
-                          bm25(commits_fts, 0, 0, 0, 0, 8.0, 2.0, 0.5) as rank
-                   FROM commits_fts
-                   WHERE commits_fts MATCH ?
-                   ORDER BY rank LIMIT 80""",
-                (match_str,),
-            )
-        for row in cur_c.fetchall():
-            process_commit(*row)
+            in_repo = "AND substr(?, commit_index_fts.rowid, 1) > x'00'"
+            params = (match_str, marks.get(detected_repo, b""))
+        cur_c = conn.execute(
+            f"""SELECT c.id, c.hash, c.short_hash, c.ts, c.subject, c.body, c.files, hit.rank
+                FROM (SELECT rowid AS id, bm25(commit_index_fts, 8.0, 2.0, 0.5) AS rank
+                      FROM commit_index_fts
+                      WHERE commit_index_fts MATCH ? {in_repo}
+                      ORDER BY rank LIMIT 80) AS hit
+                JOIN commit_index c ON c.id = hit.id
+                ORDER BY hit.rank""",
+            params,
+        )
+        for cid, *row in cur_c.fetchall():
+            home = _home_checkout(marks, checkout_names, cid)
+            if home:
+                process_commit(cid, home, *row)
     except sqlite3.OperationalError:
         pass
 
@@ -2569,22 +2687,28 @@ def _is_shipped_impl(topic: str) -> dict:
             if c["hash"].startswith(t_sha) or t_sha.startswith(c["hash"]):
                 found_c = c
                 break
-        if found_c and not _ticket_matches_repo(t_ref, found_c["repo"]):
-            found_c = None
+        # Of the checkouts containing the commit, use one the ticket belongs to.
+        ticket_names = [n for n in checkout_names if _ticket_matches_repo(t_ref, n)]
+        if found_c:
+            home = _home_checkout(marks, ticket_names, found_c["id"])
+            if home:
+                found_c["repo"] = home
+            else:
+                found_c = None
         if not found_c:
             try:
-                cur_direct_c = conn.execute(
-                    "SELECT commit_id, repo, hash, short_hash, subject, body, files, 0.0 FROM commits WHERE hash LIKE ?",
+                for cid, *row in conn.execute(
+                    "SELECT id, hash, short_hash, ts, subject, body, files, 0.0 FROM commit_index WHERE hash LIKE ?",
                     (f"{t_sha}%",),
-                )
-                row_c = cur_direct_c.fetchone()
-                if row_c:
-                    if (not detected_repo or row_c[1] == detected_repo) and _ticket_matches_repo(t_ref, row_c[1]):
-                        process_commit(*row_c)
+                ).fetchall():
+                    home = _home_checkout(marks, ticket_names, cid)
+                    if home:
+                        process_commit(cid, home, *row)
                         for c in candidate_commits:
                             if c["hash"].startswith(t_sha) or t_sha.startswith(c["hash"]):
                                 found_c = c
                                 break
+                        break
             except Exception:
                 pass
 
@@ -2666,16 +2790,8 @@ def _is_shipped_impl(topic: str) -> dict:
                 )
                 s_row = cur_s.fetchone()
                 c["session_id"] = s_row[0] if s_row else ""
-                row_tom = conn.execute(
-                    "SELECT ts, on_main FROM commits WHERE hash = ?", (c["hash"],)
-                ).fetchone()
-                if row_tom:
-                    c["ts"] = row_tom[0]
-                    c["on_main"] = row_tom[1]
-                else:
-                    # Deep-history commits are not in the commits table
-                    c["ts"] = c.get("deep_ts", 0.0)
-                    c["on_main"] = 0
+                # Deep-history commits are not in the index: id 0, no mark.
+                c["on_main"] = int(_mark(marks.get(c["repo"], b""), c["id"]) == _ON_DEFAULT_BRANCH)
                 score = (
                     ticket_boost
                     + subj_ratio * 25.0
@@ -2720,11 +2836,10 @@ def _is_shipped_impl(topic: str) -> dict:
             deep_cands: list[dict] = []
             for rank_i, (h, sh, ct, subj, body) in enumerate(records):
                 before = len(candidate_commits)
-                process_commit(f"{detected_repo}:{h}", detected_repo, h, sh, subj, body, "", float(rank_i))
+                process_commit(0, detected_repo, h, sh, float(ct) if ct else 0.0, subj, body, "", float(rank_i))
                 if len(candidate_commits) > before:
                     c_new = candidate_commits[-1]
                     c_new["deep_history"] = True
-                    c_new["deep_ts"] = float(ct) if ct else 0.0
                     deep_cands.append(c_new)
             deep_q = [c for c in qualify(deep_cands) if _coverage_ok(c)]
             if deep_cands and not deep_q:

@@ -501,10 +501,9 @@ def test_hidden_root_ignored_and_stale_repo_pruned(mock_trap_env):
             ("/nonexistent/ghost-repo", "ghost-repo", "x", 0),
         )
         conn.execute(
-            "INSERT INTO commits (commit_id, repo, hash, short_hash, ts, subject, body, files) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            ("ghost-repo:deadbeef", "ghost-repo", "deadbeef" * 5, "deadbee",
-             0.0, "chore: phantom commit", "", ""),
+            "INSERT INTO commit_index (hash, short_hash, ts, subject, body, files) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("deadbeef" * 5, "deadbee", 0.0, "chore: phantom commit", "", ""),
         )
 
     ship_graph._last_sync_ts = 0.0
@@ -512,7 +511,7 @@ def test_hidden_root_ignored_and_stale_repo_pruned(mock_trap_env):
 
     with sqlite3.connect(db_path) as conn:
         n_commits = conn.execute(
-            "SELECT count(*) FROM commits WHERE repo = 'ghost-repo'").fetchone()[0]
+            "SELECT count(*) FROM commit_index WHERE short_hash = 'deadbee'").fetchone()[0]
         n_repos = conn.execute(
             "SELECT count(*) FROM repos WHERE name = 'ghost-repo'").fetchone()[0]
     assert n_commits == 0
@@ -978,10 +977,7 @@ def test_sync_git_repos_gate_reacts_to_origin_move_without_local_head_change(moc
     assert row2 == (env["commit_sha"], new_origin_head)
     # The upstream-only commit must be indexed even though the local branch
     # never pulled it (real case: a clone 4 behind hid a shipped commit).
-    indexed = conn.execute(
-        "SELECT on_main FROM commits WHERE hash = ?", (new_origin_head,)
-    ).fetchone()
-    assert indexed == (1,)
+    assert ship_graph._commit_on_main(conn, "test-repo", new_origin_head)
 
 
 def test_check_and_fetch_origin_skips_fetch_when_already_current(mock_graph_env, tmp_path, monkeypatch):
@@ -1071,7 +1067,7 @@ def test_freshness_tick_updates_only_default_ref_in_narrow_clone(mock_graph_env,
 
     # Recording the remote check must leave commits from the new tip to index.
     ship_graph._sync_git_repos(conn, roots, days=45)
-    assert conn.execute("SELECT on_main FROM commits WHERE hash = ?", (released,)).fetchone() == (1,)
+    assert ship_graph._commit_on_main(conn, "narrow", released)
 
 
 @pytest.mark.parametrize("failure", ["bad advertisement", "failed fetch", "unchanged destination"])
@@ -1466,8 +1462,8 @@ def test_git_refresh_reuses_shared_commit_mentions(mock_graph_env, tmp_path):
     ship_graph._init_db(conn)
     expected = Counter(
         ("ticket:TEST-123", f"commit:{dest}", "mentioned", 1.0)
-        for dest in (full_hash, git(repo, "rev-parse", "--short", "HEAD"),
-                     git(clone, "rev-parse", "--short", "HEAD"))
+        # Stored once, under the short hash of the checkout read first.
+        for dest in (full_hash, git(repo, "rev-parse", "--short", "HEAD"))
     )
     for _ in range(3):
         ship_graph._sync_git_repos(conn, roots, days=45)
@@ -1517,3 +1513,149 @@ def test_commit_mention_cleanup_resumes_and_keeps_distinct_edges(tmp_path, monke
         assert conn.total_changes == before
     finally:
         conn.close()
+
+
+# CCC-1006: one row per commit, however many checkouts contain it.
+
+def _git(repo, *args):
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+
+def _commit(repo, subject):
+    _git(repo, "commit", "--quiet", "--allow-empty", "-m", subject)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def checkouts(mock_graph_env, tmp_path, monkeypatch):
+    """One origin, checked out three times: a clone, a second clone and a
+    linked worktree of the first."""
+    main = mock_graph_env["repo_dir"]
+    for n in range(20):
+        _commit(main, f"chore: filler number {n}")
+    bare = _add_origin_remote(main, tmp_path)
+    clone, linked = tmp_path / "second-clone", tmp_path / "linked-tree"
+    _git(tmp_path, "clone", "--quiet", str(bare), str(clone))
+    _git(clone, "config", "user.name", "Test User")
+    _git(clone, "config", "user.email", "test@example.com")
+    _git(main, "worktree", "add", "--quiet", "-b", "side", str(linked))
+    roots = {"test-repo": str(main), "second-clone": str(clone), "linked-tree": str(linked)}
+    monkeypatch.setattr(ship_graph, "discover_repo_roots", lambda: roots)
+    conn = ship_graph._get_connection()
+    ship_graph._init_db(conn)
+    ship_graph._sync_git_repos(conn, roots, days=45)
+    return conn, roots
+
+
+def _rows(conn):
+    counts = [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+              for t in ("commit_index", "commit_index_fts")]
+    assert counts[0] == counts[1]
+    return counts[0]
+
+
+def _members(conn, name, value=None):
+    marks = ship_graph._commit_marks(conn)[name]
+    return {h for h, i in conn.execute("SELECT hash, id FROM commit_index")
+            if (ship_graph._mark(marks, i) == value if value else ship_graph._mark(marks, i))}
+
+
+def test_checkouts_of_one_repo_share_commit_rows(checkouts):
+    conn, roots = checkouts
+    assert _rows(conn) == 21
+    for name, path in roots.items():
+        expected = set(_git(path, "rev-list", "HEAD").split())
+        assert _members(conn, name) == expected
+        assert _members(conn, name, ship_graph._ON_DEFAULT_BRANCH) == expected
+
+
+def test_head_move_writes_only_the_new_commit(checkouts):
+    conn, roots = checkouts
+    before = dict(conn.execute("SELECT path, commit_marks FROM repos"))
+    new = _commit(roots["linked-tree"], "feat: only on the side branch")
+
+    changes = conn.total_changes
+    ship_graph._sync_git_repos(conn, roots, days=45)
+    # Commit row, its search rows and the checkout's own row; not 22 commits.
+    assert conn.total_changes - changes < 10
+    assert _rows(conn) == 22
+    assert new in _members(conn, "linked-tree", ship_graph._ON_CHECKOUT)
+    after = dict(conn.execute("SELECT path, commit_marks FROM repos"))
+    assert {p for p in after if after[p] != before[p]} == {roots["linked-tree"]}
+
+
+def test_shared_index_answers_per_checkout(checkouts):
+    conn, roots = checkouts
+    pushed = _commit(roots["second-clone"], "feat: pushed walrus exporter")
+    _git(roots["second-clone"], "push", "--quiet", "origin", "main")
+    local = _commit(roots["linked-tree"], "feat: unpushed narwhal importer")
+    ship_graph._sync_git_repos(conn, roots, days=45)
+
+    # The first checkout has not fetched, so it does not know either commit.
+    assert not ship_graph._commit_on_main(conn, "test-repo", pushed)
+    assert ship_graph._commit_on_main(conn, "second-clone", pushed)
+    assert not ship_graph._commit_on_main(conn, "linked-tree", local)
+    assert not {pushed, local} & _members(conn, "test-repo")
+
+    ship_graph._last_sync_ts = time.time()
+    found = ship_graph._is_shipped_impl("Did we add the pushed walrus exporter?")["evidence"][0]
+    assert (found["repo"], found["commit"]) == ("second-clone", pushed)
+    found = ship_graph._is_shipped_impl("Did we add the unpushed narwhal importer?")["evidence"][0]
+    assert (found["repo"], found["commit"]) == ("linked-tree", local)
+    assert not ship_graph._is_shipped_impl("test-repo: did we add the pushed walrus exporter?")["evidence"]
+
+
+def test_commit_is_forgotten_when_its_last_checkout_drops_it(checkouts):
+    conn, roots = checkouts
+    dropped = _commit(roots["linked-tree"], "feat: rewritten later")
+    ship_graph._sync_git_repos(conn, roots, days=45)
+    assert dropped in _members(conn, "linked-tree")
+    _git(roots["linked-tree"], "reset", "--quiet", "--hard", "HEAD~1")
+    ship_graph._sync_git_repos(conn, roots, days=45)
+    assert _rows(conn) == 21
+
+    kept = {"second-clone": roots["second-clone"]}
+    ship_graph._sync_git_repos(conn, kept, days=45)
+    assert _rows(conn) == 21
+    assert list(ship_graph._commit_marks(conn)) == ["second-clone"]
+
+
+def test_interrupted_commit_read_is_finished_by_the_next_sync(checkouts, monkeypatch):
+    conn, roots = checkouts
+    new = {_commit(roots["second-clone"], f"feat: batch {n}") for n in range(5)}
+    monkeypatch.setattr(ship_graph, "_COMMIT_READ_BATCH", 2)
+    real_run, reads = subprocess.run, []
+
+    def flaky_run(args, **kwargs):
+        if "--no-walk" in args:
+            reads.append(1)
+            if len(reads) == 2:
+                raise subprocess.TimeoutExpired(args, 30)
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(ship_graph.subprocess, "run", flaky_run)
+    ship_graph._sync_git_repos(conn, roots, days=45)
+    assert _rows(conn) == 23 and not new & _members(conn, "second-clone")
+    ship_graph._sync_git_repos(conn, roots, days=45)
+    assert _rows(conn) == 26 and new <= _members(conn, "second-clone")
+    assert len(reads) == 4  # 2 of 3 batches, then the remaining 3 commits
+
+
+def test_legacy_commit_tables_are_removed(checkouts, monkeypatch):
+    conn, _roots = checkouts
+    monkeypatch.setattr(ship_graph, "_LEGACY_STEP_ROWS", 7)
+    conn.executescript("""
+        CREATE TABLE commits (commit_id TEXT PRIMARY KEY, repo TEXT, hash TEXT);
+        CREATE INDEX idx_commits_repo ON commits(repo);
+        CREATE VIRTUAL TABLE commits_fts USING fts5(commit_id UNINDEXED, subject);
+        CREATE VIRTUAL TABLE commits_vocab USING fts5vocab(commits_fts, 'row');
+    """)
+    with conn:
+        conn.executemany("INSERT INTO commits VALUES (?, 'r', 'h')", [(str(i),) for i in range(20)])
+        conn.executemany("INSERT INTO commits_fts VALUES (?, 'some subject')", [(str(i),) for i in range(20)])
+    rows = _rows(conn)
+    ship_graph._drop_legacy_commit_tables(conn)
+    ship_graph._drop_legacy_commit_tables(conn)
+    left = [n for (n,) in conn.execute("SELECT name FROM sqlite_master") if n.startswith(("commits", "legacy", "idx_commits"))]
+    assert left == []
+    assert _rows(conn) == rows
