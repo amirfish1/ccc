@@ -141,6 +141,8 @@ def _run_release_with_formula_outcome(
         env = os.environ | {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "CCC_BREW_TAP": str(tap),
+            # These cases cover the unpinned path; pinning has its own test.
+            "CCC_RELEASE_NO_PIN": "1",
             "FAKE_BREW_TAP": str(tap),
             "FAKE_BREW_PUSH_STATUS": str(push_status),
             "FAKE_PUBLISHED_FORMULA": str(published),
@@ -260,3 +262,18 @@ def test_release_fetch_retries_only_a_concurrent_ref_update(tmp_path):
     assert run("error: cannot lock ref 'refs/remotes/origin/main'", 1) == (0, 2)
     assert run("error: cannot lock ref 'refs/remotes/origin/main'", 9) == (1, 3)
     assert run("fatal: could not read from remote", 9) == (1, 1)
+
+
+def test_source_only_cut_pins_origin_main_by_default():
+    script = (ROOT / "scripts" / "cut-release.sh").read_text(encoding="utf-8")
+
+    default_pin = 'SOURCE_COMMIT="$(git rev-parse FETCH_HEAD)"; then'
+    assert default_pin in script
+    guard = script[script.rindex("if", 0, script.index(default_pin)):script.index(default_pin)]
+    # Only a live, clean, source-only cut with nothing unpushed is pinned.
+    for condition in ('[ "$SKIP_DMG" = 1 ]', '[ "$DRY_RUN" = 0 ]', '[ "$ALLOW_DIRTY" = 0 ]',
+                      'CCC_RELEASE_NO_PIN', 'git merge-base --is-ancestor HEAD FETCH_HEAD'):
+        assert condition in guard
+    # The default is chosen after the fetch and before the pinned-mode branch.
+    assert script.index("fetch_origin_main ||") < script.index(default_pin)
+    assert script.index(default_pin) < script.index('Pinned release source is not on origin/main')

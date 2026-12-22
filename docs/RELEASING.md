@@ -65,6 +65,12 @@ it fetches WatchTower's `origin/main` and passes that SHA as
 `--source-commit`, so commits made in the shared WatchTower clone during the
 CCC run neither enter that tag nor block its push.
 
+A manual `--skip-dmg` cut pins the same way by default: when the local
+checkout has no unpushed commits, it releases the `origin/main` tip it fetched,
+so sibling sessions pushing during the ~35-minute test run no longer abort it.
+Set `CCC_RELEASE_NO_PIN=1` to opt out. With unpushed local commits it falls
+back to the unpinned path below.
+
 Manual cuts and scheduled cuts that build a DMG test in a temporary checkout
 and stop before changing versions or tags if the caller's branch advances
 or becomes dirty. The explicit `--allow-dirty` escape hatch tests the working

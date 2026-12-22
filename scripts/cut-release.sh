@@ -186,6 +186,14 @@ fetch_origin_main() {
   return 1
 }
 fetch_origin_main || { echo "${RED}git fetch origin main failed${NC}" >&2; exit 1; }
+# Source-only cuts pin origin/main by default. The suite takes ~35 minutes and
+# sibling sessions push to the shared main meanwhile; an unpinned cut refuses
+# to tag once HEAD moves. Unpushed local commits keep the unpinned path.
+if [ -z "$SOURCE_COMMIT" ] && [ "$SKIP_DMG" = 1 ] && [ "$DRY_RUN" = 0 ] && [ "$ALLOW_DIRTY" = 0 ] &&
+  [ "${CCC_RELEASE_NO_PIN:-0}" != 1 ] && git merge-base --is-ancestor HEAD FETCH_HEAD &&
+  SOURCE_COMMIT="$(git rev-parse FETCH_HEAD)"; then
+  echo "   pinned release source to origin/main ${SOURCE_COMMIT:0:12} (CCC_RELEASE_NO_PIN=1 to disable)"
+fi
 if [ -n "$SOURCE_COMMIT" ]; then
   if ! git merge-base --is-ancestor "$SOURCE_COMMIT" FETCH_HEAD; then
     echo "Pinned release source is not on origin/main: $SOURCE_COMMIT" >&2
