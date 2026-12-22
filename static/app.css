@@ -1210,10 +1210,12 @@
     cursor: default; opacity: 0.65;
   }
 
-  /* "Waiting on" block appended at the end of the open transcript: one row
+  /* "Waiting on" block appended at the end of the open transcript. Closed, it
+     is one line: a count and a short chip per wait (CCC-996). Open, one row
      per sub-agent still mid-turn (opens its transcript) and per background
      command / Monitor watch (expands to its command and live output). */
   .conv-live-lane-strip {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -1225,31 +1227,58 @@
   }
   .conv-live-lane-strip .clls-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     min-width: 0;
+    cursor: pointer;
   }
   .conv-live-lane-strip .clls-label {
-    color: var(--green, #3fb950);
-    font-weight: 600;
-    margin-bottom: 1px;
-  }
-  .conv-live-lane-strip .clls-titles-toggle {
-    margin-left: auto;
+    flex: 0 0 auto;
     padding: 0;
     border: 0;
     background: none;
-    color: var(--text-muted);
     font: inherit;
-    font-size: 11px;
+    line-height: 20px;
+    color: var(--green, #3fb950);
+    font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
   }
-  .conv-live-lane-strip .clls-titles-toggle:hover,
-  .conv-live-lane-strip .clls-titles-toggle:focus-visible {
-    color: var(--text);
-    text-decoration: underline;
-    outline: none;
+  .conv-live-lane-strip .clls-label:focus-visible { outline: 1px solid currentColor; outline-offset: 2px; border-radius: 3px; }
+  .conv-live-lane-strip .clls-count { color: var(--text-muted); }
+  .conv-live-lane-strip .clls-caret { flex: 0 0 auto; color: var(--text-muted); }
+  .conv-live-lane-strip.is-collapsed .clls-caret { margin-left: auto; }
+  /* One line only: chips that do not fit wrap out of sight; the count in the
+     label still includes them. */
+  .conv-live-lane-strip .clls-chips {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    gap: 6px 4px;
+    min-width: 0;
+    height: 20px;
+    overflow: hidden;
   }
+  .conv-live-lane-strip .clls-chip {
+    --chip: #a371f7;
+    box-sizing: border-box;
+    max-width: 100%;
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid color-mix(in srgb, var(--chip) 40%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--chip) 12%, transparent);
+    color: var(--text);
+    font-size: 11px;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .conv-live-lane-strip .clls-chip.is-agent { --chip: #39c5cf; }
+  .conv-live-lane-strip .clls-chip.is-wait { --chip: #d29922; }
+  .conv-live-lane-strip .clls-chip.is-stopped { --chip: #f85149; }
+  .conv-live-lane-strip .clls-chip.is-ask { --chip: #d29922; font-weight: 600; background: color-mix(in srgb, var(--chip) 28%, transparent); }
   .conv-live-lane-strip .clls-row {
     display: flex;
     align-items: center;
@@ -1332,10 +1361,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .conv-live-lane-strip.is-ticket-titles .clls-row.is-ticket {
+  .conv-live-lane-strip .clls-row.is-ticket {
+    /* the owner opened the block to read these: whole titles */
     align-items: flex-start;
   }
-  .conv-live-lane-strip.is-ticket-titles .clls-row.is-ticket .clls-text {
+  .conv-live-lane-strip .clls-row.is-ticket .clls-text {
     white-space: normal;
     overflow: visible;
     text-overflow: unset;
@@ -1346,6 +1376,13 @@
     color: var(--text-muted);
   }
   .conv-live-lane-strip .clls-go { flex: 0 0 auto; color: var(--text-muted); }
+  /* Phones and narrow split panes: the title gets its own line, so the state
+     and time no longer run past the edge. */
+  @container (max-width: 480px) {
+    .conv-live-lane-strip .clls-row { flex-wrap: wrap; row-gap: 0; }
+    .conv-live-lane-strip .clls-since { flex: 1 1 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .conv-live-lane-strip .clls-row .clls-text { order: 1; flex: 1 0 100%; }
+  }
   .conv-live-lane-strip .clls-cancel {
     flex: 0 0 auto; padding: 0 6px; border-radius: 3px; font-size: 11px; line-height: 1.5;
     border: 1px solid var(--border); color: var(--text-muted); cursor: pointer;
@@ -33622,6 +33659,10 @@ body.mobile-ask-open .mobile-bottom-nav { z-index: 950; }
   flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: none;
   font-size: 12px; line-height: inherit; color: var(--text-muted);
 }
+.is-collapsed > .clls-head > .session-tasks.is-in-lane { flex: 0 0 auto; }
+.is-collapsed > .clls-head > .session-tasks.is-in-lane .session-tasks-next { display: none; }
+.is-collapsed > .clls-head:has(> .session-tasks[open]) { flex-wrap: wrap; }
+.is-collapsed > .clls-head > .session-tasks.is-in-lane[open] { order: 1; flex: 1 0 100%; }
 .clls-head > .session-tasks.is-in-lane > summary b { color: var(--text); font-weight: 600; }
 .clls-head > .session-tasks.is-in-lane > ol { margin: 2px 0 2px; }
 .clls-head > .session-tasks.is-in-lane > ol > li:not(.is-done) { color: var(--text); }

@@ -8,7 +8,7 @@ const { findChromePath } = require('../puppeteer-browser-config.js');
 test('Waiting on follows the transcript pane through background updates and session switches', async () => {
   const staticDir = path.join(__dirname, '../static');
   const css = fs.readFileSync(path.join(staticDir, 'app.css'), 'utf8');
-  assert.match(css, /\.is-ticket-titles \.clls-row\.is-ticket \.clls-text \{[^}]*white-space:\s*normal/);
+  assert.match(css, /\.clls-row\.is-ticket \.clls-text \{[^}]*white-space:\s*normal/);
   const app = fs.readFileSync(path.join(staticDir, 'app.js'), 'utf8');
   const marker = '\n})();\n\n/* === Hero: Fleet Pulse === */';
   assert.ok(app.includes(marker));
@@ -59,7 +59,12 @@ test('Waiting on follows the transcript pane through background updates and sess
       function render(pane) {
         h.renderConversationEvents([{ type: 'assistant', line: ++line, text: 'Transcript update' }], pane.id);
       }
+      // The block starts as one line of chips; its rows need the owner's tap.
+      function openStrip(pane) {
+        h.getConvViewForPane(pane.id).querySelector('[data-strip-toggle][aria-expanded="false"]')?.click();
+      }
       function snapshot(pane) {
+        openStrip(pane);
         const strip = h.getConvViewForPane(pane.id).querySelector(':scope > .conv-live-lane-strip');
         return strip ? {
           session: strip.dataset.sid,
@@ -75,6 +80,7 @@ test('Waiting on follows the transcript pane through background updates and sess
       render(right);
       render(left);
       const leftInBackground = snapshot(left);
+      openStrip(right);
       const rightTicket = h.getConvViewForPane(right.id).querySelector('.clls-row.is-ticket')?.dataset.watchtowerTicket;
       h.getConvViewForPane(left.id).querySelector('[data-bg-toggle]')?.click();
       const leftExpanded = !!h.getConvViewForPane(left.id).querySelector('.clls-bg.is-open');
@@ -96,22 +102,10 @@ test('Waiting on follows the transcript pane through background updates and sess
         text: el.querySelector('.clls-text')?.textContent || '',
         tip: el.getAttribute('title') || '',
       }));
-      const compactTickets = ticketRows();
-      const toggle = ticketView().querySelector('[data-tickets-toggle]');
-      const beforeToggle = toggle ? { label: toggle.textContent, expanded: toggle.getAttribute('aria-expanded') } : null;
-      toggle?.click();
-      const expandedTickets = ticketRows();
-      const afterToggle = ticketView().querySelector('[data-tickets-toggle]');
-      const expandedState = afterToggle ? {
-        label: afterToggle.textContent,
-        expanded: afterToggle.getAttribute('aria-expanded'),
-        open: ticketView().querySelector('.conv-live-lane-strip')?.classList.contains('is-ticket-titles') || false,
-      } : null;
-      afterToggle?.click();
-      const collapsedAgain = ticketRows().map(row => row.text);
+      const tickets = ticketRows();
       return {
         rightInBackground, leftInBackground, rightTicket, leftExpanded, afterSwitch: snapshot(left),
-        compactTickets, beforeToggle, expandedTickets, expandedState, collapsedAgain,
+        tickets,
       };
     });
     assert.deepEqual(result, {
@@ -120,25 +114,7 @@ test('Waiting on follows the transcript pane through background updates and sess
       rightTicket: 'TASK-1',
       leftExpanded: true,
       afterSwitch: null,
-      compactTickets: [
-        {
-          ref: 'GUT-58',
-          text: 'offer add-ons',
-          tip: 'GUT-58 · addons-regulars-packs: offer add-ons in the client portal, use prepaid. WatchTower messages this session when this ticket moves. Click to open it.',
-        },
-        {
-          ref: 'GUT-62',
-          text: 'copy each',
-          tip: 'GUT-62 · copy each therapist schedule from Mindbody tonight. WatchTower messages this session when this ticket moves. Click to open it.',
-        },
-        {
-          ref: 'TASK-9',
-          text: 'Short title',
-          tip: 'TASK-9 · Short title. WatchTower messages this session when this ticket moves. Click to open it.',
-        },
-      ],
-      beforeToggle: { label: 'Show titles', expanded: 'false' },
-      expandedTickets: [
+      tickets: [
         {
           ref: 'GUT-58',
           text: 'addons-regulars-packs: offer add-ons in the client portal, use prepaid',
@@ -155,8 +131,6 @@ test('Waiting on follows the transcript pane through background updates and sess
           tip: 'TASK-9 · Short title. WatchTower messages this session when this ticket moves. Click to open it.',
         },
       ],
-      expandedState: { label: 'Hide titles', expanded: 'true', open: true },
-      collapsedAgain: ['offer add-ons', 'copy each', 'Short title'],
     });
   } finally {
     await browser.close();

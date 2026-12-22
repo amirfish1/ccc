@@ -12433,9 +12433,10 @@
   // fetched output tail; refreshed at most every 4s while a row is open.
   const _bgWaitOpen = new Set();
   const _bgWaitOut = new Map();
-  // Sessions whose Waiting-on ticket rows show the full title. A status poll
-  // rebuilds the strip, so the choice has to live outside the DOM.
-  const _laneTicketTitlesOpen = new Set();
+  // Sessions whose Waiting-on block is opened to its full rows. It starts as
+  // one line of chips (CCC-996). A status poll rebuilds the strip, so the
+  // choice has to live outside the DOM.
+  const _laneStripOpen = new Set();
   // Status polls follow focus. Keep each pane's last matching snapshot for
   // transcript renders that arrive while the other pane is focused.
   const _laneStatusByPane = new WeakMap();
@@ -12528,18 +12529,21 @@
     return out;
   }
 
-  // One token before ": " is a ticket slug (addons-regulars-packs: offer …).
-  // The two glanceable words are the sentence after it, not that slug.
-  function _ticketWaitBrief(title) {
-    const raw = String(title || '').replace(/\s+/g, ' ').trim();
-    if (!raw) return { brief: '', compact: false };
-    let body = raw;
-    const colon = raw.indexOf(': ');
-    if (colon > 0 && colon <= 60 && !/\s/.test(raw.slice(0, colon))) {
-      body = raw.slice(colon + 2).trim();
-    }
-    const words = body.split(' ').filter(Boolean);
-    return { brief: words.slice(0, 2).join(' '), compact: words.length > 2 || body !== raw };
+  // One or two words that name a wait on its chip. Skips the ticket slug,
+  // [tags], file paths and filler, so "Copy the 209 missing Weave texts"
+  // reads "Copy 209", not "Copy the".
+  const _WAIT_CHIP_FILLER = new Set(('a an the this that these those of to in on at for from by with and or if is are be '
+    + 'urgent when once after until all each every any our your their its my it').split(' '));
+  function _waitChipLabel(title, fallback) {
+    let body = String(title || '').replace(/\s+/g, ' ').trim().replace(/^(?:\[[^\]]*\]\s*)+/, '');
+    const slug = body.match(/^[^\s:]*-[^\s:]*:\s+(?=\S)/);
+    if (slug) body = body.slice(slug[0].length);
+    const words = body.split(' ')
+      .filter(w => !/^~?\/\S+\//.test(w))
+      .map(w => w.replace(/^[^\p{L}\p{N}#$]+|[^\p{L}\p{N}%]+$/gu, ''))
+      .filter(Boolean);
+    const strong = words.filter(w => !_WAIT_CHIP_FILLER.has(w.toLowerCase()));
+    return (strong.length ? strong : words).slice(0, 2).join(' ') || String(fallback || '');
   }
 
   // Working-subagent strip at the end of the open transcript: one chip per
@@ -12611,11 +12615,10 @@
       }
       return metadata(watched || rows.length ? 'waiting' : 'not watched', reported);
     });
-    const titlesOpen = _laneTicketTitlesOpen.has(sid);
-    const ticketCompact = tickets.some(t => _ticketWaitBrief(t.title).compact);
+    const stripOpen = _laneStripOpen.has(sid);
     const sig = JSON.stringify([rows.map(c => c.id), agentMeta,
       waits.map(w => [w.id, !!w.stopped, _bgWaitOpen.has(sid + ':' + w.id)]), waitMeta,
-      tickets.map(t => [t.ref, t.title]), ticketMeta, pending, pendingMeta, titlesOpen]);
+      tickets.map(t => [t.ref, t.title]), ticketMeta, pending, pendingMeta, stripOpen]);
     if (existing) {
       if (existing.dataset.laneSig === sig && existing.dataset.sid === sid) {
         // Events appended after it would strand it mid-transcript.
@@ -12639,12 +12642,33 @@
     // rows expand in place to show the command and its live output tail.
     const onlyStopped = !rows.length && !watched && (waits.length || pending.length);
     strip.classList.toggle('is-stopped', !!onlyStopped);
-    strip.classList.toggle('is-ticket-titles', titlesOpen && ticketCompact);
-    const titlesBtn = ticketCompact
-      ? '<button type="button" class="clls-titles-toggle" data-tickets-toggle aria-expanded="'
-        + (titlesOpen ? 'true' : 'false') + '">' + (titlesOpen ? 'Hide titles' : 'Show titles') + '</button>'
-      : '';
-    strip.innerHTML = '<div class="clls-head"><div class="clls-label">' + (onlyStopped ? 'Waiting on, but nothing is watching' : 'Waiting on') + '</div>' + titlesBtn + '</div>' + rows.map((c, i) => {
+    strip.classList.toggle('is-collapsed', !stripOpen);
+    // A ticket that needs an answer comes first, so it stays visible when the
+    // line is too narrow for every chip. The count always covers all of them.
+    const chips = [
+      ...tickets.map((t, i) => ({ kind: 'ticket', ask: !!t.needs_input || t.status === 'awaiting_answer',
+        text: _waitChipLabel(t.title, t.ref), tip: t.ref + (t.title ? ' · ' + t.title : '') + ' · ' + ticketMeta[i] })),
+      ...rows.map((c, i) => {
+        const label = sidebarRowDisplayTitle(c.display_name || c.ai_title || c.first_message || c.id);
+        return { kind: 'agent', text: _waitChipLabel(label, 'agent'), tip: label + ' · ' + agentMeta[i] };
+      }),
+      ...waits.map((w, i) => ({ kind: w.stopped ? 'stopped' : 'wait',
+        text: _waitChipLabel(w.label, w.kind === 'monitor' ? 'watch' : 'command'), tip: (w.label || w.id) + ' · ' + waitMeta[i] })),
+      ...pending.map((p, i) => ({ kind: watched || rows.length ? 'wait' : 'stopped',
+        text: _waitChipLabel(p.text, p.kind), tip: p.text + ' · ' + pendingMeta[i] })),
+    ];
+    chips.sort((a, b) => Number(!!b.ask) - Number(!!a.ask));
+    const label = !onlyStopped ? 'Waiting on' : stripOpen ? 'Waiting on, but nothing is watching' : 'Unwatched';
+    const headTip = (onlyStopped ? 'Nothing is watching these, so the session will not wake for them. ' : '')
+      + chips.length + ' waiting: ' + chips.map(c => (c.ask ? 'needs answer: ' : '') + c.text).join(', ');
+    const labelBtn = '<button type="button" class="clls-label" data-strip-toggle aria-expanded="' + (stripOpen ? 'true' : 'false') + '"'
+      + ' title="' + escA(headTip) + '" aria-label="' + escA(label + '. ' + headTip) + '">'
+      + esc(label) + ' <span class="clls-count">' + chips.length + '</span></button>';
+    const chipsHtml = stripOpen ? '' : '<div class="clls-chips" aria-hidden="true">' + chips.map(c =>
+      '<span class="clls-chip is-' + c.kind + (c.ask ? ' is-ask' : '') + '" title="' + escA(c.tip) + '">' + esc(c.text) + '</span>').join('') + '</div>';
+    const caret = '<span class="clls-caret" aria-hidden="true">' + (stripOpen ? '▾' : '▸') + '</span>';
+    const head = '<div class="clls-head">' + labelBtn + chipsHtml + caret + '</div>';
+    strip.innerHTML = !stripOpen ? head : head + rows.map((c, i) => {
       const label = sidebarRowDisplayTitle(c.display_name || c.ai_title || (c.first_message || '') || c.id);
       return '<button type="button" class="clls-row" data-conv-open="' + escA(c.id) + '"'
         + ' title="' + escA('Open sub-agent transcript: ' + label) + '">'
@@ -12670,8 +12694,6 @@
         + (open ? _bgWaitPanelHtml(view, sid, w) : '')
         + '</div>';
     }).join('') + tickets.map((t, i) => {
-      const brief = _ticketWaitBrief(t.title);
-      const visible = (titlesOpen || !brief.compact) ? String(t.title || '') : brief.brief;
       const tip = (t.ref + (t.title ? ' · ' + t.title : ''))
         + '. WatchTower messages this session when this ticket moves. Click to open it.';
       return '<a href="#" class="clls-row is-ticket watchtower-ticket-link" data-watchtower-ticket="' + escA(t.ref) + '"'
@@ -12679,7 +12701,7 @@
         + '<span class="conv-subagent-live-dot" aria-hidden="true"></span>'
         + '<span class="clls-kind">ticket</span>'
         + '<span class="clls-ref">' + esc(t.ref) + '</span>'
-        + (visible ? '<span class="clls-text">' + esc(visible) + '</span>' : '')
+        + (t.title ? '<span class="clls-text">' + esc(t.title) + '</span>' : '')
         + '<span class="clls-since">' + esc(ticketMeta[i]) + '</span>'
         + '<span class="clls-go" aria-hidden="true">›</span></a>';
     }).join('') + pending.map((p, i) => {
@@ -12715,14 +12737,19 @@
         }
         return;
       }
-      const titlesToggle = t && t.closest && t.closest('[data-tickets-toggle]');
-      if (titlesToggle) {
+      const inHead = t && t.closest && t.closest('.clls-head');
+      if (inHead && !t.closest('.session-tasks')) {
         ev.preventDefault();
         ev.stopPropagation();
-        if (_laneTicketTitlesOpen.has(sid)) _laneTicketTitlesOpen.delete(sid);
-        else _laneTicketTitlesOpen.add(sid);
+        const hadFocus = !!document.activeElement && strip.contains(document.activeElement);
+        const opening = !_laneStripOpen.has(sid);
+        if (opening) _laneStripOpen.add(sid); else _laneStripOpen.delete(sid);
         strip.dataset.laneSig = '';
         updateLiveLaneStrip(view);
+        const next = view.querySelector(':scope > .conv-live-lane-strip');
+        if (next && hadFocus) next.querySelector('[data-strip-toggle]')?.focus({ preventScroll: true });
+        // The block sits at the transcript's end, so its rows open below the fold.
+        if (next && opening) next.scrollIntoView({ block: 'nearest' });
         return;
       }
       const toggle = t && t.closest && t.closest('[data-bg-toggle]');

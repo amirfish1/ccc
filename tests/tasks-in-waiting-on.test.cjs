@@ -117,8 +117,8 @@ test('Tasks ride in the Waiting on head and move back to the composer', async ()
     assert.equal(result.readsAfterReply, 0);
     assert.equal(result.reads, 1);
     assert.equal(result.retired.count, 0);
-    // Head line + one ticket row: joining the head adds no line of its own.
-    assert.ok(result.stripHeight < 60, 'strip height ' + result.stripHeight);
+    // Closed, the block is one line even with the task list in it.
+    assert.ok(result.stripHeight < 30, 'strip height ' + result.stripHeight);
   } finally {
     await browser.close();
   }
