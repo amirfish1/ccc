@@ -234,6 +234,11 @@ def _deliver_locked(transport, session_id, text, delivery_id):
         return refused("session_busy", "A competing or unknown writer owns this thread")
     # A loaded thread keeps its native settings: omit them all.
     restored = {}
+    # Loading replays the last finished turn's token usage, which reads as a
+    # running turn. The read above proved that none of these is running.
+    finished = {turn.get("id") for turn in thread.get("turns") or [] if isinstance(turn, dict)}
+    finished.add(before.get("active_turn_id"))
+    finished.discard(None)
     if status == "notLoaded":
         refusal, restored = _load_thread(transport, session_id)
         if refusal:
@@ -242,9 +247,9 @@ def _deliver_locked(transport, session_id, text, delivery_id):
     # same transport.
     with _core._CODEX_APP_SERVER_LOCK:
         state = _core._CODEX_APP_SERVER_THREAD_STATE.setdefault(session_id, {})
-        stale_turn = before.get("active_turn_id")
-        if status == "notLoaded" and stale_turn and state.get("active_turn_id") == stale_turn:
+        if status == "notLoaded" and state.get("active_turn_id") in finished:
             state.pop("active_turn_id", None)
+            state.pop("turn_started_at", None)
         if (transport is not _core._CODEX_APP_SERVER_TRANSPORT
                 or not _core._codex_app_server_is_live()
                 or _busy(state)):

@@ -216,6 +216,25 @@ def test_stale_turn_id_on_an_unloaded_thread_does_not_block(worker):
     assert codex_scoped.deliver_here(SID, "hi")["ok"]
 
 
+def test_replayed_usage_of_a_finished_turn_does_not_block(worker, monkeypatch):
+    # Real Codex sends this right after thread/resume (seen live, CCC-1004).
+    monkeypatch.setattr(server, "_save_codex_app_server_state_unlocked", lambda *a, **k: None)
+    worker.unload()
+    worker.replies["thread/read"]["result"]["thread"]["turns"] = [
+        {"id": "finished", "status": "completed"}, {"id": "cut-off", "status": "interrupted"}]
+    original = server._codex_app_server_request_to_transport
+
+    def rpc(transport, method, params, **kwargs):
+        if method == "thread/resume":
+            server._codex_app_server_handle_notification("thread/tokenUsage/updated", {
+                "threadId": SID, "turnId": "finished", "tokenUsage": {}})
+            assert server._CODEX_APP_SERVER_THREAD_STATE[SID]["active_turn_id"] == "finished"
+        return original(transport, method, params, **kwargs)
+
+    monkeypatch.setattr(server, "_codex_app_server_request_to_transport", rpc)
+    assert codex_scoped.deliver_here(SID, "hi")["ok"]
+
+
 def test_a_new_turn_during_the_load_still_blocks(worker, monkeypatch):
     server._CODEX_APP_SERVER_THREAD_STATE[SID] = {"status": "notLoaded", "active_turn_id": "old"}
     worker.unload()
