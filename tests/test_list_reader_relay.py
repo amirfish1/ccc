@@ -232,6 +232,15 @@ def test_all_preview_read_is_relayed_instead_of_built(monkeypatch):
         ("list_server", "relayed", True)]
 
 
+def test_preview_relay_outwaits_a_reader_rebuild(monkeypatch):
+    handler, _ = _dashboard_handler(monkeypatch, {"ready": True, "http_port": 19081})
+    waits = []
+    monkeypatch.setattr(list_reader, "relay",
+                        lambda handler, port, headers_s=None: waits.append(headers_s) or True)
+    assert handler._list_preview_reader_relay("")
+    assert waits == [list_reader.RELAY_HISTORY_HEADERS_S]
+
+
 def test_own_preview_token_stays_on_the_dashboard(monkeypatch):
     import server
 

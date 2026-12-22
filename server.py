@@ -43048,7 +43048,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
         if since or _conv_reader.is_child() or not list_reader.enabled():
             return False
         port = self._list_reader_port()
-        return bool(port) and list_reader.relay(self, port)
+        # A reader rebuilding under load can need over 3 s (4.1 s seen); giving
+        # up then starts the same build again here and takes longer.
+        return bool(port) and list_reader.relay(
+            self, port, headers_s=list_reader.RELAY_HISTORY_HEADERS_S)
 
     def _archive_page_reader_relay(self):
         """Keep full-corpus projection on the existing sidebar reader when present."""
