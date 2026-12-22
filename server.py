@@ -17507,21 +17507,14 @@ def _warm_boot_stores_for_restart():
 def _start_boot_store_prefetch():
     """CCC-965: read cold boot stores front to back ahead of their scattered loads.
 
-    Returns True when the archive store is being read from disk; main() then
-    loads the metadata first (CCC-987), so that store is read first too.
+    The metadata comes first because main() loads it first (CCC-987).
     """
     from ccc_server import boot_prefetch
     try:
         meta, archive = _boot_store_paths()
-        archive_db = archive[0]
-        # Probe once: a miss starts kernel readahead, so a second probe reads warmer.
-        share = boot_prefetch.cold_share(archive_db)
-        cold = share is not None and share >= boot_prefetch.COLD_SHARE
-        started = boot_prefetch.start(meta + archive if cold else archive + meta, shares={archive_db: share})
-        return cold and started is not None
+        boot_prefetch.start(meta + archive)
     except Exception as exc:  # Best effort: the loads read on demand anyway.
         print(f"  [boot-prefetch] not started: {type(exc).__name__}: {exc}")
-        return False
 
 
 def _compact_conv_meta_store():
@@ -56464,16 +56457,15 @@ def main():
     _raise_open_file_limit()
     _memory_release.start()
     migrate_state_dir()
-    # CCC-987: metadata, stats and the session graph need nothing from the
-    # archive. When that ~640 MB store is cold, decode them while the
-    # prefetch reads it: boot used to idle ~2 s on that disk read first.
-    # When it is cached there is no wait to fill, and loading them later
-    # lets the reader and helper processes start sooner.
-    archive_cold = _start_boot_store_prefetch()
+    # Every bulk load runs here, before any thread or helper process starts.
+    # Metadata decode is ~1 s of Python; after the threads it shared the GIL
+    # and took 2-3.5 s on a busy host, all of it before serving (CCC-1000).
+    # The archive goes last: when that ~640 MB store is cold, the prefetch
+    # reads it while the others decode (CCC-987).
+    _start_boot_store_prefetch()
     with _boot_gc_paused():
-        if archive_cold:
-            _load_boot_metadata()
-            _load_boot_session_graph()
+        _load_boot_metadata()
+        _load_boot_session_graph()
         _preload_archive_response_cache()
         _preload_list_overlay_inputs()
     _boot_mark("preloads")
@@ -56504,9 +56496,6 @@ def main():
     # Keep spawn stats across a dashboard restart -- otherwise restarting
     # mid-investigation throws away the evidence you restarted to look at.
     _spawn_timeline_load()
-    if not archive_cold:
-        with _boot_gc_paused():
-            _load_boot_session_graph()
     _start_session_graph_codex_refresh()
     # Presentation sync and fenced legacy imports only. WatchTower owns
     # supervision deadlines and delivery independently of browser polling.
@@ -56601,9 +56590,6 @@ def main():
         target=lambda: _wt_list_items_refresh_background(max_age=0),
         name="ccc-wt-items-prewarm", daemon=True,
     ).start()
-    if not archive_cold:
-        with _boot_gc_paused():
-            _load_boot_metadata()
     _load_effective_repo_cache()
     _load_bg_route_cpu()
     # Seed _SEEN_INTERRUPTS from the resume ledger BEFORE any background

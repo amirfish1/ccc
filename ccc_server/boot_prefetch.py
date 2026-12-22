@@ -167,8 +167,8 @@ def read_sequential(path):
         os.close(fd)
 
 
-def _prefetch_one(path, log, shares):
-    share = shares[path] if path in shares else cold_share(path)
+def _prefetch_one(path, log):
+    share = cold_share(path)
     entry = {"path": str(path), "cold_share": share, "bytes": 0, "seconds": 0.0}
     name = os.path.basename(str(path))
     if share is None or share < COLD_SHARE:
@@ -189,24 +189,23 @@ def _prefetch_one(path, log, shares):
     return entry
 
 
-def prefetch(paths, log=print, *, shares=None):
+def prefetch(paths, log=print):
     """Prefetch each cold file in order. Returns one result dict per path.
 
     Pass the stores in the order boot loads them: the disk is
     bandwidth-bound, so a load waits for everything listed before it.
-    ``shares`` holds cold_share() results the caller already has.
     """
-    return [_prefetch_one(path, log, shares or {}) for path in paths]
+    return [_prefetch_one(path, log) for path in paths]
 
 
-def start(paths, log=print, *, shares=None):
+def start(paths, log=print):
     """Run prefetch() on a daemon thread. CCC_BOOT_PREFETCH=0 disables."""
     if os.environ.get("CCC_BOOT_PREFETCH", "1") == "0":
         return None
     paths = [p for p in paths if p]
     if not paths:
         return None
-    thread = threading.Thread(target=prefetch, args=(paths,), kwargs={"log": log, "shares": shares},
+    thread = threading.Thread(target=prefetch, args=(paths,), kwargs={"log": log},
                               name="ccc-boot-prefetch", daemon=True)
     thread.start()
     return thread

@@ -15,32 +15,25 @@ class ArchiveBootPreloadTest(unittest.TestCase):
         self.assertLess(preload, first_thread)
         self.assertLess(preload, source.index("_conv_reader.start("))
 
-    def test_cold_archive_loads_metadata_during_the_disk_read(self):
-        # CCC-987: boot idled ~2 s on the cold archive's disk read, then
-        # decoded metadata and built the session graph. They overlap now;
-        # a cached archive keeps the order that starts the readers sooner.
+    def test_bulk_loads_run_before_any_thread_or_helper(self):
+        # CCC-1000: decoded after the boot threads started, metadata shared
+        # the GIL with them and took 2-3.5 s instead of ~1 s. It precedes the
+        # archive so a cold archive is read from disk meanwhile (CCC-987).
         source = inspect.getsource(server.main)
-        cold = source.index("if archive_cold:")
-        preload = source.index("_preload_archive_response_cache()")
-        for step in ("_load_boot_metadata()", "_load_boot_session_graph()"):
-            self.assertEqual(source.count(step), 2)
-            self.assertLess(cold, source.index(step))
-            self.assertLess(source.index(step), preload)
-            self.assertLess(source.index("_conv_reader.start("), source.rindex(step))
-        self.assertEqual(source.count("if not archive_cold:"), 2)
+        steps = ["_start_boot_store_prefetch()", "_load_boot_metadata()", "_load_boot_session_graph()",
+                 "_preload_archive_response_cache()", "threading.Thread("]
+        for step in steps[:-1]:
+            self.assertEqual(source.count(step), 1)
+        at = [source.index(step) for step in steps]
+        self.assertEqual(at, sorted(at))
+        self.assertLess(at[3], source.index("_conv_reader.start("))
 
     def test_prefetch_order_follows_the_load_order(self):
         from ccc_server import boot_prefetch
-        for share, first, cold in ((1.0, "conv_meta", True), (0.0, "archive", False), (None, "archive", False)):
-            with mock.patch.object(boot_prefetch, "cold_share", return_value=share), \
-                    mock.patch.object(boot_prefetch, "start") as start:
-                self.assertIs(server._start_boot_store_prefetch(), cold)
-            paths = start.call_args.args[0]
-            self.assertEqual(len(paths), 4)
-            self.assertIn(first, str(paths[0]).rsplit("/", 1)[1].replace("-", "_"))
-        with mock.patch.object(boot_prefetch, "cold_share", return_value=1.0), \
-                mock.patch.object(boot_prefetch, "start", return_value=None):
-            self.assertIs(server._start_boot_store_prefetch(), False)  # CCC_BOOT_PREFETCH=0
+        with mock.patch.object(boot_prefetch, "start") as start:
+            server._start_boot_store_prefetch()
+        meta, archive = server._boot_store_paths()
+        start.assert_called_once_with(meta + archive)
 
     def test_session_graph_failure_never_blocks_boot(self):
         with mock.patch.object(server, "_session_graph_build_from_all_sources", side_effect=OSError("disk")), \

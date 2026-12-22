@@ -144,8 +144,6 @@ def test_stores_are_read_in_the_order_given(monkeypatch):
     results = boot_prefetch.prefetch(["meta", "archive"], log=lambda _m: None)
     assert reads == ["meta", "archive"]
     assert [r["path"] for r in results] == reads
-    # A share the caller measured is used instead of a second probe.
-    assert boot_prefetch.prefetch(["meta"], log=lambda _m: None, shares={"meta": 0.0})[0]["skipped"]
 
 
 def test_batched_load_matches_row_by_row_decode(tmp_path):
