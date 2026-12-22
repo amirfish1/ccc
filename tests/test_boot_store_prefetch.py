@@ -98,7 +98,7 @@ def test_restart_warm_gives_up_on_a_stalled_disk(monkeypatch):
 def test_restart_warms_stores_before_it_stops_accepting(monkeypatch):
     import server
     order = []
-    monkeypatch.setattr(server, "_warm_boot_stores_for_restart", lambda: order.append("warm"))
+    monkeypatch.setattr(server, "_warm_boot_stores_for_restart", lambda force: order.append("warm"))
     # False cancels the restart, so nothing is exec'd.
     monkeypatch.setattr(server, "_quiesce_http_for_restart", lambda **_k: order.append("quiesce"))
 
@@ -109,6 +109,27 @@ def test_restart_warms_stores_before_it_stops_accepting(monkeypatch):
     monkeypatch.setattr(server.threading, "Timer", Now)
     server._schedule_restart()
     assert order == ["warm", "quiesce"]
+
+
+def test_only_a_routine_restart_waits_out_a_slow_disk(monkeypatch):
+    import server
+    waits = []
+    monkeypatch.setattr(server, "_boot_store_paths", lambda: ([], []))
+    monkeypatch.setattr(boot_prefetch, "warm", lambda _paths, timeout: waits.append(timeout))
+    monkeypatch.setattr(server, "_quiesce_http_for_restart", lambda **_k: False)
+
+    class Now:
+        def __init__(self, _delay, fn):
+            self.start = fn
+
+    monkeypatch.setattr(server.threading, "Timer", Now)
+    server._schedule_restart()
+    server._schedule_restart(force=True)
+    routine, forced = waits
+    assert forced <= 15
+    # 162 MB in 15 s was the overloaded disk; about 1 GB has to fit, and the
+    # drain and boot still have to fit in the clients' 120 s.
+    assert 45 <= routine <= 75
 
 
 def _fill(legacy, rows, size):

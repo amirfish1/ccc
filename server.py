@@ -17525,15 +17525,21 @@ def _boot_store_paths():
 
 
 # Longest a restart waits, still serving, for its successor's stores to be read.
-_RESTART_WARM_TIMEOUT_S = 15.0
+# On an overloaded disk 15 s covered 162 MB of about 1 GB, and the successor read
+# the rest with nobody served: 28 s to boot instead of 4 (CCC-1002). A forced
+# restart keeps the short wait: a person asked for it, often on a stuck dashboard.
+# Restart clients give up after 120 s, which must also cover the drain and boot.
+_RESTART_WARM_TIMEOUT_S = 60.0
+_RESTART_WARM_FORCED_TIMEOUT_S = 15.0
 
 
-def _warm_boot_stores_for_restart():
+def _warm_boot_stores_for_restart(force=False):
     """CCC-993: cache the successor's boot stores before the outage starts."""
     from ccc_server import boot_prefetch
     try:
         meta, archive = _boot_store_paths()
-        boot_prefetch.warm(meta + archive, timeout=_RESTART_WARM_TIMEOUT_S)
+        boot_prefetch.warm(meta + archive, timeout=(
+            _RESTART_WARM_FORCED_TIMEOUT_S if force else _RESTART_WARM_TIMEOUT_S))
     except Exception as exc:  # Best effort: never block a restart.
         print(f"  [restart-warm] skipped: {type(exc).__name__}: {exc}")
 
@@ -29175,7 +29181,7 @@ def _schedule_restart(delay=0.5, *, caller="internal", reason="scheduled-restart
 
     def _go():
         # Before the drain: from there on, new requests wait for the successor.
-        _warm_boot_stores_for_restart()
+        _warm_boot_stores_for_restart(force)
         try:
             sys.stdout.flush()
             sys.stderr.flush()
