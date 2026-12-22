@@ -177,6 +177,7 @@ def test_restart_is_recorded_only_after_drain_succeeds(monkeypatch):
                  'os': SimpleNamespace(execvp=lambda executable, argv: recorded.append(('exec',))),
                  '_RESTART_OUTCOME': {},
                  '_server_launch_argv': lambda: ['server.py'],
+                 '_warm_boot_stores_for_restart': lambda: None,
                  '_quiesce_http_for_restart': lambda: False}
     exec(compile(ast.Module(body=[function], type_ignores=[]), '<shipped scheduler>', 'exec'), namespace)
     namespace['_schedule_restart'](caller='test-cli', reason='manual-restart')

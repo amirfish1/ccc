@@ -210,3 +210,33 @@ def start(paths, log=print, *, shares=None):
                               name="ccc-boot-prefetch", daemon=True)
     thread.start()
     return thread
+
+
+def warm(paths, *, timeout, log=print):
+    """Cache every cold chunk of ``paths`` before an in-place restart (CCC-993).
+
+    The outgoing dashboard calls this while it still serves requests, so the
+    disk read (640 MB, 2-6 s depending on what else uses the disk) no longer
+    happens inside the outage. No residency threshold: cached chunks cost
+    almost nothing to skip. Returns False when ``timeout`` ran out first; the
+    read then carries on behind the caller and boot prefetches what is left.
+    """
+    if os.environ.get("CCC_BOOT_PREFETCH", "1") == "0":
+        return True
+    t0 = time.perf_counter()
+    done = [0]
+
+    def run():
+        for path in paths:
+            try:
+                done[0] += read_sequential(path)
+            except (OSError, AttributeError):
+                continue  # Missing WAL or unreadable store: boot copes.
+
+    thread = threading.Thread(target=run, name="ccc-restart-warm", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    finished = not thread.is_alive()
+    log(f"  [restart-warm] boot stores {'cached' if finished else 'still reading'}, "
+        f"{done[0] / 1e6:.0f} MB from disk in {time.perf_counter() - t0:.2f}s")
+    return finished

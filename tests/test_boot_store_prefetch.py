@@ -3,6 +3,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,48 @@ def test_missing_and_empty_files_are_skipped(tmp_path):
 def test_start_honours_off_switch(monkeypatch, tmp_path):
     monkeypatch.setenv("CCC_BOOT_PREFETCH", "0")
     assert boot_prefetch.start([tmp_path / "x"]) is None
+
+
+def test_restart_warm_caches_stores_without_a_threshold(tmp_path, monkeypatch):
+    monkeypatch.delenv("CCC_BOOT_PREFETCH", raising=False)
+    path = _disk_file(tmp_path, 16 << 20)
+    if path is None:
+        pytest.skip("no filesystem with non-blocking reads")
+    try:
+        _evict(path)
+        logs = []
+        assert boot_prefetch.warm([path.parent / "missing-wal", path], timeout=30, log=logs.append)
+        assert boot_prefetch.cold_share(path) == 0.0
+        # The watch attributes "[boot-prefetch]" lines to the boot above them.
+        assert len(logs) == 1 and "[restart-warm]" in logs[0] and "[boot-prefetch]" not in logs[0]
+    finally:
+        shutil.rmtree(path.parent, ignore_errors=True)
+
+
+def test_restart_warm_gives_up_on_a_stalled_disk(monkeypatch):
+    monkeypatch.delenv("CCC_BOOT_PREFETCH", raising=False)
+    release = threading.Event()
+    monkeypatch.setattr(boot_prefetch, "read_sequential", lambda _p: release.wait(30) and 0)
+    try:
+        assert boot_prefetch.warm(["a"], timeout=0.05, log=lambda _m: None) is False
+    finally:
+        release.set()
+
+
+def test_restart_warms_stores_before_it_stops_accepting(monkeypatch):
+    import server
+    order = []
+    monkeypatch.setattr(server, "_warm_boot_stores_for_restart", lambda: order.append("warm"))
+    # False cancels the restart, so nothing is exec'd.
+    monkeypatch.setattr(server, "_quiesce_http_for_restart", lambda **_k: order.append("quiesce"))
+
+    class Now:
+        def __init__(self, _delay, fn):
+            self.start = fn
+
+    monkeypatch.setattr(server.threading, "Timer", Now)
+    server._schedule_restart()
+    assert order == ["warm", "quiesce"]
 
 
 def _fill(legacy, rows, size):

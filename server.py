@@ -17421,18 +17421,38 @@ def _load_boot_metadata():
     _boot_mark("conv-meta")
 
 
+def _boot_store_paths():
+    """(metadata, archive) store files, each database followed by its WAL."""
+    from ccc_server import archive_store, conv_meta_store
+    return tuple([db, Path(f"{db}-wal")] for db in (
+        conv_meta_store.database_path(_CONV_META_CACHE_FILE),
+        archive_store.database_path(_ARCHIVE_RESPONSE_CACHE_FILE)))
+
+
+# Longest a restart waits, still serving, for its successor's stores to be read.
+_RESTART_WARM_TIMEOUT_S = 15.0
+
+
+def _warm_boot_stores_for_restart():
+    """CCC-993: cache the successor's boot stores before the outage starts."""
+    from ccc_server import boot_prefetch
+    try:
+        meta, archive = _boot_store_paths()
+        boot_prefetch.warm(meta + archive, timeout=_RESTART_WARM_TIMEOUT_S)
+    except Exception as exc:  # Best effort: never block a restart.
+        print(f"  [restart-warm] skipped: {type(exc).__name__}: {exc}")
+
+
 def _start_boot_store_prefetch():
     """CCC-965: read cold boot stores front to back ahead of their scattered loads.
 
     Returns True when the archive store is being read from disk; main() then
     loads the metadata first (CCC-987), so that store is read first too.
     """
-    from ccc_server import archive_store, boot_prefetch, conv_meta_store
+    from ccc_server import boot_prefetch
     try:
-        archive_db = archive_store.database_path(_ARCHIVE_RESPONSE_CACHE_FILE)
-        meta_db = conv_meta_store.database_path(_CONV_META_CACHE_FILE)
-        archive = [archive_db, Path(f"{archive_db}-wal")]
-        meta = [meta_db, Path(f"{meta_db}-wal")]
+        meta, archive = _boot_store_paths()
+        archive_db = archive[0]
         # Probe once: a miss starts kernel readahead, so a second probe reads warmer.
         share = boot_prefetch.cold_share(archive_db)
         cold = share is not None and share >= boot_prefetch.COLD_SHARE
@@ -29064,6 +29084,8 @@ def _schedule_restart(delay=0.5, *, caller="internal", reason="scheduled-restart
     _RESTART_OUTCOME.update(state="draining", reason=reason)
 
     def _go():
+        # Before the drain: from there on, new requests wait for the successor.
+        _warm_boot_stores_for_restart()
         try:
             sys.stdout.flush()
             sys.stderr.flush()
