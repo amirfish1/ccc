@@ -758,6 +758,31 @@ def _browser_starved(row):
     return cause.startswith("browser did not run the page") or cause.startswith("machine suspended")
 
 
+def _slow_viewer_link(row):
+    """App load that was over budget only because of the viewer's link (CCC-988).
+
+    A link to an open app starts with the dashboard page's own request. On a
+    phone waking its VPN that request waited 4.8 s before the app page began,
+    while the server and the app itself took 0.2 s. detail.shell_timing.link_ms
+    is the wait for the first byte less the server's reported queue and handler
+    time. The sample is set aside only when the rest is within budget, so a
+    slow app on a slow link still counts. A sample without the split counts,
+    and so does one from a saturated machine: a starved proxy there looks like
+    a slow link from the browser.
+    """
+    if row.get("kind") != "app_ready" or _row_saturated(row):
+        return False
+    detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+    timing = detail.get("shell_timing")
+    try:
+        link = float(timing["link_ms"])
+        ms = float(row.get("ms") or 0)
+        budget = float(row.get("threshold_ms") or APP_READY_MS)
+    except (KeyError, TypeError, ValueError):
+        return False
+    return 0 < link <= ms and ms >= budget > ms - link
+
+
 def _row_app(row):
     detail = row.get("detail")
     app = detail.get("app") if isinstance(detail, dict) else ""
@@ -925,6 +950,8 @@ def _exclusion_reason(row):
         return "app_open"
     if _browser_starved(row):
         return "client"
+    if _slow_viewer_link(row):
+        return "link"
     try:
         load1, ncpu = row.get("load1"), row.get("ncpu")
         if load1 is not None and ncpu is not None and float(load1) > float(ncpu):
@@ -955,7 +982,7 @@ def _steady_split(rows):
 
 def _extreme_sample(row):
     return (
-        not _browser_starved(row) and
+        not _browser_starved(row) and not _slow_viewer_link(row) and
         (row.get("ms") or 0) >= _SINGLE_SAMPLE_BREACH_FACTOR * (row.get("threshold_ms") or 1)
         and not _row_grossly_saturated(row)
     )
@@ -983,6 +1010,7 @@ def evaluate_breach_pattern(events):
         breach_rows = [
             r for r in rows
             if r.get("breach") and not _row_saturated(r) and not _browser_starved(r)
+            and not _slow_viewer_link(r)
         ]
         if len(breach_rows) < 2 and not any(_extreme_sample(r) for r in rows):
             continue
@@ -1163,7 +1191,7 @@ def _build_note(pattern, state):
         % (pattern["kind"], pattern["count"], pattern["p50"], pattern["p95"], pattern["max"]),
         "Stats count steady-state samples only: warmup=false, load1<=ncpu, >=%dmin after a dashboard boot."
         % (BOOT_EXCLUDE_S // 60),
-        "Excluded: %d samples, p95=%sms (warmup=%d load1>ncpu=%d near-boot=%d browser-not-running=%d)"
+        "Excluded: %d samples, p95=%sms (warmup=%d load1>ncpu=%d near-boot=%d browser-not-running=%d slow-viewer-link=%d)"
         % (
             pattern.get("excluded_count", 0),
             pattern.get("excluded_p95", 0),
@@ -1171,6 +1199,7 @@ def _build_note(pattern, state):
             (pattern.get("excluded_reasons") or {}).get("load", 0),
             (pattern.get("excluded_reasons") or {}).get("boot", 0),
             (pattern.get("excluded_reasons") or {}).get("client", 0),
+            (pattern.get("excluded_reasons") or {}).get("link", 0),
         ),
         "Startup archive loads use the cold-load budget (including persisted warm caches).",
     ]

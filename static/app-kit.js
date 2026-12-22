@@ -215,16 +215,41 @@
   // the wait began (its own clock, in data-wait-from); the gap up to this
   // page's start is part of what someone waited. Read once: a later reload
   // inside the frame is a fresh load with no lead.
+  var shellPaged = false;
   var shellLead = (function () {
     try {
       var f = hostFrame();
       if (!f || f.dataset.waitFrom == null) return 0;
       var from = Number(f.dataset.waitFrom);
+      shellPaged = from === 0;
       delete f.dataset.waitFrom;
       var lead = window.performance.timeOrigin - (window.parent.performance.timeOrigin + from);
       return Number.isFinite(lead) && lead > 0 && lead < 60000 ? Math.round(lead) : 0;
     } catch (_) { return 0; }
   })();
+  // Where that lead went when it began with the dashboard page's request:
+  // getting connected and waiting for the first byte, less the time the
+  // server says it queued and handled the request, is the viewer's link
+  // (a phone waking its VPN waits here). null = the browser does not say.
+  function shellLink() {
+    try {
+      if (!shellPaged || !shellLead) return null;
+      var nav = window.parent.performance.getEntriesByType('navigation')[0];
+      if (!nav || !(nav.responseStart > 0)) return null;
+      var app = null, queued = 0;
+      (nav.serverTiming || []).forEach(function (item) {
+        if (!Number.isFinite(item.duration)) return;
+        if (item.name === 'app') app = item.duration;
+        if (item.name === 'req_wait') queued = item.duration;
+      });
+      if (app == null) return null;
+      var first = Math.min(nav.responseStart, shellLead);
+      return { link_ms: Math.round(Math.max(0, first - app - queued)),
+        conn_ms: Math.round(Math.max(0, nav.connectEnd - nav.connectStart)) || 0,
+        request_ms: Math.round(nav.requestStart) || 0, ttfb_ms: Math.round(nav.responseStart),
+        html_ms: Math.round(nav.responseEnd) || 0, server_ms: Math.round(app + queued) };
+    } catch (_) { return null; }
+  }
   function noteContent(d) {
     if (ready.content != null) return;
     ready.content = d && typeof d.ms === 'number' ? d.ms : performance.now();
@@ -243,7 +268,7 @@
     var agentOpen = ready.agentStart != null ? ready.agentStart : ready.agentAt;
     var out = { app: APP, ms: Math.round(Math.max(ready.content, agentOpen || 0)) + shellLead,
       full_ms: Math.round(Math.max(ready.content, ready.agentAt || 0)) + shellLead,
-      ready_on: agentOpen == null ? 'content' : 'agent_open', shell_lead_ms: shellLead,
+      ready_on: agentOpen == null ? 'content' : 'agent_open', shell_lead_ms: shellLead, shell_timing: shellLink(),
       content_ms: Math.round(ready.content),
       agent_ms: ready.agentAt == null ? null : Math.round(ready.agentAt), cached: ready.cached, framed: window.parent !== window,
       load_id: loadId, page_timing: timingSnapshot(window, ''),

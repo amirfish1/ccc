@@ -8,7 +8,7 @@ const start = source.indexOf("  var AGENT_KEY =");
 const end = source.indexOf('  // Freezes:', start);
 assert.ok(start > 0 && end > start);
 
-function harness({ hidden = false, brokenAgent = false, waitFrom, parentOrigin, webdriver = false } = {}) {
+function harness({ hidden = false, brokenAgent = false, waitFrom, parentOrigin, shellNav, webdriver = false } = {}) {
   const beacons = [], events = [];
   const nav = { startTime: 0, requestStart: 5.4, responseStart: 30.6,
     responseEnd: 50, domInteractive: 110, duration: 0, name: 'private-navigation' };
@@ -42,7 +42,8 @@ function harness({ hidden = false, brokenAgent = false, waitFrom, parentOrigin, 
   if (waitFrom !== undefined) {
     // Framed by the dashboard, whose page began before this one.
     ctx.frameElement = { hidden: false, dataset: { waitFrom } };
-    ctx.parent = { performance: { timeOrigin: parentOrigin }, postMessage() {} };
+    ctx.parent = { performance: { timeOrigin: parentOrigin,
+      getEntriesByType: type => type === 'navigation' && shellNav ? [shellNav] : [] }, postMessage() {} };
   }
   ctx.dispatchEvent = event => events.push(event);
   vm.createContext(ctx);
@@ -186,6 +187,29 @@ test('a tap in the rail counts from the tap, not from the dashboard page', () =>
   vm.runInContext("ready.agent = 'none'; sendReady();", ctx);
   assert.equal(beacons[0].ms, 240);
   assert.equal(beacons[0].detail.shell_lead_ms, 40);
+});
+
+test('the dashboard page wait is split into the viewer link and the server', () => {
+  const shellNav = { requestStart: 3900, connectStart: 100, connectEnd: 3890, responseStart: 4600,
+    responseEnd: 4700, name: 'http://localhost:8090/?ccc_app=private',
+    serverTiming: [{ name: 'app', duration: 60 }, { name: 'req_wait', duration: 5 }] };
+  const sent = options => {
+    const { ctx, beacons } = harness({ parentOrigin: 100000 - 4785, ...options });
+    ctx.noteContent({ ms: 203, cached: false });
+    vm.runInContext("ready.agent = 'none'; sendReady();", ctx);
+    return beacons[0];
+  };
+  const event = sent({ waitFrom: '0', shellNav });
+  assert.equal(event.ms, 4988);
+  assert.deepEqual({ ...event.detail.shell_timing },
+    { link_ms: 4535, conn_ms: 3790, request_ms: 3900, ttfb_ms: 4600, html_ms: 4700, server_ms: 65 });
+  assert.equal(JSON.stringify(event).includes('private'), false);
+  // Unknown stays unknown: no first-byte time, no server timing, no entry.
+  assert.equal(sent({ waitFrom: '0', shellNav: { ...shellNav, responseStart: 0 } }).detail.shell_timing, null);
+  assert.equal(sent({ waitFrom: '0', shellNav: { ...shellNav, serverTiming: [] } }).detail.shell_timing, null);
+  assert.equal(sent({ waitFrom: '0' }).detail.shell_timing, null);
+  // A tap in an open dashboard did not wait for the page request.
+  assert.equal(sent({ waitFrom: '50000', parentOrigin: 100000 - 50040, shellNav }).detail.shell_timing, null);
 });
 
 test('no lead without a dashboard note, or when the note is implausible', () => {
