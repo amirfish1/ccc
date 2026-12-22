@@ -620,6 +620,14 @@ class EngineHost:
                         timeout=int(args.get("timeout") or 20),
                     ),
                 }
+            if operation == "scoped_deliver":
+                # Dedicated immediate operation, like takeover_deliver: never
+                # the dispatch ledger or resume, both of which may queue.
+                from ccc_server import codex_scoped
+                return codex_scoped.deliver_here(
+                    args.get("session_id") or "", args.get("text") or "",
+                    start_transport=True,
+                )
             if operation == "spawn":
                 return legacy.spawn_session_codex(**args)
             if operation == "resume":

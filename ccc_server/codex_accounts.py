@@ -383,7 +383,7 @@ def route(operation, args):
         from ccc_server import codex_restart_gate
         if codex_restart_gate.is_foreground():
             forwarded['foreground'] = True
-        if operation in ('spawn', 'resume', 'inject') and 'delivery_id' not in forwarded:
+        if operation in ('spawn', 'resume', 'inject', 'scoped_deliver') and 'delivery_id' not in forwarded:
             from ccc_server import delivery
             bound = delivery.bound_id()
             if bound:

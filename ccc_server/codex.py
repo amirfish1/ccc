@@ -3740,15 +3740,21 @@ def _codex_resume_subagent_via_parent(params, response, timeout, *, _route=True,
     )
 
 
+def _codex_thread_open_params(params):
+    """thread/start or thread/resume params plus what every CCC thread gets."""
+    params = dict(params)
+    params["config"] = {**(params.get("config") or {}), **_codex_context_config()}
+    reminder = _core._CCC_SESSION_STATE_SYSTEM_PROMPT
+    instructions = params.get("developerInstructions") or ""
+    if reminder not in instructions:
+        params["developerInstructions"] = (instructions + "\n\n" + reminder).strip()
+    return params
+
+
 def _codex_app_server_request_once(method, params=None, timeout=20, *, _route=True, _null_params=False, _expected_generation=None):
     params = params or {}
     if method in ("thread/start", "thread/resume"):
-        params = dict(params)
-        params["config"] = {**(params.get("config") or {}), **_codex_context_config()}
-        reminder = _core._CCC_SESSION_STATE_SYSTEM_PROMPT
-        instructions = params.get("developerInstructions") or ""
-        if reminder not in instructions:
-            params["developerInstructions"] = (instructions + "\n\n" + reminder).strip()
+        params = _codex_thread_open_params(params)
     from ccc_server.codex_capabilities import codex_method_is_mutating
     mutating = codex_method_is_mutating(method)
     routed = _core._control_plane_engine_call(

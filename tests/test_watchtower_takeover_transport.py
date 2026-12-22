@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 import server
-from ccc_server import codex, codex_handover, continuation, runaway_hold
+from ccc_server import codex, codex_handover, codex_scoped, continuation, runaway_hold
 
 SID = "exact-thread"
 FLAGS = {"same_session": True, "no_queue": True, "skip_wt": True, "wt_origin": True}
@@ -61,6 +61,7 @@ def connected(monkeypatch):
             blocked = Mock(side_effect=AssertionError(name))
             monkeypatch.setattr(server, name, blocked)
             forbidden.append(blocked)
+    monkeypatch.setattr(codex_scoped, "_settle_later", lambda *a: None)
     monkeypatch.setenv("CCC_MESSAGING_BACKEND", "wt")
     yield calls, transport
     for blocked in forbidden:
@@ -197,7 +198,7 @@ def test_contended_lock_does_not_wait_or_break_lock(connected):
 @pytest.mark.parametrize("thread", [
     {"id": "replacement", "status": {"type": "idle"}},
     {"id": SID, "status": {"type": "active"}},
-    {"id": SID, "status": {"type": "notLoaded"}},
+    {"id": "replacement", "status": {"type": "notLoaded"}},
     {"id": SID},
     {"id": SID, "status": {"type": "idle"}, "turns": [{"id": "busy", "status": "inProgress"}]},
 ])
@@ -214,13 +215,6 @@ def test_writer_gate_never_falls_back(connected, monkeypatch, snapshot):
     monkeypatch.setattr(server, "_codex_thread_writer_snapshot", lambda sid: snapshot)
     assert inject()["code"] == "session_busy"
     assert len(connected[0]) == 1
-
-
-@pytest.mark.parametrize("kind", [None, "stdio"])
-def test_no_current_managed_transport_never_routes_to_worker(connected, monkeypatch, kind):
-    monkeypatch.setattr(server, "_CODEX_APP_SERVER_TRANSPORT", None if kind is None else SimpleNamespace(kind=kind))
-    assert inject()["code"] == "scoped_transport_unavailable"
-    assert connected[0] == []
 
 
 def test_native_non_codex_uses_engine_neutral_broker(connected, monkeypatch):
