@@ -293,6 +293,69 @@
     dialog.showModal();
   }
 
+  // Coding sessions under each client in the Clients list (CCC-990). A client
+  // can have several chats, so its sessions show once, under the newest one.
+  const SHOWN = 3;
+  const openClients = new Set();
+  let related = null, relatedAt = 0, relatedBusy = false;
+
+  // Refreshes in the background; repaint runs only when the answer changed.
+  function loadRelated(repaint) {
+    if (relatedBusy || document.hidden || Date.now() - relatedAt < TTL) return;
+    relatedBusy = true;
+    fetch('/api/client-sessions', { cache: 'no-store' })
+      .then(res => res.ok ? res.json() : null)
+      .then(next => {
+        const changed = next && JSON.stringify(next) !== JSON.stringify(related);
+        if (next) related = next;
+        relatedAt = Date.now();
+        if (changed) repaint();
+      })
+      .catch(() => { relatedAt = Date.now(); })
+      .finally(() => { relatedBusy = false; });
+  }
+
+  // Chat session id -> client, for the newest listed chat of each client.
+  function relatedLeads(rows) {
+    const newest = new Map();
+    for (const row of related ? rows : []) {
+      const sid = row.session_id || row.id, client = related.chats[sid];
+      if (!client || !related.clients[client] || row.trashed) continue;
+      const at = Number(row.modified || row.mtime) || 0, best = newest.get(client);
+      if (!best || at > best.at) newest.set(client, { sid, at });
+    }
+    return new Map([...newest].map(([client, best]) => [best.sid, client]));
+  }
+
+  // view: { icon(engine), time(seconds), working(session id), selected }
+  function relatedHtml(client, view) {
+    const entry = related && related.clients[client];
+    if (!entry) return '';
+    const open = openClients.has(client), rest = entry.sessions.length > SHOWN;
+    return '<div class="client-sessions" role="group" aria-label="Coding sessions">'
+      + (open ? entry.sessions : entry.sessions.slice(0, SHOWN)).map(s =>
+        '<button type="button" class="client-session' + (view.working(s.session_id) ? ' is-working' : '')
+        + (s.session_id === view.selected ? ' is-selected' : '') + '" data-client-session="' + esc(s.session_id)
+        + '" title="' + esc(s.title) + '"><span class="client-session-icon" aria-hidden="true">' + view.icon(s.engine)
+        + '</span><span class="client-session-title" dir="auto">' + esc(s.title) + '</span><span class="client-session-time">'
+        + esc(view.time(s.modified)) + '</span></button>').join('')
+      + (rest ? '<button type="button" class="client-session-more" data-client-more="' + esc(client)
+        + '" aria-expanded="' + open + '">' + (!open ? 'Show more'
+          : entry.total > entry.sessions.length ? 'Show fewer · latest ' + entry.sessions.length + ' of ' + entry.total : 'Show fewer') + '</button>' : '')
+      + '</div>';
+  }
+
+  function relatedClick(event, repaint) {
+    const session = event.target.closest('[data-client-session]');
+    const more = !session && event.target.closest('[data-client-more]');
+    if (!session && !more) return;
+    event.stopPropagation();
+    if (session) return root.cccOpenSession(session.dataset.clientSession);
+    const client = more.dataset.clientMore;
+    if (!openClients.delete(client)) openClients.add(client);
+    repaint();
+  }
+
   let routed = false;
   async function route(activate) {
     if (routed || !root.location?.search.includes('clients=')) return;
@@ -311,5 +374,5 @@
     if (row && document.querySelector('dialog.client-panel[open]')) root.cccOpenSession(row.session_id);
   }
 
-  root.CCCClientStrip = Object.freeze({ render, route, openPanel, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
+  root.CCCClientStrip = Object.freeze({ render, route, openPanel, loadRelated, relatedLeads, relatedHtml, relatedClick, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
 })(window);

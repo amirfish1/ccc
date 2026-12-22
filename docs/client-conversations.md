@@ -54,6 +54,18 @@ split on, an intake message that the router opened as a new case starts a new
 conversation too. Bracketed system and team notes, emoji reactions, the
 agent's own echoed messages and `team_senders` are not client messages.
 
+## Coding sessions per client
+
+`/api/client-sessions` lists, for each client with an eve chat, the coding
+sessions shown under it in the Clients tab. A session belongs to a client when
+it worked a ticket in the client's own WatchTower queue, or ran in that
+queue's repository. A queue or folder that two clients share belongs to
+neither. To include work done in another folder, list it by queue:
+
+```json
+{"session_folders": {"EXAMPLE": ["~/projects/example-site"]}}
+```
+
 ## Cost
 
 Each source file is parsed only when its modification time or size changes;

@@ -122,3 +122,49 @@ test('each draft says who wrote it and when it reached the inbox', () => {
   assert.match(html, /Drafted by ops-1798-proof · <time/);
   assert.doesNotMatch(html, /client-comms-gate/);
 });
+
+const sessions = n => Array.from({ length: n }, (_, i) => ({ session_id: 'w' + i, title: 'Task ' + i, engine: 'claude', modified: 100 - i }));
+const view = { icon: () => '', time: () => '1h', working: sid => sid === 'w1', selected: 'w2' };
+
+async function loadWithSessions(answer) {
+  const ctx = { document: { hidden: false }, fetch: async () => ({ ok: true, json: async () => answer }) };
+  ctx.window = ctx;
+  vm.runInNewContext(code.replace(/\}\)\(window\);\s*$/, '})(this);'), ctx);
+  await new Promise(done => ctx.CCCClientStrip.loadRelated(done));
+  return ctx;
+}
+
+test('coding sessions show once per client, under its newest listed chat', async () => {
+  const { CCCClientStrip: s } = await loadWithSessions({
+    chats: { a1: 'demo', a2: 'demo', a3: 'demo', b1: 'quiet' }, clients: { demo: { total: 1, sessions: sessions(1) } } });
+  const leads = s.relatedLeads([{ id: 'a1', modified: 5 }, { session_id: 'a2', modified: 9 },
+    { id: 'a3', modified: 20, trashed: true }, { id: 'b1', modified: 7 }, { id: 'other', modified: 50 }]);
+  assert.equal(JSON.stringify([...leads]), '[["a2","demo"]]');
+  assert.equal(s.relatedHtml('quiet', view), '');
+  assert.equal([...load().relatedLeads([{ id: 'a1' }])].length, 0);
+});
+
+test('a client shows three sessions until expanded, and titles are escaped', async () => {
+  const list = sessions(5);
+  list[0].title = '<img src=x>';
+  const ctx = await loadWithSessions({ chats: {}, clients: { demo: { total: 40, sessions: list }, few: { total: 3, sessions: sessions(3) } } });
+  const s = ctx.CCCClientStrip, count = html => html.match(/data-client-session=/g).length;
+  let html = s.relatedHtml('demo', view);
+  assert.equal(count(html), 3);
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /is-working" data-client-session="w1"/);
+  assert.match(html, /is-selected" data-client-session="w2"/);
+  assert.match(html, /aria-expanded="false">Show more</);
+  assert.doesNotMatch(s.relatedHtml('few', view), /data-client-more/);
+
+  const click = (key, value, repaint) => s.relatedClick({ stopPropagation() {}, target: {
+    closest: sel => sel === '[data-' + key + ']' ? { dataset: value } : null } }, repaint);
+  let painted = 0, opened = '';
+  ctx.cccOpenSession = sid => { opened = sid; };
+  click('client-more', { clientMore: 'demo' }, () => painted++);
+  html = s.relatedHtml('demo', view);
+  assert.equal(count(html), 5);
+  assert.match(html, /aria-expanded="true">Show fewer · latest 5 of 40</);
+  click('client-session', { clientSession: 'w3' }, () => painted++);
+  assert.deepEqual([opened, painted], ['w3', 1]);
+});

@@ -24119,6 +24119,22 @@
       ids.forEach(id => walk(id, 1));
       return out;
     };
+    // Clients list: each client's coding sessions sit under its newest chat.
+    const _repaintClients = () => renderArchiveList(document.getElementById('convSearch')?.value || '', { force: true });
+    let _clientLeads = null;
+    const _clientSessionsHtml = (c) => {
+      const strip = window.CCCClientStrip;
+      if (_ipSearchActive || _archiveEngineFilter() !== 'eve' || !strip?.relatedLeads) return '';
+      if (!_clientLeads) {
+        strip.loadRelated(_repaintClients);
+        _clientLeads = strip.relatedLeads(archiveData.filter(row => row.source === 'eve' || row.engine === 'eve'));
+      }
+      const lead = _clientLeads.get(c.session_id || c.id);
+      return lead ? strip.relatedHtml(lead, {
+        icon: getEngineSvg, time: relativeTime, selected: currentConversation,
+        working: sid => { const row = _sidebarLanes.byId.get(sid); return !!row && sidebarSessionWorking(row, _applyLiveOverlayToRow(row)); },
+      }) : '';
+    };
     const _renderRow = (c, opts = {}) => {
       c = _ultraFreshCurrent(c);
       // Flat results still represent spawned lanes, even without a cluster.
@@ -25469,7 +25485,8 @@
       // so the row's own click/drag handlers stay intact.
       + (_nyaInlineItem
           ? _nyaRowBlockHtml(_nyaInlineItem, _nyaInlineCollapsed)
-          : '');
+          : '')
+      + (client ? _clientSessionsHtml(c) : '');
     };
     const _repeatGroupHash = (s) => {
       let h = 0;
@@ -30381,6 +30398,10 @@
         $convList.classList.toggle('compact-rows', nextCompact);
         renderArchiveList(document.getElementById('convSearch')?.value || '', { force: true });
       });
+    }
+    if (!$convList._clientSessionsWired) {
+      $convList._clientSessionsWired = true;
+      $convList.addEventListener('click', ev => window.CCCClientStrip?.relatedClick?.(ev, _repaintClients));
     }
     // Per-row NYA collapse chevron. Delegated on the stable $convList, attached
     // ONCE (the wiring block re-runs each render), so it survives re-renders and

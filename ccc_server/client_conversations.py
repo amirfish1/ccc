@@ -335,7 +335,7 @@ def _eve_chats(src, idx, changed, live):
             "chat": data["chat"],
             "chat_key": "eve:" + data["session_id"],
             "session_id": data["session_id"], "agent": data["agent"],
-            "inbound": inbound,
+            "tenant": data["tenant"], "inbound": inbound,
             "outbound": [{"ts": ts, "model": m or data["model"]} for ts, m in data["outbound"]],
             "default_model": data["model"],
             "tickets_at": [{"ts": ts, "ref": ref, "title": title, "req": rid}

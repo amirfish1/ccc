@@ -38687,6 +38687,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             # chat sources, joined to its WatchTower tickets. Read-only.
             from ccc_server import client_conversations
             self.send_json(client_conversations.payload())
+        elif path == "/api/client-sessions":
+            # Coding sessions tied to each client by ticket or repo. Read-only.
+            from ccc_server import client_sessions
+            self.send_json(client_sessions.payload(_census_identity_map(), _wt_read_config()))
         elif path == "/api/client-conversations/activity":
             # Agent and WatchTower actions behind one conversation. Read-only.
             from ccc_server import client_conversations
