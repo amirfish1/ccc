@@ -547,7 +547,7 @@ def test_detached_delta_refreshes_antigravity_when_an_existing_transcript_grows(
     projected = server._archive_list_pack_static(rows[0], {})
     assert projected["last_assistant_preview"] == rows[0]["last_assistant_text"]
     persisted = archive_store.load(cache, key=key)["entries"][key]["conversations"]
-    assert persisted == [unrelated, rows[0]]
+    assert persisted == [rows[0], unrelated]  # The refreshed session keeps its place.
 
 
 def test_packed_preview_follows_canonical_order_and_backfills(tmp_path):

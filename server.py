@@ -18239,13 +18239,31 @@ def _archive_merge_engine_rows(cached_rows, engine, fresh_rows):
     """Replace one engine's whole row set in the cached rows (engine-scoped
     refresh). Unlike _archive_merge_incremental_rows — which patches by
     session id — this also drops that engine's vanished sessions, and leaves
-    every other engine's rows byte-identical."""
-    kept = [
-        r for r in cached_rows or []
-        if str((r or {}).get("engine") or (r or {}).get("source") or "") != engine
-    ]
-    kept.extend(fresh_rows or [])
-    return kept
+    every other engine's rows byte-identical.
+
+    A session keeps its place and only new ones go to the end. Regrouping the
+    engine's rows moved every stored row behind them: 109-327 MB of index
+    writes for one changed Codex session (CCC-1013)."""
+    def row_key(row):
+        return row.get("session_id") or row.get("id") or row.get("jsonl_path")
+
+    # Rows that share a key keep their build order, first cached place first.
+    fresh = list(fresh_rows or [])
+    waiting = {}
+    for index in range(len(fresh) - 1, -1, -1):
+        if isinstance(fresh[index], dict):
+            waiting.setdefault(row_key(fresh[index]), []).append(index)
+    placed = set()
+    merged = []
+    for row in cached_rows or []:
+        if str((row or {}).get("engine") or (row or {}).get("source") or "") != engine:
+            merged.append(row)
+        elif indexes := waiting.get(row_key(row)):
+            index = indexes.pop()
+            placed.add(index)
+            merged.append(fresh[index])
+    merged.extend(row for index, row in enumerate(fresh) if index not in placed)
+    return merged
 
 
 def _archive_merge_incremental_rows(cached_rows, fresh_rows, removed_paths):

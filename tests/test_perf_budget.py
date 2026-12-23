@@ -3792,6 +3792,92 @@ def test_detached_archive_file_delta_uses_point_lookup_when_safe(tmp_path, monke
         assert persisted["conversations"] == expected
 
 
+@pytest.mark.parametrize("vanished", [False, True])
+def test_archive_codex_refresh_writes_only_what_changed(tmp_path, monkeypatch, vanished):
+    """CCC-1013: one changed Codex session regrouped every Codex row behind
+    the newer Claude sessions, and rewrote the position of each row it passed."""
+    from ccc_server import archive_preview, archive_store
+
+    target = tmp_path / "archive.json"
+    key = server._archive_response_cache_key()
+    now = time.time()
+    # Codex rows sit between Claude rows, as after a full build and new sessions.
+    rows = [
+        {"session_id": f"s{i}", "engine": engine, "source": engine if engine == "codex" else "interactive",
+         "jsonl_path": f"/tmp/{i}.jsonl", "mtime": now - 30 * 86400 + i}
+        for i in range(1800) for engine in ["codex" if i % 3 else "claude"]
+    ]
+    codex = [dict(row) for row in rows if row["engine"] == "codex"]
+    changed = codex[5]
+    changed["mtime"] = now
+    if vanished:
+        codex.pop(2)
+    added = {"session_id": "new", "engine": "codex", "source": "codex",
+             "jsonl_path": "/tmp/new.jsonl", "mtime": now}
+    # The Codex scan answers newest first, unlike the stored order.
+    fresh = [added, *reversed(codex)]
+    monkeypatch.setattr(server, "_ARCHIVE_RESPONSE_CACHE_FILE", target)
+    monkeypatch.setattr(server, "_ARCHIVE_RESPONSE_CACHE", {})
+    archive_store.save(target, server._archive_response_snapshot({
+        key: {"cached_at": now - 10, "conversations": rows, "signature": "old"},
+    }), complete=True, sidebar_key=key,
+        sidebar_pages=(server._ARCHIVE_SIDEBAR_PACKED_VERSION, server._archive_list_pack_static))
+    monkeypatch.setattr(server, "_archive_corpus_signature", lambda: "new")
+    monkeypatch.setattr(server, "_archive_signature_delta", lambda old, new: ([], [], {"codex"}))
+    monkeypatch.setattr(server, "find_all_conversations", lambda **kw: [])
+    monkeypatch.setattr(server, "find_codex_conversations", lambda **kw: fresh)
+    monkeypatch.setattr(server, "find_codex_cloud_conversations", lambda **kw: [])
+    monkeypatch.setattr(server, "_save_conv_meta_cache", lambda: None)
+    monkeypatch.setattr(server, "_rehydrate_archive_cached_rows", lambda rows, **kw: rows)
+    statements = set()
+    connect = archive_store._connect
+
+    def traced(*args, **kwargs):
+        con = connect(*args, **kwargs)
+        con.set_trace_callback(statements.add)
+        return con
+
+    packed_pages = []
+    pack_page = archive_preview._pack_page
+    monkeypatch.setattr(archive_preview, "_pack_page", lambda con, key, page: (
+        packed_pages.append(page), pack_page(con, key, page))[1])
+    monkeypatch.setattr(archive_store, "_connect", traced)
+    server._archive_compute_rows(key, {}, detached=True)
+
+    assert server._ARCHIVE_COMPUTE_LAST_PHASES["engines"] == ["codex"]
+    assert not [sql for sql in statements if sql.startswith("UPDATE rows SET position")]
+    assert len([sql for sql in statements if sql.startswith("INSERT OR REPLACE INTO rows ")]) == 2
+    assert len([sql for sql in statements if sql.startswith("DELETE FROM rows ")]) == vanished
+    assert len(packed_pages) <= 2
+    persisted = archive_store.load(target, key=key)["entries"][key]["conversations"]
+    by_sid = {row["session_id"]: row for row in codex}
+    expected = [by_sid.get(row["session_id"], row) for row in rows
+                if row["engine"] == "claude" or row["session_id"] in by_sid]
+    assert persisted == [*expected, added]
+
+
+def test_archive_general_publish_renumbers_once_gaps_pile_up(tmp_path):
+    from ccc_server import archive_store
+
+    path = tmp_path / "archive.json"
+    rows = [{"session_id": f"s{i}", "mtime": i} for i in range(2000)]
+
+    def publish(stamp, rows, **kwargs):
+        assert archive_store.save(path, {"schema_version": 1, "entries": {
+            "base": {"cached_at": stamp, "conversations": rows}}}, complete=True, **kwargs)
+        with sqlite3.connect(archive_store.database_path(path)) as con:
+            stored = list(con.execute("SELECT sid,position FROM rows ORDER BY position"))
+        assert [sid for sid, _ in stored] == [row["session_id"] for row in rows]
+        return [position for _, position in stored]
+
+    assert publish(1, rows) == list(range(2000))
+    assert publish(2, rows[100:], base_entry={"cached_at": 1}) == list(range(100, 2000))
+    assert publish(3, rows[600:], base_entry={"cached_at": 2}) == list(range(1400))
+    # A row that moves back takes a free place and keeps the published order.
+    moved = [*rows[601:], rows[600]]
+    assert publish(4, moved, base_entry={"cached_at": 3}) == list(range(1, 1401))
+
+
 def test_archive_point_refresh_only_repacks_changed_preview_pages(tmp_path, monkeypatch):
     from ccc_server import archive_preview, archive_store
 

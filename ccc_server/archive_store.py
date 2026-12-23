@@ -30,6 +30,7 @@ from .sqlite_batch import fetch_rows as _sqlite_fetch_rows
 HOT_SECONDS = 7 * 86400
 _SIGNATURE_MAP_COMPRESS_MIN_BYTES = 64 << 10
 _SIGNATURE_MAP_MAX_BYTES = 64 << 20
+_MIN_POSITION_GAPS = 512
 _HISTORY_INVENTORY_PROBE_ROWS = 1024
 _HISTORY_INVENTORY_MIN_STALL = 0.008
 _HISTORY_BODY_BATCH_MAX_ROWS = 512
@@ -248,6 +249,24 @@ def _point_update_positions(con, key, rows):
     return existing, position
 
 
+def _stable_positions(identities, existing):
+    """Keep stored positions wherever the published order allows it.
+
+    Positions only have to increase. Closing the gap a removed row leaves
+    would move every row behind it. Return None to renumber from zero when
+    gaps pile up, since preview pages cover fixed ranges of positions.
+    """
+    positions = []
+    last = -1
+    for rid in identities:
+        stored = existing.get(rid)
+        last = max(last + 1, stored[1]) if stored is not None else last + 1
+        positions.append(last)
+    if last >= len(positions) + max(_MIN_POSITION_GAPS, len(positions) // 8):
+        return None
+    return positions
+
+
 def _publish_variant_metadata(con, key, stamp, metadata):
     maps = metadata.get('signature_maps')
     if maps:
@@ -352,11 +371,15 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
                 previous_hot = archive_sidebar_pages.hot_basis(con, key, previous[0], sidebar_pages[0])
             base_rows = {identity(row, index): row
                          for index, row in enumerate((base_entry or {}).get('conversations', ()))}
+            rows = [(identity(row, index), row) for index, row in enumerate(entry.get('conversations') or [])
+                    if isinstance(row, dict)]
+            stable = None
+            if base_entry is not None and not point_update:
+                stable = _stable_positions((rid for rid, _ in rows), existing)
             seen = set()
-            for index, row in enumerate(entry.get('conversations') or []):
-                if not isinstance(row, dict):
-                    continue
-                rid = identity(row, index)
+            for index, (rid, row) in enumerate(rows):
+                if stable is not None:
+                    index = stable[index]
                 if point_update:
                     if rid in existing:
                         index = existing[rid][1]

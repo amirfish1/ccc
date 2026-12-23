@@ -1,0 +1,1 @@
+- Archive refreshes after a Codex change write only the sessions that changed, instead of moving every stored row behind them (109 MB down to 0.4 MB in one measured refresh).
