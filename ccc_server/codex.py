@@ -9705,6 +9705,63 @@ def _codex_fetch_threads_in_home(
     return []
 
 
+def _codex_threads_for_reuse(settled):
+    """All threads, with prompt text loaded only for rows a caller must rebuild.
+
+    Codex copies the prompt into title, first_user_message and preview, so a
+    row fills a chain of overflow pages and every column after title sits at
+    the end of it: reading 10,700 rows walked 350 MB per refresh (CCC-1019).
+    The indexes alone hold what decides whether a row changed. settled(row)
+    gets {id, updated_at, archived, source}, where source is only filled for
+    subagents; a row it accepts is returned that way, any other in full.
+
+    Returns None when a store cannot answer from its indexes, or changed
+    between the two reads. The caller then reads every row in full.
+    """
+    from ccc_server.codex_accounts import homes
+    bases = [_core._codex_home()] if os.environ.get("CCC_CODEX_ACCOUNT_KEY") else homes()
+    deleted = _core._codex_deleted_thread_ids()
+    rows, order = {}, {}
+    for home in bases:
+        db = next(iter(_codex_state_db_candidates() if home == _core._codex_home()
+                       else _codex_state_db_candidates(home)), None)
+        if db is None:
+            continue
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.25)
+            try:
+                con.execute("BEGIN")
+                seconds = dict(_sqlite_fetch_rows(
+                    con, "SELECT rowid, updated_at FROM threads INDEXED BY idx_threads_updated_at",
+                    (), ("rowid", "updated_at")))
+                sources = dict(con.execute(
+                    "SELECT rowid, source FROM threads INDEXED BY idx_threads_source "
+                    "WHERE source LIKE '%subagent%'"))
+                found = _sqlite_fetch_rows(
+                    con, "SELECT rowid, id, archived, updated_at_ms FROM threads "
+                    "INDEXED BY idx_threads_archived_cwd_updated_at_ms",
+                    (), ("rowid", "id", "archived", "updated_at_ms"))
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return None
+        found.sort(key=lambda row: row[0])
+        for rowid, sid, archived, updated_ms in found:
+            if not sid or sid in rows or str(sid) in deleted:
+                continue
+            updated = seconds.get(rowid)
+            rows[sid] = {"id": sid, "updated_at": updated, "archived": archived,
+                         "source": sources.get(rowid) or ""}
+            order[sid] = updated_ms or (updated or 0) * 1000
+    wanted = {sid for sid, row in rows.items() if not settled(row)}
+    if wanted:
+        full = {row["id"]: row for row in _core._codex_fetch_threads(exact_ids=tuple(sorted(wanted)))}
+        if full.keys() != wanted:
+            return None
+        rows.update(full)
+    return [rows[sid] for sid in sorted(rows, key=order.__getitem__, reverse=True)]
+
+
 def _codex_spawn_edge_name(child_thread_id):
     """Human label for a codex-native spawn edge, e.g. "PR113 Independent Review".
 

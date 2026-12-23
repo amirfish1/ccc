@@ -1,0 +1,1 @@
+- Refreshing the session list after Codex activity no longer rereads every Codex prompt or every archived session, so it takes a few seconds instead of up to half a minute on a busy machine.

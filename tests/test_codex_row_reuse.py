@@ -7,6 +7,7 @@ from ccc_server import codex_parse
 def _fake(rollout, alive=False):
     fake = Mock()
     fake._codex_fetch_threads.return_value = [{'id': 's1', 'first_user_message': 'hello'}]
+    fake._codex_threads_for_reuse.return_value = None
     for name in ['_auto_titled_session_ids', '_load_repo_pins', '_load_session_name_overrides',
                  '_load_last_interactions', '_codex_spawn_parent_by_child', '_load_codex_parent_links',
                  '_codex_goals_snapshot', '_codex_app_server_activity_fields',

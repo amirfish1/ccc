@@ -117,7 +117,6 @@ def find_codex_conversations(
     37-79s per refresh in the detached worker). Historical aggregations set
     resolve_activity=False to omit live worker RPCs; normal views retain them.
     """
-    rows = _core._codex_fetch_threads(limit=limit)
     task_titles = _core._auto_titled_session_ids()
     if repo_only:
         repo_path = _core.resolve_repo_path(repo_path)
@@ -146,6 +145,37 @@ def find_codex_conversations(
     cutoff = _core._session_scan_cutoff_ts(include_old)
     max_rows = _core._session_scan_file_limit(include_old)
     spawn_by_sid = _core._codex_spawn_pid_by_thread_id()
+    now_s = time.time()
+
+    def reusable(sid):
+        prev = (reuse_rows or {}).get(sid)
+        if (isinstance(prev, dict) and not (spawn_by_sid.get(sid) or {}).get("alive")
+                and not prev.get("is_live")):
+            return prev
+        return None
+
+    def renamed(sid, prev):
+        override = name_overrides.get(sid)
+        return (override or "") != (prev.get("name_override") or "") or (
+            not override and prev.get("name_overridden"))
+
+    # Quiet sessions (Codex's updated_at unchanged and >10 min old) are
+    # reused with no disk access at all. Recent ones get the stat check:
+    # the rollout can be written a few seconds after updated_at moves.
+    def is_quiet(row, prev):
+        updated = row.get("updated_at")
+        return bool(prev is not None and updated and prev.get("codex_updated_at") == updated
+                    and _codex_ts_num(updated) < now_s - 600)
+
+    def settled(row):
+        prev = reusable(row["id"])
+        return is_quiet(row, prev) and not renamed(row["id"], prev)
+
+    rows = None
+    if reuse_rows and not repo_only and limit is None:
+        rows = _core._codex_threads_for_reuse(settled)
+    if rows is None:
+        rows = _core._codex_fetch_threads(limit=limit)
     rows = list(rows or [])
     rows.extend(_core._codex_capture_rows(rows, spawn_by_sid, repo_path if repo_only else None))
     # One read of the spawn-edge table for the whole scan; per-row lookups are
@@ -162,7 +192,6 @@ def find_codex_conversations(
     # per-row lookups are O(1) dict hits (perf gate: no per-row DB work).
     goals_by_sid = _core._codex_goals_snapshot()
     git_top_cache = {}
-    now_s = time.time()
     out = []
     scanned = 0
     for row in rows:
@@ -181,18 +210,9 @@ def find_codex_conversations(
                 continue
         capture = row.get("_ccc_capture")
         spawn_info = spawn_by_sid.get(sid) or {}
-        prev = (reuse_rows or {}).get(sid) if not capture else None
-        if not (isinstance(prev, dict) and not spawn_info.get("alive") and not prev.get("is_live")):
-            prev = None
+        prev = reusable(sid) if not capture else None
         db_updated = row.get("updated_at")
-        # Quiet sessions (Codex's updated_at unchanged and >10 min old) are
-        # reused with no disk access at all. Recent ones get the stat check:
-        # the rollout can be written a few seconds after updated_at moves.
-        quiet = bool(
-            prev is not None and db_updated
-            and prev.get("codex_updated_at") == db_updated
-            and _codex_ts_num(db_updated) < now_s - 600
-        )
+        quiet = is_quiet(row, prev)
         if quiet:
             path = Path(prev.get("jsonl_path") or "")
             st = None
@@ -212,9 +232,7 @@ def find_codex_conversations(
         )):
             r2 = dict(prev)
             override = name_overrides.get(sid)
-            if (override or "") != (prev.get("name_override") or "") or (
-                not override and prev.get("name_overridden")
-            ):
+            if renamed(sid, prev):
                 r2["display_name"] = _core._codex_display_name(
                     row, override=override,
                     title=attribution_title(row), first_message=r2.get("first_message") or "",
@@ -240,7 +258,8 @@ def find_codex_conversations(
                     or ""
                 ),
                 "model": row.get("model") or r2.get("model") or "",
-                "reasoning_effort": row.get("reasoning_effort") or "",
+                # A settled row comes from the indexes, without model settings.
+                "reasoning_effort": row.get("reasoning_effort", r2.get("reasoning_effort")) or "",
                 "goal": (goals_by_sid.get(sid) or {}).get("objective") or "",
                 "goal_status": (goals_by_sid.get(sid) or {}).get("status") or "",
             })

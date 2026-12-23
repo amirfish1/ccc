@@ -807,6 +807,51 @@ def _decode_full_batch(bodies):
     return [json.loads(body) for body in bodies]
 
 
+def _index_records(con, key):
+    """Yield every row's identity, sid, digest and position in archive order."""
+    cold = archive_read_ahead.ColdReads()
+    records = con.execute(
+        "SELECT identity,sid,digest,position FROM rows WHERE variant=? ORDER BY position", (key,))
+    ahead = False
+    while batch := records.fetchmany(256):
+        yield from batch
+        if not ahead and cold:
+            ahead = True
+            last, = con.execute("SELECT MAX(position) FROM rows WHERE variant=?", (key,)).fetchone()
+            archive_read_ahead.read_ahead(
+                con, archive_read_ahead.ROW_ORDER, range(batch[-1][3] + 1, last + 1), (key,))
+
+
+def _load_engine_bodies(con, key, engines):
+    """Read some engines' rows in archive order without visiting the others.
+
+    Walking the position index fetched every engine's row to test its
+    identity: 153 MB for 42 MB of Codex rows (CCC-1019).
+    """
+    cold = archive_read_ahead.ColdReads()
+    rowids = []
+    for engine in engines:
+        prefix = "[" + json.dumps(engine)
+        # "-" follows ",", so this is every identity starting '["engine",'.
+        rowids.extend(rowid for rowid, in con.execute(
+            "SELECT rowid FROM rows WHERE variant=? AND identity>=? AND identity<?",
+            (key, prefix + ",", prefix + "-")))
+    rowids.sort()
+    rows = []
+    ahead = False
+    for offset in range(0, len(rowids), 192):
+        if not ahead and cold:
+            ahead = True
+            archive_read_ahead.read_ahead(con, archive_read_ahead.ROW_BODIES, rowids[offset:])
+        batch = rowids[offset:offset + 192]
+        marks = ",".join("?" for _ in batch)
+        positions, bodies = zip(*con.execute(
+            f"SELECT position,body FROM rows WHERE rowid IN ({marks})", batch).fetchall())
+        rows.extend(zip(positions, _decode_full_batch(bodies)))
+    rows.sort(key=lambda row: row[0])
+    return [row for _, row in rows]
+
+
 def _decode_full_bodies(cursor):
     """Decode ordered archive bodies in bounded batches."""
     rows = []
@@ -1614,9 +1659,7 @@ def load(cache_file, *, hot=False, key=None, now=None, row_index=False, metadata
             if metadata_only:
                 rows = []
             elif row_index:
-                records = con.execute("""
-                    SELECT identity,sid,digest,position FROM rows WHERE variant=? ORDER BY position
-                """, (variant,))
+                records = _index_records(con, variant)
                 index = {}
                 rows = []
                 for rid, sid, digest, position in records:
@@ -1627,13 +1670,7 @@ def load(cache_file, *, hot=False, key=None, now=None, row_index=False, metadata
                 rows = _load_hot_bodies(con, variant, now, reuse=reuse_hot, stamp=stamp,
                                         retain_tokens=retain_hot_tokens, checkpoint=checkpoint)
             elif reuse_engines:
-                predicates = " OR ".join("identity LIKE ?" for _ in reuse_engines)
-                prefixes = ["[" + json.dumps(engine) + ",%" for engine in reuse_engines]
-                bodies = con.execute(f"""
-                    SELECT body FROM rows WHERE variant=? AND ({predicates})
-                    ORDER BY position
-                """, (variant, *prefixes))
-                rows = _decode_full_bodies(bodies)
+                rows = _load_engine_bodies(con, variant, reuse_engines)
             else:
                 bodies = con.execute('SELECT body FROM rows WHERE variant=? ORDER BY position', (variant,))
                 rows = _decode_full_bodies(bodies)
