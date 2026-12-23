@@ -22,6 +22,11 @@ ROW_ORDER = """
     SELECT sum(length(digest)) FROM rows INDEXED BY rows_sidebar_history
     WHERE variant=? AND position IN ({marks})
 """
+# The narrow index a few buckets' members are picked from.
+ROW_POSITIONS = """
+    SELECT sum(rowid) FROM rows INDEXED BY rows_position
+    WHERE variant=? AND position IN ({marks})
+"""
 
 
 def disk_read_bytes():
@@ -49,16 +54,19 @@ class ColdReads:
         return now is not None and now - self._start >= _COLD_BYTES
 
 
-def read_ahead(con, query, items, params=()):
-    """Run an aggregate query over slices of items on separate connections."""
+def read_ahead(con, query, items, params=(), *, each=False):
+    """Run an aggregate query over slices of items on separate connections.
+
+    each gives every item its own slice, for a few items of many pages each.
+    """
     items = list(items)
-    if len(items) < _MIN_ITEMS:
+    if len(items) < (2 if each else _MIN_ITEMS):
         return
     path = con.execute("PRAGMA database_list").fetchone()[2]
     if not path:
         return
     uri = Path(path).as_uri() + "?mode=ro"
-    size = max(16, min(256, -(-len(items) // _WORKERS)))
+    size = 1 if each else max(16, min(256, -(-len(items) // _WORKERS)))
 
     def read(start):
         batch = items[start:start + size]

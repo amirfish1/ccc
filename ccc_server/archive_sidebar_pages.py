@@ -9,7 +9,7 @@ import sqlite3
 import zlib
 
 from ccc_server.archive_list_replay import pack_row_layouts
-from ccc_server.archive_read_ahead import ROW_BODIES, ROW_ORDER, read_ahead
+from ccc_server.archive_read_ahead import ROW_BODIES, ROW_ORDER, ROW_POSITIONS, read_ahead
 from ccc_server.sqlite_batch import fetch_rows
 
 
@@ -26,6 +26,16 @@ _MAX_POINT_BUCKETS = 8
 _MAX_DEFERRED_COLD_ROWS = _BUCKETS
 _MAX_DEFERRED_COLD_BODY = 16 << 10
 _MAX_DEFERRED_COLD_BYTES = 512 << 10
+# Past one page, rows are folded into this many buckets per publication. The
+# rest wait on more pages of the same size, up to this many pages' worth.
+_MAX_FOLDED_BUCKETS = 4
+_MAX_DEFERRED_OVERFLOW = 4
+# A page closes on its row count or within one body of its byte limit.
+_MAX_DEFERRED_PAGES = 2 * _MAX_DEFERRED_OVERFLOW + 1
+
+
+# Finding one page compares, and so loads, whole payloads on its way.
+_PAGE_BODIES = "SELECT sum(length(payload)) FROM sidebar_pages WHERE variant=? AND bucket IN ({marks})"
 
 
 class StoredRow(dict):
@@ -111,8 +121,15 @@ def _build_bucket(con, group, project):
     return zlib.compress(data, 1) if len(data) <= _PAGE_MAX_BYTES else None
 
 
+def _positions(con, key):
+    last, = con.execute("SELECT MAX(position) FROM rows WHERE variant=?", (key,)).fetchone()
+    return range((last or 0) + 1)
+
+
 def _bucket_rows(con, params, bucket_filter, excluded, cold=False):
     """Read a few buckets' cold members without a pass over the wide index."""
+    if cold:
+        read_ahead(con, ROW_POSITIONS, _positions(con, params[0]), params[:1])
     rowids = [rowid for rowid, in con.execute(
         "SELECT rowid FROM rows INDEXED BY rows_position WHERE variant=?" + bucket_filter, params,
     ) if rowid not in excluded]
@@ -135,6 +152,61 @@ def _stored_bodies(con, rowids):
             f"SELECT identity,body FROM rows WHERE rowid IN ({marks}) ORDER BY rowid", batch)
 
 
+def _defer_cooled(con, cooled, repacked, cold=False):
+    """Group the cooled rows that can wait on small pages of their own.
+
+    The others go to their buckets, which are added to repacked. Emptying a
+    full page at once repacked most of the archive in a single refresh
+    (CCC-1011), so it is emptied a few buckets per publication.
+    """
+    waiting = defaultdict(list)
+    count = total = 0
+    rowids = sorted(cooled)
+    if cold:
+        read_ahead(con, ROW_BODIES, rowids)
+    for start in range(0, len(rowids), 256):
+        batch = rowids[start:start + 256]
+        marks = ",".join("?" for _ in batch)
+        for rowid, rid, digest, size in con.execute(
+            f"""SELECT rowid,identity,digest,length(CAST(body AS BLOB))
+                FROM rows WHERE rowid IN ({marks}) ORDER BY rowid""", batch,
+        ):
+            if size > _MAX_DEFERRED_COLD_BODY:
+                repacked.add(rowid % _BUCKETS)
+            else:
+                waiting[rowid % _BUCKETS].append((rid, rowid, digest, size))
+                count += 1
+                total += size
+    def fullness():
+        return max(count / _MAX_DEFERRED_COLD_ROWS, total / _MAX_DEFERRED_COLD_BYTES)
+
+    def fold(bucket):
+        nonlocal count, total
+        rows = waiting.pop(bucket)
+        count -= len(rows)
+        total -= sum(row[3] for row in rows)
+
+    for bucket in repacked & waiting.keys():
+        fold(bucket)
+    if fullness() > 1:
+        fullest = sorted(waiting, key=lambda bucket: (-len(waiting[bucket]), bucket))
+        for folded, bucket in enumerate(fullest):
+            if folded >= _MAX_FOLDED_BUCKETS and fullness() <= _MAX_DEFERRED_OVERFLOW:
+                break
+            repacked.add(bucket)
+            fold(bucket)
+    pages = []
+    room = 0
+    for rid, rowid, digest, size in sorted(
+            (row for rows in waiting.values() for row in rows), key=lambda row: row[1]):
+        if not pages or len(pages[-1]) >= _MAX_DEFERRED_COLD_ROWS or size > room:
+            pages.append([])
+            room = _MAX_DEFERRED_COLD_BYTES
+        pages[-1].append((rid, rowid, digest))
+        room -= size
+    return {_DEFERRED_COLD_BUCKET - index: page for index, page in enumerate(pages)}
+
+
 def hot_basis(con, key, cached_at, version):
     """Read the row IDs excluded from the previously published pages."""
     record = con.execute("""
@@ -155,52 +227,40 @@ def publish(con, key, cached_at, version, hot_ids, project, *,
     """Repack buckets affected by changed bodies or hot membership.
 
     Hot rows are named by row ID when hot_rowids is given, else by hot_ids.
-    The prior basis includes the rows held in the small cooled page.
+    The prior basis includes the rows held in the small cooled pages.
     When cold, member rows are read in parallel before they are repacked.
     """
     buckets = range(_BUCKETS)
     params = (key,)
     bucket_filter = ""
-    deferred = []
+    deferred = {}
     excluded = hot_rowids
     if previous_hot is not None:
         # Rows crossing the age cutoff can dirty many otherwise
         # unchanged pages. Pack small cooled rows together with fixed count
         # and byte bounds. The byte budget admits more small rows without
         # increasing the maximum amount of raw data on this page.
-        cooled = (previous_hot - hot_rowids).difference(previous_changed, inserted)
-        if 0 < len(cooled) <= _MAX_DEFERRED_COLD_ROWS:
-            marks = ",".join("?" for _ in cooled)
-            remaining_bytes = _MAX_DEFERRED_COLD_BYTES
-            for rowid, rid, digest, size in con.execute(
-                f"""SELECT rowid,identity,digest,length(CAST(body AS BLOB))
-                    FROM rows WHERE rowid IN ({marks})
-                    AND length(CAST(body AS BLOB)) <= ? ORDER BY rowid""",
-                (*sorted(cooled), _MAX_DEFERRED_COLD_BODY),
-            ):
-                if size <= remaining_bytes:
-                    deferred.append((rid, rowid, digest))
-                    remaining_bytes -= size
-        excluded = hot_rowids | {rowid for _, rowid, _ in deferred}
+        changed = set(previous_changed) | set(inserted)
+        cooled = (previous_hot - hot_rowids) - changed
         # Replaced hot rows often acquire a new rowid. Neither end of a hot
         # replacement was in a cold page, so it does not dirty a bucket.
-        dirty = (previous_hot ^ excluded).difference(previous_changed, inserted)
+        dirty = (hot_rowids - previous_hot) - changed
         dirty.update(set(previous_changed) - previous_hot)
         dirty.update(set(inserted) - hot_rowids)
-        buckets = sorted({rowid % _BUCKETS for rowid in dirty})
+        repacked = {rowid % _BUCKETS for rowid in dirty}
+        deferred = _defer_cooled(con, cooled, repacked, cold)
+        excluded = hot_rowids | {rowid for page in deferred.values() for _, rowid, _ in page}
+        buckets = sorted(repacked)
         if buckets:
             marks = ",".join("?" for _ in buckets)
             bucket_filter = f" AND rowid%{_BUCKETS} IN ({marks})"
             params = (key, *buckets)
 
-    groups = defaultdict(list)
-    if deferred:
-        groups[_DEFERRED_COLD_BUCKET] = deferred
-    deferred_ids = {rid for rid, _, _ in deferred}
+    groups = defaultdict(list, deferred)
+    deferred_ids = {rid for page in deferred.values() for rid, _, _ in page}
     point_read = previous_hot is not None and len(buckets) <= _MAX_POINT_BUCKETS
     if cold and buckets and not point_read:
-        last, = con.execute("SELECT MAX(position) FROM rows WHERE variant=?", (key,)).fetchone()
-        read_ahead(con, ROW_ORDER, range((last or 0) + 1), (key,))
+        read_ahead(con, ROW_ORDER, _positions(con, key), (key,))
     if buckets:
         for rid, rowid, digest in (
             _bucket_rows(con, params, bucket_filter, excluded, cold) if point_read else con.execute(
@@ -211,16 +271,20 @@ def publish(con, key, cached_at, version, hot_ids, project, *,
             if not hot and rid not in deferred_ids:
                 groups[rowid % _BUCKETS].append((rid, rowid, digest))
 
-    page_filter = ""
-    page_params = (key, version)
+    pages_sql = "SELECT bucket,fingerprint FROM sidebar_pages WHERE variant=? AND version=?"
     if point_read:
         # Stepping this table reads whole payloads, so name the pages needed.
-        wanted = (_DEFERRED_COLD_BUCKET, *buckets)
-        page_filter = f" AND bucket IN ({','.join('?' for _ in wanted)})"
-        page_params += wanted
-    previous = dict(con.execute(
-        "SELECT bucket,fingerprint FROM sidebar_pages WHERE variant=? AND version=?"
-        + page_filter, page_params))
+        if cold:
+            read_ahead(con, _PAGE_BODIES, (_DEFERRED_COLD_BUCKET, *buckets), (key,), each=True)
+        wanted = (*range(_DEFERRED_COLD_BUCKET, _DEFERRED_COLD_BUCKET - _MAX_DEFERRED_PAGES, -1),
+                  *buckets)
+        marks = ",".join("?" for _ in wanted)
+        previous = dict(con.execute(
+            pages_sql + f" AND bucket IN ({marks})", (key, version, *wanted)))
+    else:
+        if cold:
+            read_ahead(con, _PAGE_BODIES, range(_DEFERRED_COLD_BUCKET, _BUCKETS), (key,))
+        previous = dict(con.execute(pages_sql, (key, version)))
     if cold and not point_read:
         read_ahead(con, ROW_BODIES, sorted(
             rowid for bucket, group in groups.items()
@@ -238,9 +302,9 @@ def publish(con, key, cached_at, version, hot_ids, project, *,
     for bucket in buckets:
         if bucket not in groups:
             con.execute("DELETE FROM sidebar_pages WHERE variant=? AND bucket=?", (key, bucket))
-    if not deferred and _DEFERRED_COLD_BUCKET in previous:
-        con.execute("DELETE FROM sidebar_pages WHERE variant=? AND bucket=?",
-                    (key, _DEFERRED_COLD_BUCKET))
+    for bucket in previous:
+        if bucket < 0 and bucket not in deferred:
+            con.execute("DELETE FROM sidebar_pages WHERE variant=? AND bucket=?", (key, bucket))
     if excluded is None:
         con.execute("DELETE FROM sidebar_page_hot_basis WHERE variant=?", (key,))
     else:

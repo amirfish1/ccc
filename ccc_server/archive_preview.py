@@ -34,9 +34,16 @@ _ORDERED_ROWS = """
     FROM sidebar_preview_rows WHERE variant=? ORDER BY position,row_order
 """
 
+# Named because the planner prefers the primary key, whose steps load page bodies.
+_STALE_PAGES = """
+    SELECT page FROM sidebar_preview_pack_pages INDEXED BY sidebar_preview_pack_stale
+    WHERE variant=? AND body IS NULL
+"""
+
 # The sum needs a column outside the position index, so it loads each row.
 _PAGE_ROWS = """
-    SELECT sum(activity) FROM sidebar_preview_rows WHERE variant=? AND position IN ({marks})
+    SELECT sum(activity) FROM sidebar_preview_rows INDEXED BY sidebar_preview_order
+    WHERE variant=? AND position IN ({marks})
 """
 
 
@@ -268,9 +275,7 @@ def _publish_packed(con, key, cached_at, count, cold=False):
             "SELECT 1 FROM sidebar_preview_pack_manifest WHERE variant=?", (key,),
         ).fetchone()
         if initialized:
-            pages = con.execute("""
-                SELECT page FROM sidebar_preview_pack_pages WHERE variant=? AND body IS NULL
-            """, (key,)).fetchall()
+            pages = con.execute(_STALE_PAGES, (key,)).fetchall()
         else:
             pages = con.execute("""
                 SELECT DISTINCT position >> ? FROM sidebar_preview_rows WHERE variant=?

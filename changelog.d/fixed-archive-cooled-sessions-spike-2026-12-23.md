@@ -1,0 +1,1 @@
+- Sidebar refreshes no longer stall when many sessions pass a week old at the same time. They are now filed a few groups at a time instead of repacking most of the archive at once.
