@@ -10,7 +10,7 @@ assert.ok(start > 0 && end > start);
 
 function harness({ hidden = false, brokenAgent = false, waitFrom, parentOrigin, shellNav, webdriver = false } = {}) {
   const beacons = [], events = [];
-  const nav = { startTime: 0, requestStart: 5.4, responseStart: 30.6,
+  const nav = { startTime: 0, fetchStart: 1, connectStart: 2, connectEnd: 5, requestStart: 5.4, responseStart: 30.6,
     responseEnd: 50, domInteractive: 110, duration: 0, name: 'private-navigation' };
   const resource = (name, startTime, responseEnd) => ({ name, startTime, responseEnd,
     requestStart: startTime + 2, responseStart: responseEnd - 10, duration: responseEnd - startTime });
@@ -67,6 +67,9 @@ test('readiness waits for both content and agent and retains their original cloc
   assert.equal(event.detail.cached, true);
   assert.equal(event.detail.agent_timing.resources[1].responseEnd, 900);
   assert.equal(event.detail.page_timing.navigation.responseStart, 31);
+  assert.equal(event.detail.page_timing.navigation.fetchStart, 1);
+  assert.equal(event.detail.page_timing.navigation.connectStart, 2);
+  assert.equal(event.detail.page_timing.navigation.connectEnd, 5);
   assert.equal(event.detail.agent_timing.origin_offset_ms, 100);
   assert.ok(event.detail.load_id);
   assert.equal(event.automated, false);

@@ -169,7 +169,9 @@
       }
       function timing(entry) {
         var result = {};
-        ['startTime', 'duration', 'requestStart', 'responseStart', 'responseEnd',
+        // fetchStart to connectEnd tells a request held up by getting connected
+        // from one the browser had not sent for another reason (CCC-1015).
+        ['startTime', 'duration', 'fetchStart', 'connectStart', 'connectEnd', 'requestStart', 'responseStart', 'responseEnd',
           'domInteractive', 'domContentLoadedEventEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize'].forEach(function (key) {
           if (typeof entry[key] === 'number' && Number.isFinite(entry[key])) result[key] = Math.round(entry[key]);
         });

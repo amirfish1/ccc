@@ -792,6 +792,53 @@ def _browser_starved(row):
     return cause.startswith("browser did not run the page") or cause.startswith("machine suspended")
 
 
+def _page_link_ms(detail, ms):
+    """Milliseconds the app page's own request spent on the viewer's link.
+
+    A tap in an open dashboard has no dashboard request to blame, but the app
+    page itself is still fetched: one sample waited 1.0 s for the first byte
+    and 0.7 s for a 52 KB body the server had ready in 0.3 s (CCC-1015). The
+    server builds the whole page before it sends the headers, so from sending
+    the request to the last byte, everything but its reported queue and handler
+    time is the link. Connecting counts when the browser timed it. Any other
+    wait before the request was sent stays unexplained and is not credited.
+    0 = the browser or the server did not say.
+    """
+    try:
+        nav = detail["page_timing"]["navigation"]
+        sent, first = float(nav["requestStart"]), float(nav["responseStart"])
+        server = float(nav["server"]["app"]) + float(nav["server"].get("req_wait") or 0)
+        # Content can be drawn before the last byte; nobody waits past ready.
+        ready = ms - float(detail.get("shell_lead_ms") or 0)
+        done = min(float(nav["responseEnd"]), ready)
+        if not 0 <= sent <= first <= done:
+            return 0.0
+        link = max(0.0, done - sent - server)
+        begun, connected = float(nav.get("connectStart") or 0), float(nav.get("connectEnd") or 0)
+        if 0 < begun < connected <= sent:
+            link += connected - begun
+        return link
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def _viewer_link_ms(row):
+    """Link time of one app_ready row: the dashboard page's request when the
+    wait began there, plus the app page's own. They follow each other, so they
+    never count the same moment twice. 0 = nothing proven or malformed."""
+    detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+    try:
+        ms = float(row.get("ms") or 0)
+        timing = detail.get("shell_timing")
+        shell = float(timing["link_ms"]) if timing else 0.0
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+    if shell < 0:
+        return 0.0
+    link = shell + _page_link_ms(detail, ms)
+    return link if link <= ms else 0.0
+
+
 def _slow_viewer_link(row):
     """App load that was over budget only because of the viewer's link (CCC-988).
 
@@ -799,20 +846,18 @@ def _slow_viewer_link(row):
     phone waking its VPN that request waited 4.8 s before the app page began,
     while the server and the app itself took 0.2 s. detail.shell_timing.link_ms
     is the wait for the first byte less the server's reported queue and handler
-    time. The sample is set aside only when the rest is within budget, so a
+    time; _page_link_ms is the same for the app page's own request. The sample is set aside only when the rest is within budget, so a
     slow app on a slow link still counts. A sample without the split counts,
     and so does one from a saturated machine: a starved proxy there looks like
     a slow link from the browser.
     """
     if row.get("kind") != "app_ready" or _row_saturated(row):
         return False
-    detail = row.get("detail") if isinstance(row.get("detail"), dict) else {}
-    timing = detail.get("shell_timing")
     try:
-        link = float(timing["link_ms"])
+        link = _viewer_link_ms(row)
         ms = float(row.get("ms") or 0)
         budget = float(row.get("threshold_ms") or APP_READY_MS)
-    except (KeyError, TypeError, ValueError):
+    except (TypeError, ValueError):
         return False
     return 0 < link <= ms and ms >= budget > ms - link
 
