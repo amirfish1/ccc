@@ -768,7 +768,7 @@ def test_real_http_cold_archive_responds_without_a_synchronous_rebuild(tmp_path,
     monkeypatch.setattr(server, '_archive_list_disk_candidate', lambda *a, **kw: None)
     for name in ('_archive_overlay_codex_sessions', '_archive_overlay_acp_sessions',
                  '_archive_overlay_devin_cli_sessions', '_archive_overlay_wt_worker_sessions',
-                 '_archive_overlay_claude_registry_sessions'):
+                 '_archive_overlay_claude_registry_sessions', '_archive_overlay_headless_claude_sessions'):
         monkeypatch.setattr(server, name, lambda *a, **kw: [])
     httpd = server.http.server.ThreadingHTTPServer(('127.0.0.1', 0), server.CommandCenterHandler)
     worker = threading.Thread(target=httpd.serve_forever, daemon=True)

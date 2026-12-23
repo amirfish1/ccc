@@ -37,6 +37,8 @@ def test_sources_keep_precedence_and_do_not_mutate_the_archive(monkeypatch, tmp_
         {'session_id': 'new-native', 'alive': True}, {'session_id': base[0]['session_id'], 'alive': True}])
     monkeypatch.setattr(server, '_archive_claude_registry_rows', lambda **kw: [native, terminal])
     monkeypatch.setattr(server, '_load_session_registry', lambda: {'new-terminal': {}})
+    # Reads this host's launch records, so a busy machine adds real sessions.
+    monkeypatch.setattr(server, '_archive_overlay_headless_claude_sessions', lambda existing_ids: [])
     monkeypatch.setattr(server, '_load_conversation_lifecycle_sets', lambda: (set(), set()))
     rows, cached, version = server._archive_list_source_rows_cached({})
     assert rows == [base[0], native, terminal]

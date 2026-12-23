@@ -83,7 +83,7 @@ def test_missing_transcript_and_log_allow_resume_identity(terminal, monkeypatch)
 def test_source_includes_terminal_overlay_in_body_version(terminal, monkeypatch):
     base = [{'session_id': 'stored'}]
     monkeypatch.setattr(server, '_archive_serve_rows_versioned', lambda *a, **kw: (base, True, 7))
-    for name in ('codex', 'acp', 'devin_cli', 'wt_worker', 'claude_registry'):
+    for name in ('codex', 'acp', 'devin_cli', 'wt_worker', 'claude_registry', 'headless_claude'):
         monkeypatch.setattr(server, f'_archive_overlay_{name}_sessions', lambda *a, **kw: [])
     monkeypatch.setattr(server, '_archive_overlay_claude_registry_sessions',
                         lambda *a, **kw: [{'session_id': 'terminal-claude'}])
@@ -127,7 +127,7 @@ def test_process_probe_overlaps_only_default_recent_cuts(
 
     monkeypatch.setattr(server, 'find_live_antigravity_processes', probe)
     monkeypatch.setattr(server, '_archive_serve_rows_versioned', snapshot)
-    for name in ('codex', 'acp', 'devin_cli', 'wt_worker', 'claude_registry'):
+    for name in ('codex', 'acp', 'devin_cli', 'wt_worker', 'claude_registry', 'headless_claude'):
         monkeypatch.setattr(server, f'_archive_overlay_{name}_sessions', lambda *a, **kw: [])
     monkeypatch.setattr(server, '_apply_session_lane_overrides', lambda rows: None)
     phases = {}
