@@ -57,6 +57,10 @@ _running = {"since": None}
 
 CONFIG_FILE_NAME = "decision-extraction.json"
 
+# Bump when the extraction rules change: every transcript is then read once
+# more and its stored quotes replaced.
+EXTRACTOR_VERSION = "2"
+
 DEFAULT_CONFIG = {
     "enabled": True,
     # How often the daemon thread wakes to check whether a nightly run is due.
@@ -240,11 +244,17 @@ _STRONG = [
     ("ruling", re.compile(r"\bruling\s*:\s*\S", re.I), 0.9),
     ("final_call", re.compile(r"\bfinal (?:call|answer|decision)\s*(?:is|:)?\s*\S", re.I), 0.85),
 ]
+# A reply to a numbered question ("[Q12:gap-month] Skip it"): the tag names the
+# question, so the reply is a ruling whatever words it uses.
+_QUESTION_REPLY_RE = re.compile(r"^\s*(\[Q\d+(?::[\w-]+)?\])\s*(\S.*)", re.S)
 _MEDIUM = [
     ("go_with", re.compile(r"\b(?:let'?s|we'?ll|we'?re|i'?ll|going to)\s+go with\b", re.I), 0.75),
     ("stick_with", re.compile(r"\bstick(?:ing)? with\b", re.I), 0.7),
     ("instead_of", re.compile(r"\binstead of\b.{0,80}\b(?:let'?s|we'?ll|use|go with|do)\b", re.I), 0.7),
     ("use_instead", re.compile(r"\b(?:use|do)\s+\S.{0,60}\binstead\b", re.I), 0.65),
+    ("standing_rule", re.compile(
+        r"\bfrom now on\b|\bno more\s+\w|\bnever\s+(?:ever\s+)?(?:ask|send|use|show|say|mention|do|add|make|put|write|call|tell|block|ship|delete)\b"
+        r"|\b(?:always|don'?t ever)\s+(?:ask|send|use|show|say|do|add|make|put|write|call|tell|ship|check|include)\b", re.I), 0.7),
 ]
 _WEAK = [
     ("approved", re.compile(r"(?<![/-])\bapproved\b(?![/-])", re.I), 0.55),
@@ -354,6 +364,10 @@ def match_decision(sentence: str):
 def extract_decisions_from_text(text: str):
     """[(quote, pattern, confidence), ...] for one block of user text."""
     out = []
+    reply = _QUESTION_REPLY_RE.match(_SYSTEM_BLOCK_RE.sub(" ", text or ""))
+    if reply and not reply.group(2).rstrip().endswith("?"):
+        return [(" ".join(f"{reply.group(1)} {reply.group(2)}".split())[:280],
+                 "question_reply", 0.95)]
     for sentence in _split_sentences(text):
         hit = match_decision(sentence)
         if not hit:
@@ -365,21 +379,42 @@ def extract_decisions_from_text(text: str):
 
 # ── transcript parsing (claude + codex) ──────────────────────────────────────
 
-def _genuine_user_text(entry: dict) -> str | None:
-    """Real, human-typed text only: never a tool_result echo, never a
-    subagent/meta line, never an automation-injected prompt. Mirrors
-    ship_graph._text_of's type filter, plus a promptSource check --
-    "sdk"/"system"/"queued" entries are programmatic injections (e.g. a
-    headless automation harness submitting a template-loaded prompt as the
-    "user" turn), not something a person typed, and read like third-person
-    narrative that trips the decision heuristics (observed on reddit-writer's
-    scraped-post-analysis prompts during MEMO-FIX-7 precision validation)."""
+# Text that reaches a transcript in the user's slot without a person writing it:
+# instruction files, another session's message, a worker's standing brief, a
+# compaction summary. An audit of the stored "user quotes" found almost all of
+# them were these.
+_MACHINE_TEXT_RE = re.compile(
+    r"\s*(?:#+\s*AGENTS\.md\b|<[a-zA-Z][\w-]*[ >]|\[sender:|\[Request interrupted|Caveat:"
+    r"|This session is being continued\b|Another (?:Claude )?session\b|Announced from:"
+    r"|(?:Drain|Work) the \S+ (?:WatchTower )?queue\b|You are (?:a|an|the|now|worker|running)\b"
+    r"|Continue (?:the work|from) (?:of|session)\b|Base directory for this skill\b|Stop hook\b)")
+_MACHINE_ANYWHERE_RE = re.compile(r"<INSTRUCTIONS>|\bYour worker id is\b|\breport_to\b|/api/inject-input\b")
+# People send short messages; a longer block is a brief, a paste or a file.
+_PERSON_MAX_LEN = 2500
+
+
+def _written_by_person(text: str) -> bool:
+    return (len(text) <= _PERSON_MAX_LEN and not _MACHINE_TEXT_RE.match(text)
+            and not _MACHINE_ANYWHERE_RE.search(text))
+
+
+def _genuine_user_text(entry: dict, *, opening: bool = False) -> str | None:
+    """Text a person wrote: never a tool_result echo, a subagent/meta line or
+    a compaction summary. `opening` marks the transcript's first user message.
+
+    promptSource "sdk" covers two different things: a program's headless
+    prompt, and every message the owner types in the CCC dashboard. A headless
+    run has one prompt, so an sdk message counts unless it opens the
+    transcript. "system" and "queued" entries are never typed."""
     if entry.get("type") != "user" or entry.get("isSidechain") or entry.get("isMeta"):
         return None
-    if entry.get("promptSource") not in (None, "typed"):
+    if entry.get("isCompactSummary") or entry.get("isVisibleInTranscriptOnly"):
         return None
-    msg = entry.get("message") or {}
-    if msg.get("role") != "user":
+    source = entry.get("promptSource")
+    if source not in (None, "typed", "sdk") or (source == "sdk" and opening):
+        return None
+    msg = entry.get("message")
+    if not isinstance(msg, dict) or msg.get("role") != "user":
         return None
     content = msg.get("content")
     if isinstance(content, str):
@@ -421,6 +456,8 @@ def extract_decisions_from_file(path: str, engine: str):
     out = []
     seen = set()
     claude = engine == "claude"
+    opened = False  # a user message has already been seen
+    headless = False  # `codex exec`: the opening message is a program's prompt
     with open(path, "rb") as f:
         for line_number, raw in enumerate(f, 1):
             # Decode any event that can supply user text or change the
@@ -441,17 +478,23 @@ def extract_decisions_from_file(path: str, engine: str):
                 continue
             if claude:
                 cwd = cwd or d.get("cwd") or ""
-                text = _genuine_user_text(d)
+                text = _genuine_user_text(d, opening=not opened)
+                opened = opened or d.get("type") == "user" and not d.get("isMeta")
             else:  # codex
                 payload = d.get("payload") or {}
                 if d.get("type") == "session_meta":
                     sid = payload.get("id") or payload.get("session_id") or sid
                     cwd = payload.get("cwd") or cwd
+                    headless = payload.get("source") == "exec"
                     continue
                 if d.get("type") == "turn_context" and not cwd:
                     cwd = payload.get("cwd") or cwd
                 text = _codex_user_text(d)
-            if not text:
+                if text and not opened and _written_by_person(text):
+                    opened = True  # instruction files come first and are not it
+                    if headless:
+                        continue
+            if not text or not _written_by_person(text):
                 continue
             ts = _ts(d.get("timestamp"))
             for quote, pattern, confidence in extract_decisions_from_text(text):
@@ -516,10 +559,22 @@ def run_once(*, cfg=None, now=None, persist=True, files=None, model_classifier=N
     run_id = "dex_" + uuid.uuid4().hex[:8]
 
     have = {row[0]: (row[1], row[2]) for row in conn.execute("SELECT path, mtime, size FROM scan_state")}
+    row = conn.execute("SELECT val FROM meta WHERE key = 'extractor_version'").fetchone()
+    if persist and (row[0] if row else None) != EXTRACTOR_VERSION:
+        # Rows of a transcript that no longer exists cannot be re-read, so
+        # drop only those the new rules would certainly reject.
+        stale = [(r[0],) for r in conn.execute("SELECT id, quote FROM decisions")
+                 if not _written_by_person(r[1] or "") or match_decision(r[1] or "") is None]
+        with conn:
+            conn.executemany("DELETE FROM decisions WHERE id = ?", stale)
+            conn.execute("DELETE FROM scan_state")
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('extractor_version', ?)", (EXTRACTOR_VERSION,))
+        have = {}
     candidates = files if files is not None else _candidate_files(cfg)
     todo = [(eng, p, mt, sz) for (eng, p, mt, sz) in candidates if have.get(p) != (mt, sz)]
     max_files = int(cfg.get("max_files_per_run") or DEFAULT_CONFIG["max_files_per_run"])
     truncated = len(todo) > max_files
+    todo.sort(key=lambda t: t[2], reverse=True)  # recent rulings first in a long backfill
     todo = todo[:max_files]
 
     new_decisions = []
@@ -573,6 +628,7 @@ def run_once(*, cfg=None, now=None, persist=True, files=None, model_classifier=N
                 inserted += 1
             conn.executemany("INSERT OR REPLACE INTO scan_state VALUES (?,?,?)", scan_rows)
             conn.execute("INSERT OR REPLACE INTO meta VALUES ('last_run_at', ?)", (repr(now),))
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('backlog', ?)", ("1" if truncated else "",))
 
     return {
         "run_id": run_id,
@@ -634,7 +690,8 @@ def decision_extraction_loop(initial_delay_s=180):
                 row = conn.execute("SELECT val FROM meta WHERE key = 'last_run_at'").fetchone()
                 last = float(row[0]) if row else 0.0
                 due_s = float(cfg.get("run_every_s") or DEFAULT_CONFIG["run_every_s"])
-                if time.time() - last >= due_s:
+                backlog = conn.execute("SELECT val FROM meta WHERE key = 'backlog'").fetchone()
+                if time.time() - last >= due_s or (backlog and backlog[0]):
                     start_background_run(cfg)
             except Exception:
                 pass
@@ -690,7 +747,8 @@ def search_decisions(topic: str, *, repo: str | None = None, limit: int = 10) ->
     if not terms:
         return []
     score = " + ".join("(instr(lower(quote), ?) > 0)" for _ in terms)
-    where = f"({score}) > 0"
+    # One shared word out of many is a coincidence, not a decision on the topic.
+    where = f"({score}) >= {2 if len(terms) >= 3 else 1}"
     params = list(terms)
     if repo:
         where += " AND repo = ?"

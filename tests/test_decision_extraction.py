@@ -171,13 +171,66 @@ def test_genuine_user_text_skips_tool_result_lines():
     assert dex._genuine_user_text(entry) is None
 
 
-def test_genuine_user_text_skips_sdk_and_system_prompt_sources():
+def test_genuine_user_text_by_prompt_source():
     base = {"type": "user", "message": {"role": "user", "content": "we decided to use Postgres"}}
-    assert dex._genuine_user_text(dict(base, promptSource="sdk")) is None
+    # A headless program's prompt opens its transcript; a later sdk message
+    # is the owner typing in the dashboard.
+    assert dex._genuine_user_text(dict(base, promptSource="sdk"), opening=True) is None
+    assert dex._genuine_user_text(dict(base, promptSource="sdk")) == "we decided to use Postgres"
     assert dex._genuine_user_text(dict(base, promptSource="system")) is None
     assert dex._genuine_user_text(dict(base, promptSource="queued")) is None
     assert dex._genuine_user_text(dict(base, promptSource="typed")) == "we decided to use Postgres"
     assert dex._genuine_user_text(base) == "we decided to use Postgres"
+    assert dex._genuine_user_text(dict(base, isCompactSummary=True)) is None
+
+
+@pytest.mark.parametrize("text", [
+    "# AGENTS.md instructions for /repos/widget\nWe decided to use Postgres.",
+    "[sender: builder (session) · msg 1] We decided to use Postgres.",
+    "This session is being continued from a previous conversation. We decided to use Postgres.",
+    "Drain the WIDGET WatchTower queue and keep it empty. We decided to use Postgres.",
+    "Do the task. We decided to use Postgres. Your worker id is widget-1.",
+    "We decided to use Postgres. " + "Background. " * 300,
+])
+def test_text_no_person_typed_is_not_a_decision(dex_env, text):
+    path = _write_session(dex_env["projects_dir"], "proj", "sess-m", [_user_line("Hi."), _user_line(text)])
+    assert dex.extract_decisions_from_file(str(path), engine="claude") == []
+
+
+def test_question_reply_is_a_decision_whatever_its_wording():
+    (quote, pattern, conf), = dex.extract_decisions_from_text("[Q12:gap-month] Skip it. Nobody books then.")
+    assert (quote, pattern) == ("[Q12:gap-month] Skip it. Nobody books then.", "question_reply")
+    assert conf > 0.9
+    assert dex.extract_decisions_from_text("[Q12:gap-month] What does that mean?") == []
+
+
+def test_headless_codex_prompt_is_not_a_decision(tmp_path):
+    def rollout(source):
+        p = tmp_path / f"{source}.jsonl"
+        msg = {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "Never send email. Never delete anything."}]}}
+        p.write_text("\n".join(json.dumps(x) for x in (
+            {"type": "session_meta", "payload": {"id": source, "source": source}}, msg)))
+        return len(dex.extract_decisions_from_file(str(p), engine="codex"))
+    assert rollout("exec") == 0
+    assert rollout("vscode") == 2
+
+
+def test_new_extractor_version_rereads_and_drops_machine_text(dex_env):
+    path = _write_session(dex_env["projects_dir"], "proj", "sess-v", [
+        _user_line("We decided to use SQLite for this feature.")])
+    dex.run_once()
+    conn = dex._get_connection()
+    with conn:
+        conn.execute("UPDATE meta SET val='1' WHERE key='extractor_version'")
+        conn.executemany("INSERT INTO decisions (id, quote, source_path) VALUES (?,?,?)", [
+            ("gone-bad", "[sender: x] We decided to use Redis.", "/gone.jsonl"),
+            ("gone-good", "We decided to use Postgres.", "/gone.jsonl")])
+    assert dex.run_once()["scanned"] == 1
+    assert {r[0] for r in conn.execute("SELECT quote FROM decisions")} == {
+        "We decided to use SQLite for this feature.", "We decided to use Postgres."}
+    assert dex.run_once()["scanned"] == 0
+    assert path.exists()
 
 
 def test_genuine_user_text_skips_sidechain_and_meta():

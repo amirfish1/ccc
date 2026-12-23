@@ -187,7 +187,7 @@ def test_mcp_and_cli_over_real_http(decision_env, capsys):
         assert cli.main(["--server", base, "decisions", "queue engine",
                          "--repo", "widget-repo", "--scope", "local"]) == 0
         out = capsys.readouterr().out
-        assert "[user quote (candidate)]" in out and ".jsonl:3" in out and "SQLite" in out
+        assert "[user quote; check for a later ruling]" in out and ".jsonl:3" in out and "SQLite" in out
     finally:
         httpd.shutdown()
         httpd.server_close()
