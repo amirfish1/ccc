@@ -1,0 +1,1 @@
+- Sidebar refreshes stay fast when the computer has dropped the saved session archive from memory. The rows it needs are now read from disk in parallel, and finding recent sessions no longer scans the whole archive.

@@ -9,6 +9,8 @@ import math
 import sqlite3
 import zlib
 
+from ccc_server.archive_read_ahead import read_ahead
+
 
 VERSION = 1
 _RECENT_ROWS = 500
@@ -30,6 +32,11 @@ _packed_page_memo = {}
 _ORDERED_ROWS = """
     SELECT identity,sid,activity,pinned,working,codex
     FROM sidebar_preview_rows WHERE variant=? ORDER BY position,row_order
+"""
+
+# The sum needs a column outside the position index, so it loads each row.
+_PAGE_ROWS = """
+    SELECT sum(activity) FROM sidebar_preview_rows WHERE variant=? AND position IN ({marks})
 """
 
 
@@ -116,6 +123,8 @@ def setup(con):
             variant TEXT NOT NULL, page INTEGER NOT NULL, body BLOB,
             PRIMARY KEY(variant, page)
         ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS sidebar_preview_pack_stale
+            ON sidebar_preview_pack_pages(variant, page) WHERE body IS NULL;
         CREATE TRIGGER IF NOT EXISTS sidebar_preview_page_insert
         AFTER INSERT ON sidebar_preview_rows
         WHEN EXISTS (SELECT 1 FROM sidebar_preview_pack_manifest WHERE variant=NEW.variant)
@@ -223,7 +232,7 @@ def published_count(con, key, cached_at):
     return record[0] if record else None
 
 
-def finish_publication(con, key, cached_at, *, count=None):
+def finish_publication(con, key, cached_at, *, count=None, cold=False):
     """Publish the index if it covers the variant.
 
     A caller that kept a complete index complete passes the row count.
@@ -241,10 +250,10 @@ def finish_publication(con, key, cached_at, *, count=None):
                     (key, cached_at, counts[0]))
         con.execute("INSERT OR REPLACE INTO sidebar_preview_generation VALUES (?,?,?)",
                     (key, cached_at, VERSION))
-        _publish_packed(con, key, cached_at, counts[0])
+        _publish_packed(con, key, cached_at, counts[0], cold)
 
 
-def _publish_packed(con, key, cached_at, count):
+def _publish_packed(con, key, cached_at, count, cold=False):
     # The index itself is the source of truth. Its mutation triggers only
     # invalidate the packed copy when a new publication changes index rows.
     if con.execute("""
@@ -267,6 +276,9 @@ def _publish_packed(con, key, cached_at, count):
                 SELECT DISTINCT position >> ? FROM sidebar_preview_rows WHERE variant=?
             """, (_PACKED_PAGE_SHIFT, key)).fetchall()
         for page, in pages:
+            if cold:
+                start = page * _PACKED_PAGE_SIZE
+                read_ahead(con, _PAGE_ROWS, range(start, start + _PACKED_PAGE_SIZE), (key,))
             body = _pack_page(con, key, page)
             if body is None:
                 con.execute("DELETE FROM sidebar_preview_pack_pages WHERE variant=? AND page=?",

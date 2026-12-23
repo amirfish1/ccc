@@ -24,6 +24,7 @@ import time
 from types import MappingProxyType
 import zlib
 
+from . import archive_read_ahead
 from .bounded_cache import ByteBudgetCache
 from .sqlite_batch import fetch_rows as _sqlite_fetch_rows
 
@@ -183,6 +184,8 @@ def _connect(cache_file, *, write=False, shared_reader=False, wal_autocheckpoint
                 ON rows(variant, position, sid, identity, parent, digest);
             CREATE INDEX IF NOT EXISTS rows_hot_roots
                 ON rows(variant, activity, sticky, sid, parent, position);
+            CREATE INDEX IF NOT EXISTS rows_sticky
+                ON rows(variant, sid, parent, position) WHERE sticky=1;
             CREATE TABLE IF NOT EXISTS session_inventory (
                 variant TEXT NOT NULL, identity TEXT NOT NULL,
                 digest TEXT NOT NULL, body TEXT NOT NULL,
@@ -315,6 +318,7 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
         raise ValueError("point updates require a complete base generation")
     changed = 0
     changed_sessions = set()
+    cold = archive_read_ahead.ColdReads()
     con = _connect(cache_file, write=True, wal_autocheckpoint=0 if point_update else None)
     try:
         from ccc_server import archive_preview, archive_sidebar_pages
@@ -478,12 +482,12 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
                     preview_count += len(seen - existing.keys())
                     if complete:
                         preview_count -= len(existing.keys() - seen)
-                archive_preview.finish_publication(con, key, stamp, count=preview_count)
+                archive_preview.finish_publication(con, key, stamp, count=preview_count, cold=cold)
                 if complete and sidebar_pages is not None:
                     version, project = sidebar_pages
                     _publish_sidebar_pages(
                         con, key, stamp, version, project, previous_hot=previous_hot,
-                        previous_changed=previous_changed, inserted=inserted,
+                        previous_changed=previous_changed, inserted=inserted, cold=cold,
                     )
         con.commit()
     except BaseException:
@@ -1416,11 +1420,16 @@ def renew_sidebar_history_after_full_response(projection):
     _SIDEBAR_HISTORY_READER.renew_after_full_response(projection)
 
 
+# Recent and sticky rows are separate terms so each one reads a short index
+# range. Joined with OR, they read the index entry of every archived row.
 # Older snapshots persisted EVE with sticky=0. Recover those rows through
 # the (variant, identity) index without reading the cold transcript bodies.
 _HOT_ROWS_CTE = """WITH RECURSIVE selected(rowid,sid,parent,position) AS (
     SELECT rowid,sid,parent,position FROM rows
-    WHERE variant=? AND (activity>=? OR sticky=1)
+    WHERE variant=? AND activity>=?
+    UNION
+    SELECT rowid,sid,parent,position FROM rows
+    WHERE variant=? AND sticky=1
     UNION
     SELECT rowid,sid,parent,position FROM rows
     WHERE variant=? AND identity >= '["eve",' AND identity < '["eve"-' AND sticky=0
@@ -1432,7 +1441,7 @@ _HOT_ROWS_CTE = """WITH RECURSIVE selected(rowid,sid,parent,position) AS (
 
 
 def _publish_sidebar_pages(con, key, stamp, version, project, *,
-                           previous_hot=None, previous_changed=(), inserted=()):
+                           previous_hot=None, previous_changed=(), inserted=(), cold=False):
     """Publish pages and their exact hot membership from one transaction."""
     from ccc_server import archive_sidebar_pages
 
@@ -1443,13 +1452,13 @@ def _publish_sidebar_pages(con, key, stamp, version, project, *,
     archive_sidebar_pages.publish(
         con, key, stamp, version, (), project,
         hot_rowids=hot_rowids, previous_hot=previous_hot,
-        previous_changed=previous_changed, inserted=inserted,
+        previous_changed=previous_changed, inserted=inserted, cold=cold,
     )
 
 
 def _hot_params(key, now=None):
     cutoff = (time.time() if now is None else now) - HOT_SECONDS
-    return key, cutoff, key, key
+    return key, cutoff, key, key, key
 
 
 class HotRows(list):
@@ -1486,6 +1495,7 @@ def _load_hot_bodies(con, key, now, *, reuse=None, stamp=None, retain_tokens=Fal
     # The caller's read transaction keeps the ordered rowids and bodies paired.
     if checkpoint is not None:
         checkpoint()
+    cold = archive_read_ahead.ColdReads()
     params = _hot_params(key, now)
     if reuse is None:
         # Rowids are integers. A single scalar preserves selection order
@@ -1514,10 +1524,14 @@ def _load_hot_bodies(con, key, now, *, reuse=None, stamp=None, retain_tokens=Fal
 
     tokens = {}
     physical = sorted(rowid for rowid in ordered if rowid not in rows)
-    contended = False
+    contended = read_ahead = False
     for offset in range(0, len(physical), 192):
         if checkpoint is not None:
             checkpoint()
+        if not read_ahead and cold:
+            read_ahead = True
+            archive_read_ahead.read_ahead(
+                con, archive_read_ahead.ROW_BODIES, physical[offset:])
         rowids = physical[offset:offset + 192]
         marks = ",".join("?" for _ in rowids)
         query = f"FROM rows WHERE rowid IN ({marks}) ORDER BY rowid"

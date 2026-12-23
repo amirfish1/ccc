@@ -9,6 +9,7 @@ import sqlite3
 import zlib
 
 from ccc_server.archive_list_replay import pack_row_layouts
+from ccc_server.archive_read_ahead import ROW_BODIES, ROW_ORDER, read_ahead
 from ccc_server.sqlite_batch import fetch_rows
 
 
@@ -110,12 +111,15 @@ def _build_bucket(con, group, project):
     return zlib.compress(data, 1) if len(data) <= _PAGE_MAX_BYTES else None
 
 
-def _bucket_rows(con, params, bucket_filter, excluded):
+def _bucket_rows(con, params, bucket_filter, excluded, cold=False):
     """Read a few buckets' cold members without a pass over the wide index."""
     rowids = [rowid for rowid, in con.execute(
         "SELECT rowid FROM rows INDEXED BY rows_position WHERE variant=?" + bucket_filter, params,
     ) if rowid not in excluded]
     rowids.sort()
+    if cold:
+        # A dirty bucket is repacked from these same rows' bodies.
+        read_ahead(con, ROW_BODIES, rowids)
     for start in range(0, len(rowids), 256):
         batch = rowids[start:start + 256]
         marks = ",".join("?" for _ in batch)
@@ -147,11 +151,12 @@ def hot_basis(con, key, cached_at, version):
 
 
 def publish(con, key, cached_at, version, hot_ids, project, *,
-            hot_rowids=None, previous_hot=None, previous_changed=(), inserted=()):
+            hot_rowids=None, previous_hot=None, previous_changed=(), inserted=(), cold=False):
     """Repack buckets affected by changed bodies or hot membership.
 
     Hot rows are named by row ID when hot_rowids is given, else by hot_ids.
     The prior basis includes the rows held in the small cooled page.
+    When cold, member rows are read in parallel before they are repacked.
     """
     buckets = range(_BUCKETS)
     params = (key,)
@@ -193,9 +198,12 @@ def publish(con, key, cached_at, version, hot_ids, project, *,
         groups[_DEFERRED_COLD_BUCKET] = deferred
     deferred_ids = {rid for rid, _, _ in deferred}
     point_read = previous_hot is not None and len(buckets) <= _MAX_POINT_BUCKETS
+    if cold and buckets and not point_read:
+        last, = con.execute("SELECT MAX(position) FROM rows WHERE variant=?", (key,)).fetchone()
+        read_ahead(con, ROW_ORDER, range((last or 0) + 1), (key,))
     if buckets:
         for rid, rowid, digest in (
-            _bucket_rows(con, params, bucket_filter, excluded) if point_read else con.execute(
+            _bucket_rows(con, params, bucket_filter, excluded, cold) if point_read else con.execute(
                 "SELECT identity,rowid,digest FROM rows WHERE variant=?"
                 + bucket_filter + " ORDER BY rowid", params)
         ):
@@ -213,6 +221,10 @@ def publish(con, key, cached_at, version, hot_ids, project, *,
     previous = dict(con.execute(
         "SELECT bucket,fingerprint FROM sidebar_pages WHERE variant=? AND version=?"
         + page_filter, page_params))
+    if cold and not point_read:
+        read_ahead(con, ROW_BODIES, sorted(
+            rowid for bucket, group in groups.items()
+            if previous.get(bucket) != _digest(group) for _, rowid, _ in group))
     for bucket, group in groups.items():
         fingerprint = _digest(group)
         if previous.get(bucket) == fingerprint:
