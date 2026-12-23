@@ -1,1 +1,0 @@
-- Resume Claude sessions that a usage limit stopped, once Claude answers again (for example after you add credit). Off by default: Settings > Agents. It waits for a real successful turn or sends one test session first, and wakes a session at most twice a day.

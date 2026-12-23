@@ -1,1 +1,0 @@
-- The All sessions view no longer downloads the whole recent list on every background refresh. An unchanged list now costs almost nothing and a changed one sends only the changed rows, which matters most on a phone. If a refresh is lost to a bad connection, the sessions already on screen stay instead of starting a download of the full history.

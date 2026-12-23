@@ -1,1 +1,0 @@
-- Restarting CCC pauses it for less time on a busy machine: saved session lists are read from disk before the old server stops answering, not while everyone waits.

@@ -1,1 +1,0 @@
-- After a restart on a busy machine, the "CCC is restarting" banner could stay up and keep holding messages until the next restart. The dashboard now keeps checking for the worker and releases the hold as soon as it answers.

@@ -1,1 +1,0 @@
-- The Clients tab lists the coding sessions related to each client under its chat, newest first: sessions that worked a ticket in the client's own WatchTower queue or ran in that queue's repository. Click one to open it.

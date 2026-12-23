@@ -1,1 +1,0 @@
-The sidebar's first list on a phone no longer waits on one slow connection: if it has had no reply after 0.8 seconds, it also asks over the connection the page is already using. Checking whether the saved All list is still current also takes much less CPU.

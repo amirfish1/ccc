@@ -1,1 +1,0 @@
-- "Waiting on" in a conversation is now one line: a count and a short chip naming each task, with anything that needs an answer first. Tap it for the full list, which no longer runs off the edge on phones.
