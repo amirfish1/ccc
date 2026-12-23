@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.10.0] - 2026-12-23
+
+### Added
+- The Clients tab lists the coding sessions related to each client under its chat, newest first: sessions that worked a ticket in the client's own WatchTower queue or ran in that queue's repository. Click one to open it.
+- Resume Claude sessions that a usage limit stopped, once Claude answers again (for example after you add credit). Off by default: Settings > Agents. It waits for a real successful turn or sends one test session first, and wakes a session at most twice a day.
+
+### Changed
+- Clicking a client in the Clients tab opens two panes: the client's chat on the left and one of its coding sessions on the right, the one you looked at last or else the newest. Clicking a coding session under a client opens it beside that chat. Clicking any other session goes back to one pane. Phones keep a single view.
+- The jump buttons in a conversation (up, down, end) no longer take a row of their own. They float above the message box while you scroll and fade out shortly after you stop.
+- Replies to background notifications no longer repeat the "Needs you" card. Agents are told to send a short "unchanged" marker, or only the lines that changed, and CCC keeps the earlier card, its buttons and the sidebar status.
+- "Waiting on" in a conversation is now one line: a count and a short chip naming each task, with anything that needs an answer first. Tap it for the full list, which no longer runs off the edge on phones.
+
+### Fixed
+- After a dashboard restart, a sidebar read of All sessions that falls back to the dashboard is answered by the session reader instead of waiting up to 17 seconds for the dashboard to build the list.
+- A slow phone connection no longer files a "slow app" performance alert. App load samples now record how much of the wait was the connection and how much was the server.
+- Refreshing the archive after one session changed no longer rereads every Devin and Grok transcript or whole archive indexes, so it stays quick when the machine is short on memory (CCC-1010).
+- Large session archives keep the fast sidebar paths: history reads no longer fall back to a full rebuild above 32,768 sessions.
+- The sidebar's first list on a phone no longer waits on one slow connection: if it has had no reply after 0.8 seconds, it also asks over the connection the page is already using. Checking whether the saved All list is still current also takes much less CPU.
+- Dashboard restarts on a busy machine come back sooner: session metadata now loads before background threads start instead of competing with them.
+- Dashboard restarts on a busy host accept requests about a second sooner when the saved session list is no longer in memory.
+- Restarting the dashboard and worker together no longer holds up the dashboard while the worker starts, and running agents are recognised without a separate process check each.
+- The broad-scan guard now also refuses whole-tree `rg`/`grep` searches that use an empty pattern.
+- Archive refreshes after a Codex change write only the sessions that changed, instead of moving every stored row behind them (109 MB down to 0.4 MB in one measured refresh).
+- WatchTower takeover messages now reach Codex sessions hosted by the CCC worker. They were always refused before; a sleeping session is loaded with its own model and permissions, and gets the message once or not at all.
+- The commit index behind `ccc shipped` stores each commit once, however many clones and worktrees of the repo you have, and a new commit no longer rewrites a checkout's whole history. On a machine with many worktrees the file shrinks from gigabytes to a few hundred MB, and shipped commits are no longer missed because copies of other commits crowded them out.
+- Automated notices that arrive while an agent is still working on your question now collapse to one line, like notices that follow a finished report. Agents are also told to keep the short footer for them when nothing changed for you.
+- The All sessions view no longer downloads the whole recent list on every background refresh. An unchanged list now costs almost nothing and a changed one sends only the changed rows, which matters most on a phone. If a refresh is lost to a bad connection, the sessions already on screen stay instead of starting a download of the full history.
+- After a restart on a busy machine, the "CCC is restarting" banner could stay up and keep holding messages until the next restart. The dashboard now keeps checking for the worker and releases the hold as soon as it answers.
+- Dashboard restarts no longer stall on a busy disk while session parent links load: startup uses the saved links and refreshes them from Codex and Grok in the background.
+- A dashboard restart on an overloaded disk no longer leaves pages waiting while saved data is read; the old process finishes that read first, up to 60 seconds, while it still answers.
+- Restarting CCC pauses it for less time on a busy machine: saved session lists are read from disk before the old server stops answering, not while everyone waits.
+- The sidebar no longer shows brief "Scratch" rows with an EMPTY badge when a second CCC on the same machine names its sessions, and test servers (`CCC_EPHEMERAL=1`) no longer run automatic titling.
+- CCC's own state files no longer grow forever. The performance log keeps about ten days of samples (`CCC_PERF_EVENTS_KEEP_DAYS`, with a size cap in `CCC_PERF_EVENTS_MAX_MB`), and the commit index returns space left by deleted repositories and old search entries to the disk while CCC keeps running. Existing indexes are rebuilt once so they shrink too.
+
 ## [7.9.0] - 2026-12-22
 
 ### Added
@@ -6497,7 +6531,8 @@ Initial public release.
 - `/api/repo/switch` validates targets against the picker allow-list.
 - See [`SECURITY.md`](SECURITY.md) for the full threat model.
 
-[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.9.0...HEAD
+[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.10.0...HEAD
+[7.10.0]: https://github.com/amirfish1/ccc/releases/tag/v7.10.0
 [7.9.0]: https://github.com/amirfish1/ccc/releases/tag/v7.9.0
 [7.8.0]: https://github.com/amirfish1/ccc/releases/tag/v7.8.0
 [7.7.0]: https://github.com/amirfish1/claude-command-center/releases/tag/v7.7.0

@@ -1,1 +1,0 @@
-- The sidebar no longer shows brief "Scratch" rows with an EMPTY badge when a second CCC on the same machine names its sessions, and test servers (`CCC_EPHEMERAL=1`) no longer run automatic titling.

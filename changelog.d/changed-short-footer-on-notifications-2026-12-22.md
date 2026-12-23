@@ -1,1 +1,0 @@
-Replies to background notifications no longer repeat the "Needs you" card. Agents are told to send a short "unchanged" marker, or only the lines that changed, and CCC keeps the earlier card, its buttons and the sidebar status.

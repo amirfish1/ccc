@@ -1,1 +1,0 @@
-- Refreshing the archive after one session changed no longer rereads every Devin and Grok transcript or whole archive indexes, so it stays quick when the machine is short on memory (CCC-1010).

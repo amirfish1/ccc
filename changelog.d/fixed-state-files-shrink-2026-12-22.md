@@ -1,1 +1,0 @@
-- CCC's own state files no longer grow forever. The performance log keeps about ten days of samples (`CCC_PERF_EVENTS_KEEP_DAYS`, with a size cap in `CCC_PERF_EVENTS_MAX_MB`), and the commit index returns space left by deleted repositories and old search entries to the disk while CCC keeps running. Existing indexes are rebuilt once so they shrink too.

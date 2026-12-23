@@ -1,1 +1,0 @@
-- A slow phone connection no longer files a "slow app" performance alert. App load samples now record how much of the wait was the connection and how much was the server.

@@ -1,1 +1,0 @@
-- Large session archives keep the fast sidebar paths: history reads no longer fall back to a full rebuild above 32,768 sessions.

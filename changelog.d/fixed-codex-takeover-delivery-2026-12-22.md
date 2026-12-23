@@ -1,1 +1,0 @@
-WatchTower takeover messages now reach Codex sessions hosted by the CCC worker. They were always refused before; a sleeping session is loaded with its own model and permissions, and gets the message once or not at all.
