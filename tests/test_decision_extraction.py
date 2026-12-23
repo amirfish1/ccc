@@ -202,6 +202,14 @@ def test_question_reply_is_a_decision_whatever_its_wording():
     assert (quote, pattern) == ("[Q12:gap-month] Skip it. Nobody books then.", "question_reply")
     assert conf > 0.9
     assert dex.extract_decisions_from_text("[Q12:gap-month] What does that mean?") == []
+    assert dex.extract_decisions_from_text("Q12 migration is committed. " + "Verified it. " * 20) == []
+    for text, want in (
+        ("q12 yes", "q12 yes"),
+        ("[CCC compacted this session before this message: 90k tokens.] Q12, skip it", "Q12 skip it"),
+        ("[answer OPS-2#1; ignore a repeat] A human answered your blocked question on ticket "
+         "OPS-2. Their answer: rerun it", "OPS-2 rerun it"),
+    ):
+        assert [q for q, _, _ in dex.extract_decisions_from_text(text)] == [want]
 
 
 def test_headless_codex_prompt_is_not_a_decision(tmp_path):

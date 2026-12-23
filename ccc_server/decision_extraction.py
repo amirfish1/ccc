@@ -59,7 +59,7 @@ CONFIG_FILE_NAME = "decision-extraction.json"
 
 # Bump when the extraction rules change: every transcript is then read once
 # more and its stored quotes replaced.
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "3"
 
 DEFAULT_CONFIG = {
     "enabled": True,
@@ -244,9 +244,15 @@ _STRONG = [
     ("ruling", re.compile(r"\bruling\s*:\s*\S", re.I), 0.9),
     ("final_call", re.compile(r"\bfinal (?:call|answer|decision)\s*(?:is|:)?\s*\S", re.I), 0.85),
 ]
-# A reply to a numbered question ("[Q12:gap-month] Skip it"): the tag names the
-# question, so the reply is a ruling whatever words it uses.
-_QUESTION_REPLY_RE = re.compile(r"^\s*(\[Q\d+(?::[\w-]+)?\])\s*(\S.*)", re.S)
+# A reply to a numbered question ("[Q12:gap-month] Skip it", "q12 yes") or an
+# answer relayed from a blocked ticket: the tag names the question, so the reply
+# is a ruling whatever words it uses.
+_QUESTION_REPLY_RE = re.compile(
+    r"^\s*(\[Q\d+(?::[\w-]+)?\]|Q\d{2,}\b)[\s,:.-]*(\S.*)"
+    r"|^\s*(?:\[answer [^\]]*\]\s*)?A human answered your blocked question on ticket "
+    r"([\w-]+?)\.\s*Their answer:\s*(\S.*)", re.S | re.I)
+# CCC's own note in front of a message the owner typed after a compaction.
+_CCC_PREFIX_RE = re.compile(r"^\s*\[CCC compacted this session before this message:[^\]]*\]\s*")
 _MEDIUM = [
     ("go_with", re.compile(r"\b(?:let'?s|we'?ll|we'?re|i'?ll|going to)\s+go with\b", re.I), 0.75),
     ("stick_with", re.compile(r"\bstick(?:ing)? with\b", re.I), 0.7),
@@ -364,10 +370,14 @@ def match_decision(sentence: str):
 def extract_decisions_from_text(text: str):
     """[(quote, pattern, confidence), ...] for one block of user text."""
     out = []
-    reply = _QUESTION_REPLY_RE.match(_SYSTEM_BLOCK_RE.sub(" ", text or ""))
-    if reply and not reply.group(2).rstrip().endswith("?"):
-        return [(" ".join(f"{reply.group(1)} {reply.group(2)}".split())[:280],
-                 "question_reply", 0.95)]
+    text = _CCC_PREFIX_RE.sub("", text or "")
+    reply = _QUESTION_REPLY_RE.match(_SYSTEM_BLOCK_RE.sub(" ", text))
+    if reply:
+        tag, answer = (g for g in reply.groups() if g)
+        # Without brackets, a long text is a report about a question, not a reply.
+        report = tag[0] in "Qq" and len(answer) > 200
+        if not report and not answer.rstrip().endswith("?"):
+            return [(" ".join(f"{tag} {answer}".split())[:280], "question_reply", 0.95)]
     for sentence in _split_sentences(text):
         hit = match_decision(sentence)
         if not hit:
@@ -386,7 +396,7 @@ def extract_decisions_from_text(text: str):
 _MACHINE_TEXT_RE = re.compile(
     r"\s*(?:#+\s*AGENTS\.md\b|<[a-zA-Z][\w-]*[ >]|\[sender:|\[Request interrupted|Caveat:"
     r"|This session is being continued\b|Another (?:Claude )?session\b|Announced from:"
-    r"|(?:Drain|Work) the \S+ (?:WatchTower )?queue\b|You are (?:a|an|the|now|worker|running)\b"
+    r"|You are \"|LANE \w+:|(?:Drain|Work) the \S+ (?:WatchTower )?queue\b|You are (?:a|an|the|now|worker|running)\b"
     r"|Continue (?:the work|from) (?:of|session)\b|Base directory for this skill\b|Stop hook\b)")
 _MACHINE_ANYWHERE_RE = re.compile(r"<INSTRUCTIONS>|\bYour worker id is\b|\breport_to\b|/api/inject-input\b")
 # People send short messages; a longer block is a brief, a paste or a file.
@@ -564,7 +574,7 @@ def run_once(*, cfg=None, now=None, persist=True, files=None, model_classifier=N
         # Rows of a transcript that no longer exists cannot be re-read, so
         # drop only those the new rules would certainly reject.
         stale = [(r[0],) for r in conn.execute("SELECT id, quote FROM decisions")
-                 if not _written_by_person(r[1] or "") or match_decision(r[1] or "") is None]
+                 if not _written_by_person(r[1] or "") or not extract_decisions_from_text(r[1] or "")]
         with conn:
             conn.executemany("DELETE FROM decisions WHERE id = ?", stale)
             conn.execute("DELETE FROM scan_state")
