@@ -132,6 +132,24 @@ def test_only_a_routine_restart_waits_out_a_slow_disk(monkeypatch):
     assert 45 <= routine <= 75
 
 
+def test_restart_warm_covers_small_boot_files(monkeypatch, tmp_path):
+    import server
+    state = tmp_path / "live-state"
+    state.mkdir()
+    for name in ("a_autotitled", "b_autotitled", "c_needs_approval.json"):
+        (state / name).write_text("{}")
+    monkeypatch.delenv("CCC_BOOT_PREFETCH", raising=False)
+    monkeypatch.setattr(server, "SIDECAR_STATE_DIR", state)
+    monkeypatch.setattr(server, "_boot_store_paths", lambda: (["meta"], ["archive"]))
+    read = []
+    monkeypatch.setattr(boot_prefetch, "read_sequential", lambda p: read.append(str(p)) or 0)
+    server._warm_boot_stores_for_restart()
+    assert read[:2] == ["meta", "archive"]  # The big stores still come first.
+    assert str(server.SESSION_GRAPH_FILE) in read
+    assert sorted(p for p in read if p.startswith(str(state))) == [
+        str(state / "a_autotitled"), str(state / "b_autotitled")]
+
+
 def _fill(legacy, rows, size):
     store.save(legacy, 1, {f"/p/{i}.jsonl": {"last_prompt": "x" * size, "i": i} for i in range(rows)})
 

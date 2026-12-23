@@ -652,21 +652,34 @@ def _session_graph_add_edge(
     _core._session_graph.save()
 
 
-def _session_graph_build_from_all_sources():
-    """Eagerly populate the graph from all four persistent edge sources.
+def _session_graph_ingest_codex_edges():
+    """Merge Codex's own spawn edges, with labels, from its state DBs."""
+    edges = _core._codex_spawn_parent_by_child()
+    names = _core._codex_spawn_edge_names(edges)
+    for child, parent in edges.items():
+        _core._session_graph.add_edge(
+            parent, child, source="codex-native", engine="codex",
+            name=names.get(child) or None,
+        )
+
+
+def _session_graph_build_from_all_sources(engine_stores=True):
+    """Eagerly populate the graph from the persistent edge sources.
 
     Called once at startup. Existing graph edges are preserved (first-edge-
     wins), so a restart doesn't lose edges that a source may have pruned.
+
+    ``engine_stores=False`` skips the Codex state DBs and the Grok session
+    tree. A saved graph already holds their edges, and the refresh thread
+    reads both as soon as it starts. Read before serving, they cost 0.5-2.3 s
+    of a restart on a busy disk (CCC-1008).
     """
     # 1. Codex thread_spawn_edges (sqlite)
-    try:
-        for child, parent in _core._codex_spawn_parent_by_child().items():
-            _core._session_graph.add_edge(
-                parent, child, source="codex-native", engine="codex",
-                name=_core._codex_spawn_edge_name(child) or None,
-            )
-    except Exception:
-        pass
+    if engine_stores:
+        try:
+            _session_graph_ingest_codex_edges()
+        except Exception:
+            pass
 
     # 2. Durable codex-parent-links.json
     try:
@@ -692,11 +705,8 @@ def _session_graph_build_from_all_sources():
 
     # 4. Codex thread registry
     try:
-        for child_id, entry in _core._codex_thread_registry_entries().items():
-            if not isinstance(entry, dict):
-                continue
-            parent = str(entry.get("parent_session_id") or "").strip()
-            if child_id and parent and child_id != parent:
+        for child_id, parent in _core._codex_thread_registry_parents().items():
+            if child_id != parent:
                 _core._session_graph.add_edge(
                     parent, child_id, source="codex-thread-registry", engine="codex",
                 )
@@ -704,10 +714,11 @@ def _session_graph_build_from_all_sources():
         pass
 
     # 5. Grok Build native subagents (on-disk meta.json under the parent)
-    try:
-        _core._session_graph_ingest_grok_subagents()
-    except Exception:
-        pass
+    if engine_stores:
+        try:
+            _core._session_graph_ingest_grok_subagents()
+        except Exception:
+            pass
 
     _core._session_graph.save()
 
@@ -1024,13 +1035,7 @@ def _session_graph_codex_refresh_loop():
         if now >= next_full_refresh:
             next_full_refresh = now + _session_graph_codex_refresh_interval
             try:
-                edges = _core._codex_spawn_parent_by_child()
-                names = _core._codex_spawn_edge_names(edges)
-                for child, parent in edges.items():
-                    _core._session_graph.add_edge(
-                        parent, child, source="codex-native", engine="codex",
-                        name=names.get(child) or None,
-                    )
+                _session_graph_ingest_codex_edges()
                 _core._session_graph.save()
             except Exception:
                 pass

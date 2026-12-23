@@ -1,0 +1,1 @@
+- Dashboard restarts no longer stall on a busy disk while session parent links load: startup uses the saved links and refreshes them from Codex and Grok in the background.

@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import server
+from ccc_server import session_graph
 
 
 class ArchiveBootPreloadTest(unittest.TestCase):
@@ -39,6 +40,32 @@ class ArchiveBootPreloadTest(unittest.TestCase):
         with mock.patch.object(server, "_session_graph_build_from_all_sources", side_effect=OSError("disk")), \
                 mock.patch.object(server._session_graph, "load"):
             server._load_boot_session_graph()  # must not raise
+
+    def _boot_graph(self, edges):
+        with mock.patch.object(server._session_graph, "load"), \
+                mock.patch.object(server._session_graph, "stats", return_value={"edges": edges, "parents": 0}), \
+                mock.patch.object(server._session_graph, "save"), \
+                mock.patch.object(server, "_codex_spawn_parent_by_child", return_value={}) as codex, \
+                mock.patch.object(server, "_session_graph_ingest_grok_subagents") as grok:
+            server._load_boot_session_graph()
+        return codex.call_count, grok.call_count
+
+    def test_saved_graph_skips_engine_stores_before_serving(self):
+        # CCC-1008: one Codex DB connection per child session took 0.5-2.3 s
+        # of every restart; the refresh thread reads the same edges.
+        self.assertEqual(self._boot_graph(edges=5), (0, 0))
+
+    def test_first_boot_still_reads_engine_stores(self):
+        self.assertEqual(self._boot_graph(edges=0), (1, 1))
+
+    def test_codex_edge_labels_use_one_query(self):
+        edges = {f"child-{i}": "parent" for i in range(50)}
+        with mock.patch.object(server, "_codex_spawn_parent_by_child", return_value=edges), \
+                mock.patch.object(server, "_codex_fetch_threads", return_value=[]) as fetch, \
+                mock.patch.object(server._session_graph, "add_edge") as add:
+            session_graph._session_graph_ingest_codex_edges()
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(add.call_count, 50)
 
     def test_preload_runs_the_single_flight_loader(self):
         with mock.patch.object(server, "_load_archive_response_cache") as load:

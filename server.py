@@ -41,6 +41,7 @@ import contextlib
 import errno
 import http.server
 import ipaddress
+import itertools
 import json
 import linecache
 import marshal
@@ -17496,14 +17497,15 @@ def _preload_archive_response_cache():
 
 
 def _load_boot_session_graph():
-    """Build the unified session graph from all edge sources.
+    """Load the unified session graph and merge the local edge files.
 
-    Lightweight (reads 4 files + 1 sqlite query) and makes family-tree
-    queries O(1) for the rest of this process's lifetime.
+    Makes family-tree queries O(1) for the rest of this process's lifetime.
+    Only a first boot, with no saved graph, reads the engines' own stores
+    here; otherwise the refresh thread does (CCC-1008).
     """
     try:
         _session_graph.load()
-        _session_graph_build_from_all_sources()
+        _session_graph_build_from_all_sources(engine_stores=not _session_graph.stats()["edges"])
         stats = _session_graph.stats()
         print(f"  [session-graph] loaded {stats['edges']} edges across {stats['parents']} parents")
     except Exception as e:
@@ -17525,6 +17527,25 @@ def _boot_store_paths():
         archive_store.database_path(_ARCHIVE_RESPONSE_CACHE_FILE)))
 
 
+def _boot_small_files():
+    """Small files main() reads before serving, for the restart warm-up.
+
+    The ~420 auto-title markers alone take ~260 ms from disk and 17 ms from
+    the page cache (CCC-1008). A generator, so the directory is listed on the
+    warm-up thread, inside its time limit.
+    """
+    yield from (_STATS_FILE_CACHE_FILE, SESSION_GRAPH_FILE, CODEX_THREAD_REGISTRY_FILE,
+                CODEX_PARENT_LINKS_FILE, SPAWNED_PIDS_FILE, SESSION_NAMES_FILE,
+                ARCHIVED_CONVERSATIONS_FILE, TRASHED_CONVERSATIONS_FILE,
+                _RESUME_LEDGER_BACKUP, _RESUME_LEDGER_FILE)
+    try:
+        with os.scandir(SIDECAR_STATE_DIR) as entries:
+            markers = [e.path for e in entries if e.name.endswith("_autotitled")]
+    except OSError:
+        return
+    yield from markers
+
+
 # Longest a restart waits, still serving, for its successor's stores to be read.
 # On an overloaded disk 15 s covered 162 MB of about 1 GB, and the successor read
 # the rest with nobody served: 28 s to boot instead of 4 (CCC-1002). A forced
@@ -17539,7 +17560,7 @@ def _warm_boot_stores_for_restart(force=False):
     from ccc_server import boot_prefetch
     try:
         meta, archive = _boot_store_paths()
-        boot_prefetch.warm(meta + archive, timeout=(
+        boot_prefetch.warm(itertools.chain(meta + archive, _boot_small_files()), timeout=(
             _RESTART_WARM_FORCED_TIMEOUT_S if force else _RESTART_WARM_TIMEOUT_S))
     except Exception as exc:  # Best effort: never block a restart.
         print(f"  [restart-warm] skipped: {type(exc).__name__}: {exc}")
@@ -56660,6 +56681,7 @@ def main():
             daemon=True,
             name="ccc-restart-drain-release",
         ).start()
+    _boot_mark("worker-handoff")
     threading.Thread(
         target=_claude_desktop_visibility_backfill_once,
         daemon=True,
