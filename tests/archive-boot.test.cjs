@@ -24,12 +24,13 @@ test('archive paint times exclude app coverage without double-counting hidden ti
     { ms: 2000, wall_ms: 20000, hidden_ms: 0, covered_ms: 18000 });
 });
 
-function start({search='', framed=false, fail=false, saved=null, titles=false, clock}={}) {
+function start({search='', framed=false, fail=false, saved=null, titles=false, clock, before}={}) {
   const reads=[], timers=[], cleared=[];
   const window={}; window.self=window; window.top=framed?{}:window;
   if (titles) window.document = {documentElement:{hasAttribute:name=>name==='data-ccc-startup-titles'}};
   const response={ok:true,json:async()=>({conversations:[{id:'one',display_name:'Title'}]})};
   window.fetch=(url, init)=>{reads.push({url,init});if(window.__fetchImpl)return window.__fetchImpl(url,init);return fail?Promise.reject(Error('offline')):Promise.resolve(response);};
+  before?.(window);
   let now=10;
   vm.runInNewContext(boot, {window, location:{search}, URLSearchParams, AbortController, AbortSignal, DOMException, Response, Date,
     localStorage:{getItem:()=>saved}, performance:{now:()=>now+=10},
@@ -684,6 +685,43 @@ test('a delayed reader refresh races the dashboard only for a validated bounded 
     controller.abort();
     await assert.rejects(result, {name:'AbortError'});
   }
+});
+
+test('a boot without a saved list backs up a silent reader after 800 ms (CCC-1007)', async () => {
+  const scheduled = new Map();
+  const reads = [];
+  const response = new Response(null, {status:304});
+  const run = start({saved:'all', clock:{
+    setTimeout(fn, ms) { const id = Symbol(); scheduled.set(id, {fn, ms}); return id; },
+    clearTimeout: id => scheduled.delete(id),
+  }, before(window) {
+    window.location = {protocol:'https:', hostname:'box.example', origin:'https://box.example'};
+    window.__CCC_LIST_READER_PORT__ = 18091;
+    window.fetch = (url, init) => {
+      reads.push({url, init});
+      if (url.startsWith('/')) return Promise.resolve(response);
+      return new Promise((_, reject) => init.signal.addEventListener('abort',
+        () => reject(init.signal.reason), {once:true}));
+    };
+  }});
+  assert.equal(reads.length, 1);
+  assert.match(reads[0].url, /^https:\/\/box\.example:18091\/.*window=all.*initial=1/);
+  // The app wraps fetch during startup to hold background requests back.
+  run.window.fetch = () => assert.fail('the boot backup must not wait for the app');
+  const [id, timer] = [...scheduled].find(([, item]) => item.ms === 800);
+  scheduled.delete(id);
+  timer.fn();
+  assert.equal(await run.window.__cccArchiveBootstrap.promise, response);
+  assert.match(reads[1].url, /^\/api\/conversations\/list\?window=all.*preview_delta=1$/);
+  assert.equal(response._cccDirectLeg.winner, 'dashboard');
+  assert.equal(reads[0].init.signal.aborted, true);
+  await new Promise(setImmediate);
+  assert.equal(scheduled.size, 0);
+
+  // One slow boot does not park a healthy reader for later reads.
+  const later = run.window.__cccListFetch('/api/conversations/list?window=all', {}, () => assert.fail('reader first'));
+  assert.match(reads[2].url, /^https:\/\/box\.example:18091/);
+  later.catch(() => {});
 });
 
 test('cached sidebar refresh keeps a download with headers and honors caller aborts', async () => {

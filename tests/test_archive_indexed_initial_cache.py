@@ -109,6 +109,36 @@ def test_any_projection_input_change_rebuilds(indexed, change):
         assert row["archived"] is True
 
 
+def test_unchanged_inputs_are_not_hashed_again(indexed, monkeypatch):
+    # CCC-1007: a cache hit spent most of its CPU re-encoding unchanged state.
+    calls = []
+    real = server._ARCHIVE_DELTA_JSON
+
+    class Counting:
+        def encode(self, value):
+            calls.append(value)
+            return real.encode(value)
+
+    monkeypatch.setattr(server, "_ARCHIVE_LIST_PREVIEW_INPUT_DIGESTS", {})
+    indexed["ideas"] = {"row-2": {"handoff": {"state": "open"}}}
+    encoded()
+    monkeypatch.setattr(server, "_ARCHIVE_DELTA_JSON", Counting())
+    _, diag = encoded(now=NOW + 10)
+    assert diag["reason"] == "hit" and calls == []
+    indexed["archived"] = {"archived", "row-1"}
+    server._archive_list_indexed_initial_probe({})
+    assert calls == [["archived", "row-1"]]
+
+
+def test_an_input_changed_in_place_still_rebuilds(indexed):
+    # Loaders may return their cached object, which later writes mutate.
+    entry = {"handoff": {"state": "open"}}
+    indexed["ideas"] = {"row-2": entry}
+    encoded()
+    entry["handoff"]["state"] = "done"
+    assert encoded(now=NOW + 10)[1]["reason"] == "built"
+
+
 def test_live_engine_overlay_rows_may_lag_like_the_7d_preview(indexed):
     first, _ = encoded()
     indexed["overlay"] = [{"session_id": "acp-live", "mtime": NOW + 5}]

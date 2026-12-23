@@ -46,6 +46,7 @@ import linecache
 import marshal
 import math
 import os
+import pickle
 import platform
 import queue
 import re
@@ -23609,6 +23610,25 @@ def _archive_list_indexed_initial_revisions():
     return (_ARCHIVE_LIST_MUT_GEN, _session_graph.projection_revision(), continuation_topics.revision())
 
 
+# CCC-1007: every preview read checks this version, and hashing thousands of
+# unchanged ids and tickets took ~34 of a cache hit's ~42 ms CPU. Hash an input
+# again only once it differs from the private copy its digest was made from.
+_ARCHIVE_LIST_PREVIEW_INPUT_DIGESTS = {}  # name -> (private copy, digest)
+
+
+def _archive_list_preview_input_digest(name, value):
+    held = _ARCHIVE_LIST_PREVIEW_INPUT_DIGESTS.get(name)
+    if held is not None and held[0] == value:
+        return held[1]
+    # Loaders may return an object they later change in place.
+    private = pickle.loads(pickle.dumps(value, pickle.HIGHEST_PROTOCOL))
+    encoded = _ARCHIVE_DELTA_JSON.encode(
+        sorted(map(str, private)) if isinstance(private, (set, frozenset)) else private)
+    digest = hashlib.blake2b(encoded.encode(), digest_size=16).hexdigest()
+    _ARCHIVE_LIST_PREVIEW_INPUT_DIGESTS[name] = (private, digest)
+    return digest
+
+
 def _archive_list_indexed_initial_version(revisions, cached_at, hot_ver, from_cache, lifecycle, ideas, resumes):
     """Everything the All preview is projected from, apart from the live
     engine overlay rows; None when the hot rows are not a stored snapshot."""
@@ -23616,13 +23636,12 @@ def _archive_list_indexed_initial_version(revisions, cached_at, hot_ver, from_ca
         return None
     try:
         archived, trashed, deleted, lanes = lifecycle
-        encoded = _ARCHIVE_DELTA_JSON.encode([
-            sorted(map(str, archived or ())), sorted(map(str, trashed or ())),
-            sorted(map(str, deleted or ())), lanes, ideas, resumes])
-    except (TypeError, ValueError):
+        digests = tuple(_archive_list_preview_input_digest(name, value) for name, value in (
+            ("archived", archived or set()), ("trashed", trashed or set()), ("deleted", deleted or set()),
+            ("lanes", lanes), ("ideas", ideas), ("resumes", resumes)))
+    except (TypeError, ValueError, RuntimeError, pickle.PicklingError):
         return None
-    digest = hashlib.blake2b(encoded.encode(), digest_size=16).hexdigest()
-    return revisions, cached_at, hot_ver, bool(from_cache), digest
+    return revisions, cached_at, hot_ver, bool(from_cache), digests
 
 
 def _archive_list_indexed_initial_probe(cache_options):

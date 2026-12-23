@@ -387,7 +387,11 @@
       outer?.removeEventListener('abort', abort);
     }
   }
-  window.__cccListFetch = function (url, init, viaDashboard, conditionalPoll = false, cachedRefresh = false) {
+  // CCC-1007: `bootPreview` marks the first rows of a boot without a saved
+  // list. The page waits on this one bounded read, and a phone opens a new
+  // connection to the reader for it, so back it up as early as a token boot.
+  window.__cccListFetch = function (url, init, viaDashboard, conditionalPoll = false, cachedRefresh = false,
+    bootPreview = false) {
     const dashboard = (dashInit = init) => (viaDashboard || window.fetch)(url, dashInit);
     const base = typeof url === 'string' && url.startsWith('/api/conversations/list?') ? listDirectBase() : null;
     if (!base && !conditionalPoll && !cachedRefresh) return dashboard();
@@ -419,7 +423,7 @@
       else outer.addEventListener('abort', relay, {once: true});
     }
     let hedge = null, hedgeController = null, headerDeadline, directFailure;
-    let earlyRefreshHedge = false;
+    let earlyHedge = false;
     const refreshQuery = cachedRefresh ? new URLSearchParams(url.split('?')[1]) : null;
     const canHedgeRefreshEarly = !!refreshQuery?.get('since')
       && ['8h', '1d', '7d'].includes(refreshQuery.get('window'));
@@ -472,13 +476,14 @@
       const waitingForHeaders = leg.headers_ms === null && !hedge;
       const silentPoll = waitingForHeaders && conditionalPoll;
       const silentRefresh = waitingForHeaders && canHedgeRefreshEarly;
+      const silentBoot = waitingForHeaders && bootPreview;
       timer = setTimeout(async () => {
         if (settled) return;
-        if (silentPoll || silentRefresh) {
+        if (silentPoll || silentRefresh || silentBoot) {
           // The short race is for a validated, bounded refresh with no
           // headers. Cold reads and responses already downloading keep
           // the regular body-progress watchdog.
-          earlyRefreshHedge = silentRefresh;
+          earlyHedge = silentRefresh || silentBoot;
           startHedge();
           watch();
           return;
@@ -501,7 +506,8 @@
         }
         if (!alive) startHedge();
         watch();
-      }, silentRefresh ? DIRECT_REFRESH_HEDGE_MS : silentPoll ? POLL_HEDGE_MS : DIRECT_PATIENCE_MS);
+      }, silentRefresh ? DIRECT_REFRESH_HEDGE_MS : silentBoot ? BOOT_READER_HEDGE_MS
+        : silentPoll ? POLL_HEDGE_MS : DIRECT_PATIENCE_MS);
     };
     const progress = bytes => {
       lastProgress = performance.now();
@@ -554,7 +560,7 @@
       }
       hedgeWon = response => {
         // A short race can recover one slow response on a healthy reader.
-        if (!earlyRefreshHedge) listDirect.downUntil = Date.now() + (directFailure?.retryMs ?? 60000);
+        if (!earlyHedge) listDirect.downUntil = Date.now() + (directFailure?.retryMs ?? 60000);
         resolve(finishLeg(response, directFailure?.end ?? 'hedged', 'dashboard'));
       };
       direct.then(result => {
@@ -651,7 +657,9 @@
     // The paged All view keeps refreshing this preview: ask for the token that
     // lets its next read fetch only what changed (CCC-998).
     const previewUrl = windowName === 'all' ? url + '&preview_delta=1' : url;
-    window.__cccListFetch(previewUrl, {signal:controller.signal, headers}).then(response => {
+    // The backup uses the browser's own fetch: by the time it starts, the app
+    // may have wrapped window.fetch to hold requests back during startup.
+    window.__cccListFetch(previewUrl, {signal:controller.signal, headers}, nativeFetch, false, false, true).then(response => {
       response._cccArchiveTiming = {start,headers:response._cccHeadersAt ?? performance.now()};
       finishRecent(response);
     }).catch(() => finishRecent(null)).finally(() => clearTimeout(timeout));
