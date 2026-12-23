@@ -12,6 +12,12 @@ list read (503) for its whole life, so boots fell back to 1.3-3.9 s dashboard
 reads. The reader gate fails on any list read the reader still declines
 READER_GRACE_S after the dashboard started, on builds containing
 --reader-commit (the retry fix).
+
+CCC-1009: a boot that stayed hidden throughout has nobody waiting on it, and
+its throttled timers can stop the saved-list read and backup request from
+working as they do on screen. The other sidebar gates already leave these out
+(perf_gate._fully_hidden); here they are reported but not scored. A boot
+visible for any part of the read still counts, and so does a reader 503.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -37,6 +43,7 @@ def check(events, repo, commit, reader_commit=None):
     deployed = perf_gate._Deployed(repo, commit)
     reader_deployed = perf_gate._Deployed(repo, reader_commit) if reader_commit else None
     values = []
+    hidden = []
     declined = []
     rows = perf_gate._read_rows(events, datetime.now(timezone.utc) - timedelta(hours=24),
                                 'list_read')
@@ -58,7 +65,7 @@ def check(events, repo, commit, reader_commit=None):
         ttfb = detail.get('ttfb_ms')
         if not isinstance(ttfb, (int, float)):
             continue
-        values.append(float(ttfb))
+        (hidden if perf_gate._fully_hidden(row) else values).append(float(ttfb))
     p95 = perf_gate._percentile(values, 95) if values else None
     status = 'pending' if len(values) < MINIMUM else 'pass' if p95 <= BUDGET_MS else 'fail'
     if declined:
@@ -74,6 +81,8 @@ def check(events, repo, commit, reader_commit=None):
             'samples': len(values),
             'minimum': MINIMUM,
             'p95_ttfb_ms': p95,
+            'hidden_samples': len(hidden),
+            'hidden_max_ttfb_ms': max(hidden, default=None),
             'reader_commit': reader_commit,
             'reader_grace_s': READER_GRACE_S,
             'reader_declined': len(declined),

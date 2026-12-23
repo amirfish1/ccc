@@ -323,3 +323,43 @@ def test_boot_list_header_gate_ignores_probe_boots(tmp_path, monkeypatch):
 
     assert result["evidence"]["samples"] == 5
     assert result["status"] == "pass"
+
+
+def test_boot_list_header_gate_reports_but_does_not_score_hidden_boots(tmp_path, monkeypatch):
+    # CCC-1009: one iPhone boot that never came on screen failed the gate alone.
+    scripts = Path(__file__).resolve().parent.parent / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    spec = importlib.util.spec_from_file_location(
+        "check_boot_list_header_gap", scripts / "check-boot-list-header-gap.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    events = tmp_path / "perf-events.jsonl"
+    repo = str(scripts.parent)
+
+    def score(*extra):
+        rows = [{"ts": _iso(30 - i), "kind": "list_read", "ms": 200, "boot_id": f"real{i}",
+                 "detail": {"ttfb_ms": 200 + i, "hidden_ms": 0, "boot": {}}} for i in range(5)]
+        events.write_text("\n".join(map(json.dumps, [*rows, *extra])) + "\n")
+        return gate.check(str(events), repo, "", reader)
+
+    reader = None
+    hidden = {"ts": _iso(20), "kind": "list_read", "ms": 0, "boot_id": "bg",
+              "detail": {"ttfb_ms": 1605, "wall_ms": 1678, "hidden_ms": 1678, "boot": {}}}
+    result = score(hidden)
+    assert result["status"] == "pass"
+    assert result["evidence"]["samples"] == 5
+    assert result["evidence"]["hidden_samples"] == 1
+    assert result["evidence"]["hidden_max_ttfb_ms"] == 1605
+
+    # On screen for part of the read: someone waited, so it still fails.
+    partly = {**hidden, "ms": 900, "detail": {**hidden["detail"], "hidden_ms": 778}}
+    assert score(partly)["status"] == "fail"
+
+    # A reader that declines reads is broken whether or not the page is visible.
+    reader = perf_gate._git(repo, "rev-parse", "HEAD")[1].strip()
+    declined = {**hidden, "up_s": 900, "build": reader,
+                "ts": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat().replace("+00:00", "Z"),
+                "detail": {**hidden["detail"], "direct_leg": {"end": "status-503"}}}
+    result = score(declined)
+    assert result["status"] == "fail"
+    assert result["evidence"]["reader_declined"] == 1
