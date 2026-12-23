@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 import server
-from ccc_server import archive_preview, archive_sidebar_pages, archive_store, continuation_topics, engines
+from ccc_server import archive_history_layer, archive_preview, archive_sidebar_pages, archive_store, continuation_topics, engines
 
 
 @pytest.mark.parametrize("edge_limit, edge_bytes, body_bytes", [
@@ -636,3 +636,58 @@ def test_preview_reuses_only_byte_identical_packed_pages(tmp_path, monkeypatch):
             assert list(archive_preview._ordered_rows(reader, key)) == reader.execute(
                 archive_preview._ORDERED_ROWS, (key,)).fetchall()
             assert decode.call_count == 4
+
+
+def test_sixty_thousand_rows_keep_the_packed_paths(tmp_path, monkeypatch):
+    """CCC-1012: row limits of 32,768 would have sent a growing store to the slow reads."""
+    path = tmp_path / "archive.json"
+    key = "base"
+    count = 61_000
+    folder = "/home/user/.claude/projects/-home-user-Apps-example-project"
+    rows = []
+    for index in range(count):
+        sid = f"{index:08x}-0000-4000-8000-000000000000"
+        rows.append({"session_id": sid, "engine": "claude", "source": "interactive",
+                     "jsonl_path": f"{folder}/{sid}.jsonl", "mtime": index + 1})
+    assert archive_store.save(path, {
+        "schema_version": 1, "build_id": "test",
+        "entries": {key: {"cached_at": 20, "conversations": rows}},
+    }, complete=True, sidebar_key=key)
+
+    monkeypatch.setattr(archive_preview, "_packed_page_memo", {})
+    pages = -(-count // archive_preview._PACKED_PAGE_SIZE)
+    with archive_store.sidebar_preview_view(path, key, schema_version=1, build_id="test") as view:
+        reader, _ = view
+        expected = reader.execute(archive_preview._ORDERED_ROWS, (key,)).fetchall()
+        assert len(expected) == count
+        statements = []
+        reader.set_trace_callback(statements.append)
+        with patch.object(archive_preview, "_decode_packed", wraps=archive_preview._decode_packed) as decode:
+            packed = archive_preview._read_packed_rows(reader, key)
+            assert packed is not None
+            assert decode.call_count == pages
+            # Every page stays in the memo, within its existing bounds.
+            assert len(archive_preview._packed_page_memo) == pages <= archive_preview._MAX_MEMO_PAGES
+            assert archive_preview._read_packed_rows(reader, key) == packed
+            assert decode.call_count == pages
+        assert len(statements) <= 6
+        # The real rows pass the size at which one decoded blob stopped.
+        assert sum(size for _, _, size in archive_preview._packed_page_memo.values()) \
+            > archive_preview._MAX_PACKED_BYTES
+        assert packed == expected
+
+        batches = []
+
+        class Counted:
+            def execute(self, sql, params):
+                batches.append(sql)
+                return reader.execute(sql, params)
+
+        assert archive_sidebar_pages._ordered_identities(Counted(), key) == [row[0] for row in expected]
+        assert len(batches) == 2 and all("json_group_array" in sql for sql in batches)
+
+    index = archive_store.SidebarHistoryIndex()
+    with index.read(path, key, schema_version=1, build_id="test",
+                    max_rows=archive_history_layer.MAX_ROWS) as cut:
+        assert cut is not None and len(cut[0]) == count
+    index._close()

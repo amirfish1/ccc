@@ -26,10 +26,12 @@ ENCODINGS = ("zstd", "gzip")
 _HEADER = Struct(">III")
 _GZIP_TRAILER = Struct("<II")
 _LAYER_PREFIX = b'{"base":'
-MAX_ROWS = 32768
+# A larger archive rebuilds the complete All list for each read (CCC-1012).
+MAX_ROWS = 65536
 MAX_PATCH_ROWS = 8192
 _MAX_BASE_BYTES = 16 << 20
-_MAX_INDEX_BYTES = 32 << 20
+# About 570 bytes for each of MAX_ROWS rows, plus up to MAX_PATCH_ROWS effect rows.
+_MAX_INDEX_BYTES = 48 << 20
 _MAX_REBASE_BYTES = 96 << 20
 REBASED_TOKEN_PREFIX = "layer-rebased."
 VIEW_TOKEN_PREFIX = "layer-view."

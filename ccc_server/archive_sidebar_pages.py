@@ -253,19 +253,22 @@ def _decode_page(payload):
 def _ordered_identities(con, key):
     sql = "SELECT identity FROM rows WHERE variant=? ORDER BY position,rowid"
     # Moving the canonical order out of SQLite one row at a time yields the
-    # GIL at each step. Read it in one bounded result under the same snapshot.
+    # GIL at each step. Read it in bounded batches; the caller's transaction
+    # keeps them on one snapshot.
+    identities = []
     try:
-        encoded, = con.execute(
-            f"SELECT json_group_array(identity) FROM ({sql} LIMIT ?)",
-            (key, _ORDER_BATCH_ITEMS + 1),
-        ).fetchone()
+        while True:
+            encoded, = con.execute(
+                f"SELECT json_group_array(identity) FROM ({sql} LIMIT ? OFFSET ?)",
+                (key, _ORDER_BATCH_ITEMS, len(identities)),
+            ).fetchone()
+            batch = json.loads(encoded)
+            identities += batch
+            if len(batch) < _ORDER_BATCH_ITEMS:
+                return identities
     except sqlite3.OperationalError as exc:
         if str(exc) != "no such function: json_group_array":
             raise
-    else:
-        identities = json.loads(encoded)
-        if len(identities) <= _ORDER_BATCH_ITEMS:
-            return identities
     return [rid for rid, in con.execute(sql, (key,))]
 
 

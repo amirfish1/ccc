@@ -16,8 +16,13 @@ _MAX_BATCHED_EDGES = 8192
 _MAX_EDGE_BYTES = 512
 _BODY_BATCH_SIZE = 64
 _MAX_BATCHED_BODY_BYTES = 64 << 10
-_MAX_PACKED_ROWS = 32768
+# Rows above this read the index itself, about 40 times slower (CCC-1012).
+_MAX_PACKED_ROWS = 131072
+# Limit for one decoded page, and for the whole of an older single-blob copy.
 _MAX_PACKED_BYTES = 8 << 20
+# Pages decode one at a time, so this caps a damaged store, not a buffer.
+# Rows average about 230 bytes.
+_MAX_PACKED_TOTAL_BYTES = 32 << 20
 _PACKED_PAGE_SHIFT = 9
 _PACKED_PAGE_SIZE = 1 << _PACKED_PAGE_SHIFT
 _MAX_MEMO_PAGES = 128
@@ -336,7 +341,7 @@ def _read_packed_rows(con, key):
     if not manifest or not 0 <= manifest[0] <= _MAX_PACKED_ROWS:
         return None
     rows = []
-    remaining = _MAX_PACKED_BYTES
+    remaining = _MAX_PACKED_TOTAL_BYTES
     previous = _packed_page_memo
     memo = {}
     memo_bytes = 0
@@ -348,7 +353,7 @@ def _read_packed_rows(con, key):
         # Read the current compressed bytes from the pinned transaction.
         # A peer can publish a changed page under the same cached_at.
         if entry is None or entry[0] != body:
-            decoded, size = _decode_packed(body, remaining)
+            decoded, size = _decode_packed(body, min(remaining, _MAX_PACKED_BYTES))
             entry = body, tuple(map(tuple, decoded)), size
         _, page, size = entry
         if size > remaining or len(rows) + len(page) > manifest[0]:

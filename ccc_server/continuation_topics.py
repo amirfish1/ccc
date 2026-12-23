@@ -26,7 +26,8 @@ from ccc_server.sqlite_batch import fetch_rows as _sqlite_fetch_rows
 MAX_HOPS = 64
 # Topic records include durable titles and ancestors outside the sidebar
 # inventory. Bound the topic snapshot independently of the wire row limit.
-_ARCHIVE_TOPIC_MAX_ROWS = 65_536
+# It must stay above archive_history_layer.MAX_ROWS.
+_ARCHIVE_TOPIC_MAX_ROWS = 131_072
 _NATIVE_ID_RE = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z')
 _ORIG_GET_CONNECTION = _sg._get_connection
 _CACHE_LOCK = threading.RLock()
