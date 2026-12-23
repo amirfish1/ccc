@@ -868,6 +868,16 @@ def _usage_limit_scan_once(now=None):
                 continue
             _core._save_usage_limit_resume_entry(sid, found)
 
+    # Opt-in: resume stopped Claude sessions once a real turn shows the wall
+    # is gone (ccc_server/limit_resume.py). Runs before the sweep below, which
+    # would otherwise mark the same stops consumed.
+    resume_pass = getattr(_core, "limit_resume_pass", None)
+    if callable(resume_pass):
+        try:
+            resume_pass(now)
+        except Exception as exc:
+            _core._log_activity("limit-resume", "PASS-FAILED", repr(exc))
+
     tracked = _core._load_usage_limit_resumes()
     for sid, entry in list(tracked.items()):
         if entry.get("fired") or entry.get("dismissed"):
@@ -889,6 +899,9 @@ def _usage_limit_scan_once(now=None):
         # it fires at its staggered slot, so leave `fired` untouched here.
         armed_fn = getattr(_core, "_free_failover_is_armed", None)
         if callable(armed_fn) and armed_fn(sid):
+            continue
+        owns_fn = getattr(_core, "limit_resume_owns", None)
+        if callable(owns_fn) and owns_fn(sid):
             continue
         if not _mark_usage_limit_resume_fired(sid):
             continue  # a sibling thread/process won the race

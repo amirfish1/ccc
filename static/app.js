@@ -54379,6 +54379,23 @@
     } catch (error) { host.textContent = 'Queue routing unavailable: ' + error.message; }
   }
   document.getElementById('settingsUsageRefresh')?.addEventListener('click', refreshSettingsUsage);
+  const limitResumeToggle = document.getElementById('limitResumeToggle');
+  if (limitResumeToggle) {
+    settingsJSON('/api/limit-resume').then(data => {
+      limitResumeToggle.checked = !!data.enabled;
+      limitResumeToggle.disabled = false;
+    }).catch(() => {});
+    limitResumeToggle.addEventListener('change', async () => {
+      const wanted = limitResumeToggle.checked;
+      try {
+        const res = await fetch('/api/limit-resume', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: wanted }),
+        });
+        if (!res.ok) throw new Error('http ' + res.status);
+      } catch (_) { limitResumeToggle.checked = !wanted; }
+    });
+  }
   document.getElementById('settingsQueueRefresh')?.addEventListener('click', refreshSettingsQueues);
   document.getElementById('settingsQueueTable')?.addEventListener('click', event => {
     const button = event.target.closest('[data-queue-policy]');

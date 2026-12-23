@@ -36736,6 +36736,8 @@ _adopt_ccc_module("free_failover")
 # Fleet-level view of the same state: one banner per limit wall instead of
 # a card per stopped session. Same cached stores, same per-session actions.
 _adopt_ccc_module("fleet_failover")
+# Opt-in resume of limit-stopped Claude sessions once Claude answers again.
+_adopt_ccc_module("limit_resume")
 # ---------------------------------------------------------------------------
 # Background coordination watcher
 # Tracks active group-chat coordinations and nudges participant sessions
@@ -39060,6 +39062,8 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 since_s = None
             payload, status = _SESSION_CENSUS_CACHE.get(since_s, build_session_census)
             self.send_json(payload, status)
+        elif path == "/api/limit-resume":
+            self.send_json({"ok": True, "enabled": limit_resume_enabled()})
         elif path == "/api/free-failover/status":
             # ccc_server/free_failover.py — per-session limit/failover state
             # plus free-model readiness for the approval card. Reads only the
@@ -51402,6 +51406,16 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                         "session_id": sid,
                         "cancelled_queued": result.get("cancelled_queued", 0),
                     })
+        elif path == "/api/limit-resume":
+            length = int(self.headers.get("Content-Length", "0"))
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                payload = None
+            if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+                self.send_json({"ok": False, "error": "enabled must be true or false"}, 400)
+            else:
+                self.send_json(set_limit_resume_enabled(payload["enabled"]))
         elif path.startswith("/api/free-failover/"):
             # ccc_server/free_failover.py — the limit-hit approval card's
             # actions. Every one of these is a user-initiated write:
