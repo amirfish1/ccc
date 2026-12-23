@@ -344,6 +344,8 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
                 existing = {rid: (digest, position) for rid, digest, position in con.execute(
                     'SELECT identity,digest,position FROM rows WHERE variant=?', (key,))}
             preview_ids = archive_preview.indexed(con, key) if key == sidebar_key and not preview_current else None
+            # Keep the published count exact instead of recounting every row.
+            preview_count = archive_preview.published_count(con, key, previous[0]) if preview_current else None
             previous_hot = None
             previous_changed, inserted = set(), set()
             if base_entry is not None and complete and key == sidebar_key and sidebar_pages is not None:
@@ -411,8 +413,8 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
                 ))
                 if previous_hot is not None:
                     inserted.add(write.lastrowid)
-                if key == sidebar_key:
-                    archive_preview.publish(con, key, rid, row)
+                if key == sidebar_key and not archive_preview.publish(con, key, rid, row):
+                    preview_count = None
                 if changed_session_ids is not None:
                     changed_sessions.add(session_id)
                 changed += 1
@@ -449,7 +451,11 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
             con.execute('INSERT OR REPLACE INTO attention_variants VALUES(?,?,?,?,?)',
                         (key, stamp, new_version, snapshot.get('build_id'), ATTENTION_VERSION))
             if key == sidebar_key:
-                archive_preview.finish_publication(con, key, stamp)
+                if preview_count is not None:
+                    preview_count += len(seen - existing.keys())
+                    if complete:
+                        preview_count -= len(existing.keys() - seen)
+                archive_preview.finish_publication(con, key, stamp, count=preview_count)
                 if complete and sidebar_pages is not None:
                     version, project = sidebar_pages
                     _publish_sidebar_pages(
@@ -1400,9 +1406,6 @@ _HOT_ROWS_CTE = """WITH RECURSIVE selected(rowid,sid,parent,position) AS (
     FROM selected s CROSS JOIN rows r INDEXED BY rows_sid
     WHERE r.variant=? AND r.sid=s.parent AND s.parent!=''
 ) """
-_HOT_ROW_QUERY = _HOT_ROWS_CTE + """SELECT {columns} FROM selected s CROSS JOIN rows r
-  WHERE r.variant=? AND r.rowid=s.rowid ORDER BY s.position
-"""
 
 
 def _publish_sidebar_pages(con, key, stamp, version, project, *,
@@ -1410,13 +1413,13 @@ def _publish_sidebar_pages(con, key, stamp, version, project, *,
     """Publish pages and their exact hot membership from one transaction."""
     from ccc_server import archive_sidebar_pages
 
-    hot_rows_by_id = dict(con.execute(
-        _HOT_ROW_QUERY.format(columns="r.identity,r.rowid"),
-        (*_hot_params(key, stamp), key),
-    ))
+    # The indexes supply the row IDs. Looking up each identity as well reads
+    # one table page per hot row (CCC-1010).
+    hot_rowids = {rowid for rowid, in con.execute(
+        _HOT_ROWS_CTE + "SELECT rowid FROM selected", _hot_params(key, stamp))}
     archive_sidebar_pages.publish(
-        con, key, stamp, version, hot_rows_by_id, project,
-        hot_rowids=set(hot_rows_by_id.values()), previous_hot=previous_hot,
+        con, key, stamp, version, (), project,
+        hot_rowids=hot_rowids, previous_hot=previous_hot,
         previous_changed=previous_changed, inserted=inserted,
     )
 

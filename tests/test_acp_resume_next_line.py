@@ -51,3 +51,75 @@ def test_load_state_reads_each_transcript_once(tmp_path, monkeypatch):
         acp._acp_load_state("h")
     assert calls == ["s1"]
     assert server._ACP_SESSION_STATE["h"]["s1"]["next_line"] == 6
+
+
+def test_a_new_process_only_reads_appended_transcript_bytes(tmp_path, monkeypatch):
+    """CCC-1010: every archive refresh is a new process, and each one reread
+    all Devin transcripts (230 MB) to refresh one unrelated session."""
+    d = _point_at(tmp_path, monkeypatch)
+    big = d / "s1.jsonl"
+    big.write_bytes(b"x" * 1000 + b"\n" + (b"y" * 999 + b"\n") * 3000)
+    (tmp_path / "acp-h-state.json").write_text(json.dumps({"sessions": {"s1": {}}}))
+    read = []
+    real_open = type(big).open
+
+    class Counting:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.handle.close()
+
+        def seek(self, offset):
+            return self.handle.seek(offset)
+
+        def read(self, size):
+            chunk = self.handle.read(size)
+            read.append(len(chunk))
+            return chunk
+
+    monkeypatch.setattr(type(big), "open", lambda path, mode="r", *a, **k: (
+        Counting(real_open(path, mode, *a, **k)) if path == big and mode == "rb"
+        else real_open(path, mode, *a, **k)))
+
+    def next_line_in_new_process():
+        read.clear()
+        monkeypatch.setattr(acp, "_ACP_LINE_COUNTS", {})
+        monkeypatch.setattr(acp, "_acp_line_count_unsaved", {})
+        monkeypatch.setattr(server, "_ACP_SESSION_STATE", {})
+        monkeypatch.setattr(server, "_ACP_STATE_LOADED", set())
+        with server._ACP_LOCK:
+            acp._acp_load_state("h")
+        return server._ACP_SESSION_STATE["h"]["s1"]["next_line"]
+
+    assert next_line_in_new_process() == 3002
+    assert sum(read) == big.stat().st_size
+    assert next_line_in_new_process() == 3002
+    assert read == []
+    with big.open("ab") as f:
+        f.write(b"{}\n{}")
+    assert next_line_in_new_process() == 3004
+    assert sum(read) < 200
+    # Finishing the open line adds no line number.
+    with big.open("ab") as f:
+        f.write(b"\n")
+    assert next_line_in_new_process() == 3004
+
+
+def test_replaced_or_damaged_line_counts_are_recounted(tmp_path, monkeypatch):
+    d = _point_at(tmp_path, monkeypatch)
+    monkeypatch.setattr(acp, "_ACP_LINE_COUNTS", {})
+    transcript = d / "a.jsonl"
+    transcript.write_bytes(b"{}\n" * 4)
+    assert acp._acp_resume_next_line("h", "a") == 5
+    transcript.write_bytes(b"[1]\n" * 9)  # rewritten in place, and longer
+    assert acp._acp_resume_next_line("h", "a") == 10
+    transcript.write_bytes(b"{}\n")
+    assert acp._acp_resume_next_line("h", "a") == 2
+    good = acp._acp_line_counts("h")["a.jsonl"]
+    for damaged in (None, [], good[:4], good[:3] + ["1", good[4]], good[:4] + ["zz"], good[:3] + [-1, good[4]]):
+        acp._acp_line_counts("h")["a.jsonl"] = damaged
+        assert acp._acp_resume_next_line("h", "a") == 2

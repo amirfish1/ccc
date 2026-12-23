@@ -493,6 +493,66 @@ def _acp_ts():
     return datetime.fromtimestamp(time.time(), timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+# Transcript line counts by state file, then by transcript name:
+# [inode, size, mtime_ns, newlines, last bytes]. Guarded by _ACP_LOCK like the
+# session state they seed.
+_ACP_LINE_COUNTS = {}
+_ACP_LINE_COUNT_TAIL = 64
+_ACP_LINE_COUNT_SAVE_BYTES = 1 << 20
+_acp_line_count_unsaved = {}
+
+
+def _acp_line_count_file(harness):
+    return _core.COMMAND_CENTER_STATE_DIR / f"acp-{harness}-line-counts.json"
+
+
+def _acp_line_counts(harness):
+    path = str(_acp_line_count_file(harness))
+    counts = _ACP_LINE_COUNTS.get(path)
+    if counts is None:
+        try:
+            with open(path, encoding="utf-8") as f:
+                counts = json.load(f)
+        except (OSError, ValueError):
+            counts = None
+        counts = _ACP_LINE_COUNTS[path] = counts if isinstance(counts, dict) else {}
+    return counts
+
+
+def _acp_known_line_count(entry, stat):
+    """The entry with its tail decoded if it can describe this transcript."""
+    try:
+        inode, size, mtime_ns, newlines, tail = entry
+        tail = bytes.fromhex(tail)
+    except (TypeError, ValueError):
+        return None
+    if not all(type(value) is int for value in (inode, size, mtime_ns, newlines)):
+        return None
+    if inode != stat.st_ino or not len(tail) <= size <= stat.st_size or newlines < 0:
+        return None
+    return size, mtime_ns, newlines, tail
+
+
+def _acp_save_line_counts(harness):
+    """Persist counts once enough was read that the next process should not
+    repeat it. Every process loads this state, so writers may race: entries
+    are checked against the transcript, and an older one only costs a read."""
+    path = _acp_line_count_file(harness)
+    if _acp_line_count_unsaved.get(str(path), 0) < _ACP_LINE_COUNT_SAVE_BYTES:
+        return
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(_acp_line_counts(harness), separators=(",", ":")), encoding="utf-8")
+        tmp.replace(path)
+        _acp_line_count_unsaved.pop(str(path), None)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 def _acp_resume_next_line(harness, sid):
     """Best-effort next_line for state that has no reliable prior value.
 
@@ -510,20 +570,45 @@ def _acp_resume_next_line(harness, sid):
     persisted session at boot, and iterating text lines over ~135 MB of
     Devin transcripts held the lock for 15s+ under GIL load, stalling the
     sidebar list, live builds and conversation opens behind it (CCC-142).
+
+    Transcripts only grow, so a persisted count resumes at its old end. Each
+    archive refresh is a new process, and recounting 230 MB to refresh one
+    unrelated session took seconds from a cold page cache (CCC-1010).
     """
+    path = _core._acp_transcript_path(harness, sid)
+    counts = _acp_line_counts(harness)
     try:
-        with _core._acp_transcript_path(harness, sid).open("rb") as f:
-            count = 0
-            last = b""
-            while True:
-                chunk = f.read(1 << 20)
-                if not chunk:
-                    break
-                count += chunk.count(b"\n")
-                last = chunk[-1:]
+        stat = path.stat()
+        known = _acp_known_line_count(counts.get(path.name), stat)
+        if known and known[:2] == (stat.st_size, stat.st_mtime_ns):
+            _, _, count, last = known
+        else:
+            with path.open("rb") as f:
+                count, last, size = 0, b"", 0
+                if known:
+                    end, _, newlines, tail = known
+                    f.seek(end - len(tail))
+                    if f.read(len(tail)) == tail:
+                        count, last, size = newlines, tail, end
+                    else:
+                        f.seek(0)  # rewritten in place
+                start = size
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    count += chunk.count(b"\n")
+                    size += len(chunk)
+                    last = (last + chunk)[-_ACP_LINE_COUNT_TAIL:]
+            # A write during the read leaves the size ahead of this mtime, so
+            # the next check resumes from here instead of trusting the pair.
+            counts[path.name] = [stat.st_ino, size, stat.st_mtime_ns, count, last.hex()]
+            unsaved = str(_acp_line_count_file(harness))
+            _acp_line_count_unsaved[unsaved] = (
+                _acp_line_count_unsaved.get(unsaved, 0) + size - start)
     except OSError:
         return 1
-    if last and last != b"\n":
+    if last and not last.endswith(b"\n"):
         count += 1  # unterminated final line still holds a line number
     return count + 1
 
@@ -1050,6 +1135,7 @@ def _acp_load_state(harness):
                    else int(state.get("next_line") or 1))  # just counted on create
         next_line = max(int(meta.get("next_line") or 1), on_disk)
         state["next_line"] = max(1, next_line)
+    _acp_save_line_counts(harness)
 
 
 def _acp_append_transcript_unlocked(harness, sid, event):

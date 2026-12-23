@@ -101,6 +101,9 @@ def setup(con):
             variant TEXT PRIMARY KEY, cached_at REAL NOT NULL, version INTEGER NOT NULL,
             body BLOB
         );
+        CREATE TABLE IF NOT EXISTS sidebar_preview_counts (
+            variant TEXT PRIMARY KEY, cached_at REAL NOT NULL, row_count INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS sidebar_preview_pack_manifest (
             variant TEXT PRIMARY KEY, row_count INTEGER NOT NULL
         );
@@ -183,19 +186,20 @@ def indexed(con, key):
 
 
 def publish(con, key, identity, row=None):
+    """Index one row body. Return whether the row has an index entry."""
     if row is None:
         body, = con.execute("SELECT body FROM rows WHERE variant=? AND identity=?",
                             (key, identity)).fetchone()
         row = json.loads(body)
     if not isinstance(row, dict):
-        return
+        return False
     sid = row.get("session_id") or row.get("id")
     if not isinstance(sid, str) or not sid:
-        return
+        return False
     try:
         stamp = activity(row)
     except (AttributeError, OverflowError):
-        return
+        return False
     con.execute("""
         INSERT INTO sidebar_preview_rows
         SELECT variant,identity,position,rowid,sid,?,?,?,? FROM rows
@@ -203,16 +207,33 @@ def publish(con, key, identity, row=None):
     """, (stamp, bool(row.get("pinned")), _working(row), row.get("engine") == "codex", key, identity))
     con.executemany("INSERT INTO sidebar_preview_parents VALUES (?,?,?)",
                     [(key, identity, parent) for parent in parent_ids(row, {})])
+    return True
 
 
-def finish_publication(con, key, cached_at):
+def published_count(con, key, cached_at):
+    """Rows in a fully indexed publication, or None if it was not recorded."""
+    record = con.execute(
+        "SELECT row_count FROM sidebar_preview_counts WHERE variant=? AND cached_at=?",
+        (key, cached_at)).fetchone()
+    return record[0] if record else None
+
+
+def finish_publication(con, key, cached_at, *, count=None):
+    """Publish the index if it covers the variant.
+
+    A caller that kept a complete index complete passes the row count.
+    Counting reads two whole indexes, seconds of scattered reads when the
+    host has dropped them from its page cache (CCC-1010).
+    """
     # An incremental/old writer may leave existing cold rows unindexed. The
     # ordinary list read remains available until the index covers that variant.
-    counts = con.execute("""
+    counts = (count, count) if count is not None else con.execute("""
         SELECT (SELECT COUNT(*) FROM rows WHERE variant=?),
                (SELECT COUNT(*) FROM sidebar_preview_rows WHERE variant=?)
     """, (key, key)).fetchone()
     if counts[0] == counts[1]:
+        con.execute("INSERT OR REPLACE INTO sidebar_preview_counts VALUES (?,?,?)",
+                    (key, cached_at, counts[0]))
         con.execute("INSERT OR REPLACE INTO sidebar_preview_generation VALUES (?,?,?)",
                     (key, cached_at, VERSION))
         _publish_packed(con, key, cached_at, counts[0])

@@ -3841,6 +3841,85 @@ def test_archive_point_refresh_only_repacks_changed_preview_pages(tmp_path, monk
         assert list(archive_preview._ordered_rows(con, key)) == expected
 
 
+def test_archive_point_publish_reads_only_the_index_entries_it_changes(tmp_path, monkeypatch):
+    """CCC-1010: one changed session counted two whole indexes and read a
+    table page per hot row. That is free while cached, and took seconds each
+    time the host had dropped those pages."""
+    from ccc_server import archive_preview, archive_sidebar_pages, archive_store
+
+    path = tmp_path / "archive.json"
+    key, version = "base", "test"
+    now = 40 * 86400
+    options = dict(
+        complete=True, sidebar_key=key,
+        sidebar_pages=(version, lambda row, shapes: dict(row)),
+    )
+    # Every other session is far older than the hot window.
+    rows = [{"session_id": f"s{i}", "mtime": now - (60 if i % 2 else 30 * 86400) + i} for i in range(600)]
+
+    def snapshot(stamp, rows):
+        return {"schema_version": 1, "build_id": "test",
+                "entries": {key: {"cached_at": stamp, "conversations": rows}}}
+
+    archive_store.save(path, snapshot(now, rows), **options)
+    statements = []
+    connect = archive_store._connect
+
+    def traced(*args, **kwargs):
+        con = connect(*args, **kwargs)
+        con.set_trace_callback(statements.append)
+        return con
+
+    def published():
+        """What readers get, checked against the canonical rows."""
+        with sqlite3.connect(archive_store.database_path(path)) as con:
+            stamp, = con.execute("SELECT cached_at FROM variants").fetchone()
+            canonical = [(rid, json.loads(body)) for rid, body in con.execute(
+                "SELECT identity,body FROM rows ORDER BY position,rowid")]
+            assert archive_preview.packed_current(con, key)
+            assert [row[0] for row in archive_preview._ordered_rows(con, key)] == [rid for rid, _ in canonical]
+            assert archive_preview.published_count(con, key, stamp) == len(canonical)
+            read = archive_sidebar_pages.read(con, key, stamp, version, {}, 1 << 30, {})
+            assert [dict(row)["mtime"] for row in read[0]] == [row["mtime"] for _, row in canonical]
+            return len(canonical)
+
+    monkeypatch.setattr(archive_store, "_connect", traced)
+    stamp = now
+    for changed, total in (
+        (dict(rows[1], mtime=now + 1), 600),                     # already hot
+        (dict(rows[2], mtime=now + 2), 600),                     # an old session returns
+        ({"session_id": "new", "mtime": now + 3}, 601),
+        (dict(rows[4], mtime=rows[4]["mtime"] + 1), 601),        # changed, still cold
+    ):
+        statements.clear()
+        assert archive_store.save(
+            path, snapshot(stamp + 1, [changed]), base_entry={"cached_at": stamp},
+            point_update=True, **options)
+        stamp += 1
+        reads = [" ".join(sql.split()) for sql in statements]
+        assert not [sql for sql in reads if "COUNT(*)" in sql]
+        assert not [sql for sql in reads if sql.startswith("SELECT identity,rowid,digest FROM rows WHERE variant")]
+        assert not [sql for sql in reads if "r.identity" in sql]
+        assert not [sql for sql in reads
+                    if sql.startswith("SELECT bucket,fingerprint") and "bucket IN" not in sql]
+        assert published() == total
+
+    # A general publication that drops rows keeps the same count exact.
+    remaining = [row for row in archive_store.load(path, key=key)["entries"][key]["conversations"]
+                 if row["session_id"] not in ("s7", "s8")]
+    assert archive_store.save(
+        path, snapshot(stamp + 1, remaining), base_entry={"cached_at": stamp}, **options)
+    assert published() == 599
+
+    # A writer without the count table falls back to counting once.
+    with sqlite3.connect(archive_store.database_path(path)) as con:
+        con.execute("DELETE FROM sidebar_preview_counts")
+    assert archive_store.save(
+        path, snapshot(stamp + 2, [dict(rows[1], mtime=now + 9)]), base_entry={"cached_at": stamp + 1},
+        point_update=True, **options)
+    assert published() == 599
+
+
 def test_archive_point_update_skips_wal_checkpoint(tmp_path, monkeypatch):
     from contextlib import closing
 
@@ -6828,7 +6907,10 @@ def test_indexed_hot_change_skips_cold_sidebar_page_scan(tmp_path, monkeypatch):
     refresh(stamp + 7, edited)
     scans = [sql for sql in statements if "SELECT identity,rowid,digest FROM rows" in sql]
     assert len(scans) == 1
-    assert "rowid%128 IN" in scans[0]
+    # Only the edited row's bucket and that of the row leaving the deferred
+    # page are read, not the other 126.
+    read_ids = [int(rid) for rid in scans[0].split("rowid IN (")[1].split(")")[0].split(",")]
+    assert len(read_ids) <= 6 and len({rid % 128 for rid in read_ids}) <= 2
 
     version, project = options["sidebar_pages"]
 
