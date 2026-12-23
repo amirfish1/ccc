@@ -33,8 +33,16 @@ find the session(s) it means.
 ccc recall "csv export dashboard"
 ```
 
-Each hit carries `session_id`, `title`, `repo`, `date`, and a `snippet` —
-enough to decide whether to open the full transcript before acting.
+The first block, **Notes**, is what somebody already wrote down: memory notes
+from every project (not just the one you are in), queue learnings, project
+trackers, logged decisions, and any folders listed in
+`~/.claude/command-center/notes-sources.json`. Each has a date and a file path.
+Where two notes disagree, trust the newer one and check the source.
+
+Tickets and sessions follow. Each session hit carries `session_id`, `title`,
+`repo`, `date`, and a `snippet` — enough to decide whether to open the full
+transcript before acting. If the session search times out, the notes above it
+still stand; a timeout is not "nothing found".
 
 ## Two more verbs: file history and decisions
 
@@ -46,9 +54,10 @@ unfamiliar, to see who touched it and why.
 ccc history src/app.py
 ```
 
-`ccc decisions "<topic>"` finds sessions whose snippet reads as a decision
-("went with", "instead of", ...) rather than just mentioning the topic — a
-heuristic stand-in until a dedicated decision store lands.
+`ccc decisions "<topic>"` lists choices logged at the decision desk, then the
+owner's own words on the topic (answers to numbered questions, "let's go with",
+standing rules), newest first. A quote is what was said then: check for a later
+ruling before relying on it.
 
 ```bash
 ccc decisions "which queue engine"
