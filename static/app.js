@@ -54379,23 +54379,6 @@
     } catch (error) { host.textContent = 'Queue routing unavailable: ' + error.message; }
   }
   document.getElementById('settingsUsageRefresh')?.addEventListener('click', refreshSettingsUsage);
-  const limitResumeToggle = document.getElementById('limitResumeToggle');
-  if (limitResumeToggle) {
-    settingsJSON('/api/limit-resume').then(data => {
-      limitResumeToggle.checked = !!data.enabled;
-      limitResumeToggle.disabled = false;
-    }).catch(() => {});
-    limitResumeToggle.addEventListener('change', async () => {
-      const wanted = limitResumeToggle.checked;
-      try {
-        const res = await fetch('/api/limit-resume', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabled: wanted }),
-        });
-        if (!res.ok) throw new Error('http ' + res.status);
-      } catch (_) { limitResumeToggle.checked = !wanted; }
-    });
-  }
   document.getElementById('settingsQueueRefresh')?.addEventListener('click', refreshSettingsQueues);
   document.getElementById('settingsQueueTable')?.addEventListener('click', event => {
     const button = event.target.closest('[data-queue-policy]');
@@ -54701,6 +54684,8 @@
         else aoSetDefault(engine, pick.dataset.aoPick);
         return;
       }
+      const limitBox = event.target.closest('[data-ao-limit-resume]');
+      if (limitBox) { aoSetLimitResume(limitBox); return; }
       const field = event.target.closest('[data-ao-field]');
       if (field) {
         const v = field.value, engine = field.dataset.aoEngine;
@@ -55093,7 +55078,31 @@
     const compact = '<div class="ao-def-row"><span class="ao-def-label">Claude autocompact</span>'
       + '<input class="ao-select ao-num" type="number" min="50" max="1000" step="10" inputmode="numeric" data-ao-field="autocompact" value="' + (k || 250) + '" aria-label="Claude autocompact, thousands of tokens">'
       + '<span class="ao-def-follow">K tokens</span></div>';
-    return which === 'worker' ? worker : session + compact;
+    if (_aoLimitResume === null) aoLoadLimitResume();
+    const resume = '<div class="ao-def-row"><label class="ao-def-label" for="aoLimitResume">Resume after limit</label>'
+      + '<input type="checkbox" id="aoLimitResume" data-ao-limit-resume' + (_aoLimitResume ? ' checked' : '') + '></div>';
+    return which === 'worker' ? worker : session + compact + resume;
+  }
+  // Resume limit-stopped Claude sessions (ccc_server/limit_resume.py).
+  let _aoLimitResume = null;
+  async function aoLoadLimitResume() {
+    _aoLimitResume = false;
+    try {
+      _aoLimitResume = !!(await settingsJSON('/api/limit-resume')).enabled;
+    } catch (_) { _aoLimitResume = null; return; }
+    const box = document.getElementById('aoLimitResume');
+    if (box) box.checked = _aoLimitResume;
+  }
+  async function aoSetLimitResume(box) {
+    const wanted = box.checked;
+    try {
+      await settingsJSON('/api/limit-resume', {enabled: wanted});
+      _aoLimitResume = wanted;
+      showOpToast('Saved.', 'ok');
+    } catch (err) {
+      box.checked = !wanted;
+      showOpToast('Could not save: ' + ((err && err.message) || 'network'), 'err');
+    }
   }
   // Model or effort for one queue: "Default" follows the queue worker setup.
   function aoQueueFieldSelect(q, field) {

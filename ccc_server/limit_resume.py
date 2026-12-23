@@ -1,6 +1,6 @@
 """Resume Claude sessions that a usage limit stopped, once Claude answers again.
 
-Off by default (Settings > Session defaults). The trigger is evidence, never a
+Off by default (Settings > Agents). The trigger is evidence, never a
 timer alone: added credit does not move the plan's printed reset time, so a
 real successful turn is the only proof the wall is gone.
 
