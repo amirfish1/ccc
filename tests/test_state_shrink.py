@@ -62,11 +62,21 @@ def test_unreadable_rows_and_missing_files_are_left_alone(tmp_path):
     assert ss.trim_jsonl(tmp_path / "missing.jsonl", DAY, 1, min_drop=1) == 0
 
 
+# A trim is skipped unless a quarter of the file would go, so unbounded writers
+# on a slow disk outgrow the old rows and the later trims rightly do nothing.
+# Short rows and this cap keep three writers below 7 days' worth of old rows,
+# the most at which the 10, 5 and 2 day trims all still qualify.
+_WRITER_ROWS = 12_000
+
+
 def _writer(path, who, go, stop):
     go.wait()
     n = 0
     while not stop.is_set():
-        ss.append_line(path, _row(time.time(), f"{who}:{n}"))
+        if n == _WRITER_ROWS:
+            stop.wait()
+            break
+        ss.append_line(path, _row(time.time(), f"{who}:{n}", pad=0))
         n += 1
     ss.append_line(path, _row(time.time(), f"{who}:end:{n}"))
 
