@@ -72,6 +72,22 @@ while read -r _lref lsha _rref rsha || [ -n "${lsha:-}" ]; do
     echo "Check 'git config --show-origin user.email', fix it, then amend these commits."
     exit 1
   fi
+  # skills/*.md edits must ship with their rebuilt plugin/ copy; a stale copy
+  # turned main's CI red twice. Checks the pushed commit, not the working tree,
+  # so another session's uncommitted skill edit can't block this push.
+  if git cat-file -e "$lsha:scripts/build-plugin.py" 2>/dev/null; then
+    bundle_dir="$(mktemp -d)"
+    bundle_ok=1
+    { git archive "$lsha" scripts/build-plugin.py pyproject.toml skills plugin \
+        | tar -x -C "$bundle_dir" \
+        && python3 "$bundle_dir/scripts/build-plugin.py" --check </dev/null; } || bundle_ok=0
+    rm -rf "$bundle_dir"
+    if [ "$bundle_ok" = 0 ]; then
+      echo "pre-push: plugin/ does not match skills/ in $lsha."
+      echo "Run python3 scripts/build-plugin.py, commit plugin/, then push again."
+      exit 1
+    fi
+  fi
   # Private attribution for Actions triggered by this push. A later GitHub
   # run proves it landed; recording an attempted push alone starts no CI.
   python3 -m ccc_server.local_ci --record-push "$lsha" </dev/null || true

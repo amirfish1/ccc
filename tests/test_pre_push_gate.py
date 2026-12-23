@@ -46,3 +46,45 @@ def test_push_gate_requires_pytest_and_a_passing_run(tmp_path, python_state):
         assert not marker.exists()
     else:
         assert "-m pytest" in marker.read_text()
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="POSIX push hook")
+def test_push_gate_checks_the_plugin_bundle_in_the_pushed_commit(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    (tmp_path / "scripts").mkdir()
+    for name in ("pre-push.sh", "build-plugin.py"):
+        shutil.copyfile(root / "scripts" / name, tmp_path / "scripts" / name)
+    (tmp_path / "scripts" / "check-private-terms.py").touch()
+    (tmp_path / "pyproject.toml").write_text('version = "1.0.0"\n')
+    skill = tmp_path / "skills" / "demo.md"
+    skill.parent.mkdir()
+    skill.write_text("one\n")
+
+    # Drop inherited GIT_* so the fixture commands stay in tmp_path.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def run(*cmd, **kw):
+        return subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True,
+                              text=True, timeout=30, **kw)
+
+    def commit():
+        run("git", "add", ".", check=True)
+        run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "core.hooksPath=/dev/null", "commit", "-qm", "x", check=True)
+        return run("git", "rev-parse", "HEAD", check=True).stdout.strip()
+
+    def push(sha):
+        return run("bash", "scripts/pre-push.sh",
+                   input=f"refs/heads/main {sha} refs/heads/main {'0' * 40}\n")
+
+    run("git", "init", "-q", check=True)
+    run("python3", "scripts/build-plugin.py", check=True)
+    fresh = commit()
+    skill.write_text("two\n")
+    # Uncommitted skill edits belong to someone else and must not block.
+    result = push(fresh)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    result = push(commit())
+    assert result.returncode == 1
+    assert "plugin/ does not match skills/" in result.stdout
