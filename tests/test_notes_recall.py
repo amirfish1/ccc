@@ -122,3 +122,27 @@ def test_editing_a_tracker_does_not_make_its_old_items_look_new(notes_env):
     write(notes_env / ".claude/command-center/apps/move/data.json", json.dumps({"plan": [], "checklist": [
         {"title": "Reminder texts", "note": "The old system sends the widget reminder texts."}]}))
     assert nf.search("widget reminder texts")[0]["date"] == ""
+
+
+def tracker(env, *items):
+    # Unrelated items: word rarity means nothing in a three-note index.
+    items = [*items, *((f"Lobby job {i}", f"Shelf {i} is painted.") for i in range(30))]
+    write(env / ".claude/command-center/apps/move/data.json", json.dumps({"plan": [], "checklist": [
+        {"title": t, "status": "done", "note": n} for t, n in items]}))
+
+
+def test_newer_item_in_the_same_tracker_leads_the_one_it_replaced(notes_env):
+    tracker(notes_env,
+            ("Acme sends widget reminder texts", "2026-01-02 Acme sends the widget reminder texts today."),
+            ("Widget reminder texts plan", "2026-01-02 Who sends widget reminder texts is open."),
+            ("Widget reminder texts: from Bolt", "2026-01-20 Bolt sends them every day until the switch."))
+    hits = nf.search("who sends widget reminder texts")
+    assert [h["date"] for h in hits] == ["2026-01-20", "2026-01-02"]
+    assert "Bolt" in hits[0]["text"] and "Acme" in hits[1]["text"]
+
+
+def test_newer_but_loosely_related_item_does_not_take_the_lead(notes_env):
+    tracker(notes_env,
+            ("Acme sends widget reminder texts", "2026-01-02 Acme sends the widget reminder texts today."),
+            ("Paint the lobby", "2026-01-20 Colour picked for the widget shelf."))
+    assert "Acme" in nf.search("who sends widget reminder texts")[0]["text"]

@@ -35,6 +35,7 @@ _SYNC_MIN_INTERVAL_S = 10.0
 _CHUNK_CHARS = 1100
 _MAX_FILE_BYTES = 2_000_000
 _SCHEMA_VERSION = "3"
+_CLOSE_MATCH = 0.75  # share of the file's best score a newer passage needs to lead it
 
 _lock = threading.Lock()
 _last_sync: dict[str, float] = {}
@@ -380,6 +381,37 @@ def _excerpt(body: str, terms: list[str], room: int) -> str:
     return ("… " if best else "") + piece + (" …" if best + room < len(text) else "")
 
 
+def _newer_first(scored: list[tuple]) -> list[tuple]:
+    """At most two passages per file, led by the current one.
+
+    A tracker keeps its old entries, so the best match can be outdated while
+    the entry that replaced it, worded differently, ranks just below. When a
+    close match in the same file is newer, it takes the second place and goes
+    first. The decision log is one file of many decisions: left alone."""
+    groups: dict[str, list[tuple]] = {}
+    for row in scored:
+        groups.setdefault(row[4], []).append(row)
+    out, done = [], set()
+    for row in scored:
+        path, kind = row[4], row[5]
+        if kind == "decision":
+            out.append(row)
+            continue
+        if path in done:
+            continue
+        lead, *rest = groups[path]
+        newer = next((r for r in rest if lead[1] and r[1] > lead[1]
+                      and r[0] >= _CLOSE_MATCH * lead[0]), None)
+        if row is lead and newer:
+            out += [newer, lead]
+            done.add(path)
+        elif row is lead or row is rest[0]:
+            out.append(row)
+            if row is not lead:
+                done.add(path)
+    return out
+
+
 def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
            excerpt_chars: int = 420) -> list[dict]:
     """Best-matching notes (the top two with a longer excerpt), at most two passages per file (the decision log
@@ -424,12 +456,8 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
         weight = fresh * (0.8 if kind == "doc" else 1.0)
         scored.append((-rank * (0.4 + covered) * weight, date or "", title, body, path, kind))
     scored.sort(key=lambda r: (r[0], r[1]), reverse=True)
-    out, per_file = [], {}
-    for score, date, title, body, path, kind in scored:
-        if kind != "decision":
-            per_file[path] = per_file.get(path, 0) + 1
-            if per_file[path] > 2:
-                continue
+    out = []
+    for score, date, title, body, path, kind in _newer_first(scored):
         out.append({"title": title, "text": _excerpt(body, terms, excerpt_chars * (2 if len(out) < 2 else 1)), "path": path,
                     "kind": kind, "date": date, "score": round(score, 2)})
         if len(out) >= limit:
