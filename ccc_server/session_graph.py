@@ -3108,6 +3108,18 @@ def _codex_title_max_age_s():
         return 3 * 86400
 
 
+def _codex_auto_title_due(session_id, mtime=None):
+    """False when nothing in a session's text could still queue an auto-title."""
+    if not _auto_title_enabled():
+        return False
+    try:
+        if mtime and time.time() - float(mtime) > _codex_title_max_age_s():
+            return False
+    except (TypeError, ValueError):
+        pass
+    return not _auto_title_marker_path(session_id).exists()
+
+
 def _request_codex_auto_title(session_id, fresh=None, mtime=None, first_message=""):
     """Queue a background auto-title for a Codex session. Returns immediately.
 
@@ -3117,14 +3129,7 @@ def _request_codex_auto_title(session_id, fresh=None, mtime=None, first_message=
     (default 3) are left alone; pass the row's mtime to enable the check.
     """
     sid = str(session_id or "").strip()
-    if not sid or not _auto_title_enabled():
-        return
-    try:
-        if mtime and time.time() - float(mtime) > _codex_title_max_age_s():
-            return
-    except (TypeError, ValueError):
-        pass
-    if _auto_title_marker_path(sid).exists():
+    if not sid or not _codex_auto_title_due(sid, mtime):
         return
     if fresh is None:
         try:

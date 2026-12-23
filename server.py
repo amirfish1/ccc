@@ -25555,13 +25555,20 @@ def _rehydrate_archive_hot_rows(rows, *, inputs=None, checkpoint=None):
                                     r.get("session_id") or r.get("id") for r in rows
                                     if isinstance(r, dict) and r.get("engine") == "codex"
                                     and not inputs.name_overrides.get(r.get("session_id") or r.get("id"))
-                                } - {None, ""} - inputs.deleted_codex)
+                                } - {None, ""} - inputs.deleted_codex, {
+                                    r.get("session_id") or r.get("id"): r.get("mtime")
+                                    for r in rows if isinstance(r, dict) and r.get("engine") == "codex"
+                                })
                             else:
                                 _codex_titles = _codex_titles_snapshot()
                         except Exception:
                             _codex_titles = {}
                     fresh = _codex_titles.get(sid)
-                    if fresh:
+                    if fresh and fresh.get("remembered_name"):
+                        # Still the same copied prompt: no title of its own.
+                        row["display_name"] = fresh["remembered_name"]
+                        row["ai_title"] = None
+                    elif fresh:
                         title = fresh["title"]
                         first_message = fresh["first_user_message"]
                         name = _codex_display_name(

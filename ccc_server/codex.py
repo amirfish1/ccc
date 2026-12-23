@@ -14,6 +14,7 @@ import copy
 import fcntl
 import hashlib
 import itertools
+import contextlib
 import json
 import os
 import platform
@@ -26,6 +27,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -9428,7 +9430,7 @@ def _codex_db_signature(db):
 
 def _codex_fetch_threads(where="", params=(), limit=None, columns=None, *,
                          omit_titles_for=None, batch=True, exact_ids=None,
-                         rank_only_for_known=False, min_detail_activity=None):
+                         rank_only_for_known=False, min_detail_activity=None, known_text_sizes=None):
     from ccc_server.codex_accounts import homes
     bases = [_core._codex_home()] if os.environ.get("CCC_CODEX_ACCOUNT_KEY") else homes()
     rows = {}
@@ -9437,6 +9439,7 @@ def _codex_fetch_threads(where="", params=(), limit=None, columns=None, *,
             where, params, limit, columns, None if home == _core._codex_home() else home,
             omit_titles_for=omit_titles_for, batch=batch, exact_ids=exact_ids,
             rank_only_for_known=rank_only_for_known, min_detail_activity=min_detail_activity,
+            known_text_sizes=known_text_sizes,
         ):
             rows.setdefault(row["id"], row)
     if exact_ids is not None:
@@ -9448,6 +9451,7 @@ def _codex_fetch_threads(where="", params=(), limit=None, columns=None, *,
 def _codex_fetch_threads_in_home(
     where="", params=(), limit=None, columns=None, home=None, *, omit_titles_for=None,
     batch=True, exact_ids=None, rank_only_for_known=False, min_detail_activity=None,
+    known_text_sizes=None,
 ):
     """Read rows from Codex's local thread index without creating files.
 
@@ -9459,6 +9463,8 @@ def _codex_fetch_threads_in_home(
     Overlay callers that discard known threads after merging accounts can also
     request only their identity and timestamps for known or inactive rows.
     Exact-ID projections read unordered rows from one snapshot per account.
+    known_text_sizes maps an exact ID to the byte sizes of its title and first
+    message; a row still at those sizes returns as {"id", "text_unchanged"}.
     """
     columns = tuple(columns) if columns is not None else None
     omit_titles_for = omit_titles_for or ()
@@ -9467,7 +9473,8 @@ def _codex_fetch_threads_in_home(
     for db in (_codex_state_db_candidates() if home is None else _codex_state_db_candidates(home)):
         sig = _codex_db_signature(db)
         cache_key = (str(db), where, params, limit, columns, bool(omit_titles_for),
-                     exact_ids, rank_only_for_known, min_detail_activity)
+                     exact_ids, rank_only_for_known, min_detail_activity,
+                     frozenset(known_text_sizes.items()) if known_text_sizes else None)
         if sig is not None:
             with _CODEX_THREADS_CACHE_LOCK:
                 hit = _CODEX_THREADS_CACHE.get(cache_key)
@@ -9548,8 +9555,28 @@ def _codex_fetch_threads_in_home(
                     fields = ", ".join(selected)
                     con.execute("BEGIN")
                     rows = []
-                    for start in range(0, len(exact_ids), batch_size):
-                        ids = exact_ids[start:start + batch_size]
+                    wanted_ids = exact_ids
+                    if known_text_sizes:
+                        # Prompts fill long overflow chains, and every column
+                        # after them sits at the end of the chain. octet_length
+                        # answers from the row header without following it.
+                        same = set()
+                        known_ids = tuple(sid for sid in exact_ids if sid in known_text_sizes)
+                        try:
+                            for start in range(0, len(known_ids), batch_size):
+                                ids = known_ids[start:start + batch_size]
+                                marks = ",".join("?" for _ in ids)
+                                same.update(sid for sid, *sizes in con.execute(
+                                    "SELECT id, octet_length(title), octet_length(first_user_message) "
+                                    f"FROM threads WHERE id IN ({marks})", ids,
+                                ) if tuple(sizes) == known_text_sizes[sid])
+                        except sqlite3.OperationalError:
+                            # SQLite before 3.43, or a store without a column.
+                            same = set()
+                        rows.extend({"id": sid, "text_unchanged": True} for sid in same)
+                        wanted_ids = tuple(sid for sid in exact_ids if sid not in same)
+                    for start in range(0, len(wanted_ids), batch_size):
+                        ids = wanted_ids[start:start + batch_size]
                         marks = ",".join("?" for _ in ids)
                         rows.extend(dict(row) for row in con.execute(
                             f"SELECT {fields} FROM threads WHERE id IN ({marks})", ids,
@@ -10048,18 +10075,102 @@ def _codex_titles_snapshot():
     return data
 
 
-def _codex_archive_titles(session_ids):
-    """Read current title inputs only for Codex rows in the detached hot view."""
+_CODEX_ARCHIVE_NAMES_VERSION = 1
+_CODEX_ARCHIVE_NAMES_MAX = 20000
+# A real Codex title is a short summary. Only a longer copy of the prompt is
+# remembered, so a rename can never be mistaken for unchanged text.
+_CODEX_COPIED_TITLE_MIN_BYTES = 1000
+
+
+def _codex_archive_names_file():
+    return _core._ARCHIVE_RESPONSE_CACHE_FILE.with_name("archive-codex-names.json")
+
+
+def _load_codex_archive_names():
+    """Names derived from copied prompts: {id: [title bytes, prompt bytes, name, is WT worker]}."""
+    try:
+        data = json.loads(_codex_archive_names_file().read_text(encoding="utf-8"))
+        if data["version"] != _CODEX_ARCHIVE_NAMES_VERSION:
+            return {}
+        return {
+            sid: entry for sid, entry in data["names"].items()
+            if isinstance(entry, list) and len(entry) == 4
+            and type(entry[0]) is int and type(entry[1]) is int
+            and isinstance(entry[2], str) and entry[2] and type(entry[3]) is bool
+        }
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return {}
+
+
+def _save_codex_archive_names(names):
+    target = _codex_archive_names_file()
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, encoding="utf-8",
+                                         delete=False) as handle:
+            staged = handle.name
+            handle.write(json.dumps({"version": _CODEX_ARCHIVE_NAMES_VERSION, "names": names},
+                                    separators=(",", ":")))
+        os.replace(staged, target)
+        staged = None
+    except OSError:
+        pass
+    finally:
+        if staged is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(staged)
+
+
+def _codex_archive_titles(session_ids, mtimes=None):
+    """Read current title inputs only for Codex rows in the detached hot view.
+
+    Codex usually copies the whole prompt into the title. Reading both for
+    every hot row walked ~40 MB of scattered pages per refresh, seconds of
+    disk waits once the host had dropped them (CCC-1017). The name derived
+    from such a copy is kept with the text sizes and returned as
+    {"remembered_name"} until either size changes. mtimes lets a row that may
+    still need an automatic title keep reading its prompt.
+    """
     if not session_ids:
         return {}
+    from ccc_server.session_graph import _WT_WORKER_PROMPT_RE, _codex_auto_title_due
     columns = ("id", "title", "first_user_message", "agent_nickname", "agent_role", "agent_path")
+    names = _load_codex_archive_names()
+    known = {
+        sid: (names[sid][0], names[sid][1]) for sid in session_ids
+        if sid in names and (names[sid][3] or not _codex_auto_title_due(sid, (mtimes or {}).get(sid)))
+    }
+    options = {"known_text_sizes": known} if known else {}
     data = {}
-    for row in _core._codex_fetch_threads(columns=columns, exact_ids=tuple(sorted(session_ids))):
-        data[row["id"]] = {
+    changed = False
+    for row in _core._codex_fetch_threads(columns=columns, exact_ids=tuple(sorted(session_ids)), **options):
+        sid = row["id"]
+        if row.get("text_unchanged"):
+            data[sid] = {"remembered_name": names[sid][2]}
+            continue
+        title, prompt = row.get("title") or "", row.get("first_user_message") or ""
+        entry = None
+        if len(title) > _CODEX_COPIED_TITLE_MIN_BYTES and title.strip() == prompt:
+            name = _core._codex_display_name({}, title=title.strip(), first_message=prompt)
+            if name:
+                entry = [len(title.encode("utf-8", "surrogatepass")),
+                         len(prompt.encode("utf-8", "surrogatepass")), name,
+                         bool(_WT_WORKER_PROMPT_RE.match(prompt.lstrip()))]
+        if entry != names.get(sid):
+            changed = True
+            if entry is None:
+                del names[sid]
+            else:
+                names[sid] = entry
+        data[sid] = {
             **row,
             "title": (row.get("title") or "").strip(),
             "first_user_message": row.get("first_user_message") or "",
         }
+    if changed:
+        if len(names) > _CODEX_ARCHIVE_NAMES_MAX:
+            names = {sid: entry for sid, entry in names.items() if sid in session_ids}
+        _save_codex_archive_names(names)
     return data
 
 
