@@ -1,0 +1,1 @@
+- Saving one changed session no longer reads through most of the archive's position index to find it, which took seconds when the archive was not already in memory.

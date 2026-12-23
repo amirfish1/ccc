@@ -162,3 +162,21 @@ def test_cold_page_queries_use_their_narrow_indexes(tmp_path):
         con.close()
     assert "sidebar_preview_order (variant=? AND position=?)" in plan
     assert "sidebar_preview_pack_stale" in stale
+
+
+def test_changed_session_is_found_without_walking_the_archive(tmp_path):
+    """CCC-1011: SQLite walked the position index until it met the session."""
+    target = tmp_path / "archive.json"
+    rows = [_row(i, OLD) for i in range(3000)]
+    _publish(target, rows, NOW)
+    con = archive_store._connect(target)
+    try:
+        steps = [0]
+        con.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 100)
+        existing, _ = archive_store._point_update_positions(con, KEY, [rows[2990]])
+        assert [position for _, position in existing.values()] == [2990]
+        existing, position = archive_store._point_update_positions(con, KEY, [_row(9999, NOW)])
+    finally:
+        con.close()
+    assert (existing, position) == ({}, 3000)
+    assert steps[0] < 5  # walking 2,990 index entries takes over 100

@@ -226,8 +226,10 @@ def _point_update_positions(con, key, rows):
         seen_sids.add(sid)
         rid = identity(row)
         # The general merge replaces the first occurrence in stored order.
+        # Unnamed, SQLite walks the wide position index until it meets the
+        # session, which reads most of that index from disk (CCC-1011).
         found = con.execute("""
-            SELECT identity,digest,position FROM rows
+            SELECT identity,digest,position FROM rows INDEXED BY rows_sid
             WHERE variant=? AND sid=? ORDER BY position LIMIT 1
         """, (key, sid)).fetchone()
         if found is None:
@@ -242,7 +244,7 @@ def _point_update_positions(con, key, rows):
     # The general merge falls back to the transcript path for legacy rows
     # without a session ID. A new ID matching such a key requires that merge.
     for rid, in con.execute(
-        "SELECT identity FROM rows WHERE variant=? AND sid=''", (key,)
+        "SELECT identity FROM rows INDEXED BY rows_sid WHERE variant=? AND sid=''", (key,)
     ):
         if json.loads(rid)[3] in new_sids:
             return None
