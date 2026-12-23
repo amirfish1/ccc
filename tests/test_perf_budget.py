@@ -840,7 +840,7 @@ def test_repo_sessions_gate_liveness_by_candidates(monkeypatch, tmp_path):
         monkeypatch.setattr(server, name, lambda *a, **k: [])
     monkeypatch.setattr(server, "_find_remote_sessions", lambda *a, **k: [])
     monkeypatch.setattr(server, "find_pkood_agents", lambda: [])
-    monkeypatch.setattr(server, "_apply_watchtower_worker_display_names", lambda rows: None)
+    monkeypatch.setattr(server, "_apply_watchtower_worker_display_names", lambda rows, inputs=None: None)
     monkeypatch.setattr(server, "find_backlog_items", lambda *a, **k: [])
     monkeypatch.setattr(server, "_cleanup_stale_sidecars", lambda *a, **k: None)
     monkeypatch.setattr(server, "_fetch_issue_states", lambda *a, **k: {})

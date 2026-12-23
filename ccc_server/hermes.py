@@ -348,11 +348,17 @@ def _hermes_read_json_file(path):
 
 
 def _hermes_bridge_tail_lines(max_lines=2000):
+    """``(last lines, total line count)`` of the bridge log in one pass."""
+    total = 0
+    tail = collections.deque(maxlen=max(1, int(max_lines or 2000)))
     try:
-        with open(Path(_core.HERMES_WHATSAPP_BRIDGE_LOG).expanduser(), "r", encoding="utf-8", errors="replace") as fh:
-            return list(collections.deque(fh, maxlen=max(1, int(max_lines or 2000))))
+        with open(Path(_core.HERMES_WHATSAPP_BRIDGE_LOG).expanduser(), "rb") as fh:
+            for raw in fh:
+                total += 1
+                tail.append(raw)
     except (OSError, RuntimeError, ValueError, TypeError):
-        return []
+        return [], 0
+    return [raw.decode("utf-8", errors="replace") for raw in tail], total
 
 
 def _hermes_parse_bridge_line(raw, line_num):
@@ -397,23 +403,41 @@ def _hermes_parse_bridge_line(raw, line_num):
     return ev
 
 
-def _hermes_bridge_events_by_chat():
-    by_chat = {}
-    lines = _hermes_bridge_tail_lines()
-    start_line = 0
+# The bridge log only grows (309 MB on one host, untouched for months) and was
+# read twice end to end on every session-list rebuild (CCC-1016). Callers must
+# not mutate the returned events.
+_HERMES_BRIDGE_EVENTS_CACHE = {"key": None, "by_chat": {}}
+
+
+def _hermes_bridge_log_key():
     try:
-        with open(Path(_core.HERMES_WHATSAPP_BRIDGE_LOG).expanduser(), "r", encoding="utf-8", errors="replace") as fh:
-            total_lines = sum(1 for _ in fh)
-        start_line = max(0, total_lines - len(lines))
+        path = Path(_core.HERMES_WHATSAPP_BRIDGE_LOG).expanduser()
+        st = path.stat()
     except (OSError, RuntimeError, ValueError, TypeError):
-        pass
-    for idx, raw in enumerate(lines, start=start_line + 1):
+        return None
+    return (str(path), st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _hermes_bridge_events_by_chat():
+    global _HERMES_BRIDGE_EVENTS_CACHE
+    key = _hermes_bridge_log_key()
+    if key is None:
+        return {}
+    cached = _HERMES_BRIDGE_EVENTS_CACHE
+    if cached["key"] == key:
+        return cached["by_chat"]
+    by_chat = {}
+    lines, total_lines = _hermes_bridge_tail_lines()
+    for idx, raw in enumerate(lines, start=total_lines - len(lines) + 1):
         ev = _hermes_parse_bridge_line(raw, idx)
         if not ev:
             continue
         chat_id = ev.get("chat_id") or ""
         if chat_id:
             by_chat.setdefault(chat_id, []).append(ev)
+    # Keyed by the stat taken before the read: a line appended meanwhile
+    # changes the key and is picked up by the next call.
+    _HERMES_BRIDGE_EVENTS_CACHE = {"key": key, "by_chat": by_chat}
     return by_chat
 
 
@@ -1735,6 +1759,51 @@ def _hermes_message_summary(con, sid):
     return summary
 
 
+# (db path, session id) -> (version, summary). Summarising re-reads every
+# message of a session; doing that for all of them on each session-list
+# rebuild was over half of a warm rebuild (CCC-1016).
+_HERMES_SUMMARY_CACHE = {}
+_HERMES_SUMMARY_ROW_FIELDS = (
+    "message_count", "tool_call_count", "output_tokens", "ended_at",
+    "last_activity_at", "rewind_count",
+)
+
+
+def _hermes_message_versions(con):
+    """session id -> cheap change marker for its messages, from one indexed
+    query. None when the schema cannot provide one (then nothing is cached)."""
+    if not {"id", "session_id", "active", "timestamp"} <= _hermes_columns(con, "messages"):
+        return None
+    try:
+        return {
+            str(r[0]): tuple(r)[1:]
+            for r in con.execute(
+                "SELECT session_id, COUNT(*), MAX(id), SUM(active), MAX(timestamp),"
+                " SUM(timestamp) FROM messages GROUP BY session_id")
+        }
+    except sqlite3.Error:
+        return None
+
+
+def _hermes_message_summary_cached(con, db, row, versions):
+    sid = str(row.get("id") or "").strip()
+    if versions is None:
+        return _hermes_message_summary(con, sid)
+    version = (versions.get(sid),) + tuple(row.get(f) for f in _HERMES_SUMMARY_ROW_FIELDS)
+    key = (str(db), sid)
+    hit = _HERMES_SUMMARY_CACHE.get(key)
+    if hit is None or hit[0] != version:
+        hit = (version, _hermes_message_summary(con, sid))
+        _HERMES_SUMMARY_CACHE[key] = hit
+    return dict(hit[1])
+
+
+def _hermes_summary_cache_prune(db, session_ids):
+    db = str(db)
+    for key in [k for k in list(_HERMES_SUMMARY_CACHE) if k[0] == db and k[1] not in session_ids]:
+        _HERMES_SUMMARY_CACHE.pop(key, None)
+
+
 def _hermes_folder_for_row(row, pinned=None):
     cwd = row.get("cwd") or ""
     effective_cwd = _core._first_existing_dir(cwd, pinned) or cwd
@@ -1950,11 +2019,14 @@ def find_hermes_conversations(
                 if pid and pid in rows_by_id:
                     children_by_parent.setdefault(pid, []).append(str(r.get("id")))
             profile = _hermes_profile_for_db(_db)
+            versions = _hermes_message_versions(con)
+            _hermes_summary_cache_prune(_db, rows_by_id)
             for r in sessions:
-                work_items.append((r, con, rows_by_id, parent_ids, children_by_parent, profile))
+                work_items.append((r, con, _db, versions, rows_by_id, parent_ids,
+                                   children_by_parent, profile))
         if limit and int(limit) > 0:
             work_items = work_items[:int(limit)]
-        for row, con, rows_by_id, parent_ids, children_by_parent, profile in work_items:
+        for row, con, db, versions, rows_by_id, parent_ids, children_by_parent, profile in work_items:
             sid = str(row.get("id") or "").strip()
             if not sid:
                 continue
@@ -1971,7 +2043,7 @@ def find_hermes_conversations(
             # explicit pin to the current repo keeps driving the repo chip.
             if repo_only and pinned == repo_path:
                 pinned_repo = True
-            summary = _hermes_message_summary(con, sid)
+            summary = _hermes_message_summary_cached(con, db, row, versions)
             modified = (
                 summary.get("last_ts")
                 or _hermes_session_epoch(row)

@@ -153,6 +153,7 @@ from ccc_server import owner_views as _owner_views
 from ccc_server import media_preview as _media_preview
 from ccc_server import cpu_accounting as _cpu_accounting
 from ccc_server import spawn_phases as _spawn_phases
+from ccc_server import session_snapshots
 from ccc_server import slow_request_stacks as _slow_request_stacks
 from ccc_server import conv_reader as _conv_reader
 from ccc_server import ephemeral_idle as _ephemeral_idle
@@ -4169,7 +4170,9 @@ def _wt_detached_title_items():
     return items
 
 
-def _watchtower_worker_display_inputs(*, snapshot_only=False):
+def _watchtower_worker_display_inputs(*, snapshot_only=False, wait=True):
+    """``wait=False`` uses the last known ticket list and refreshes it in the
+    background, for request paths that must not wait on WatchTower."""
     # The persistent ledger is the only source that still knows about a WT
     # worker after it has been reaped. Stamp rows here, alongside the existing
     # WT display overlay, so Current Sessions can exclude them on its *first*
@@ -4191,8 +4194,10 @@ def _watchtower_worker_display_inputs(*, snapshot_only=False):
             sid_to_worker[sid] = w
         if wid and sid:
             worker_ids[wid] = sid
-    items = (_wt_detached_title_items() if snapshot_only or _WT_DISPLAY_SNAPSHOT_ONLY
-             else _wt_list_items_display_cached())
+    if snapshot_only or _WT_DISPLAY_SNAPSHOT_ONLY:
+        items = _wt_detached_title_items()
+    else:
+        items = _wt_list_items_display_cached() if wait else _wt_list_items_for_requests()
     try:
         origins = _wt_read_session_origins()
     except Exception:
@@ -5824,6 +5829,13 @@ def _load_sessions_singleflight(repo_path, *, include_old=False, progress=True):
     """
     repo_path = resolve_repo_path(repo_path)
     key = (repo_path, bool(include_old))
+    if key not in _SESSIONS_RESPONSE_CACHE and _sessions_cache_ttl_seconds() > 0:
+        # First read of this repo since the restart: the previous process's
+        # list answers now and the loop below refreshes it (CCC-1016).
+        restored = session_snapshots.load_once(key)
+        if restored is not None:
+            with _SESSIONS_SINGLEFLIGHT_LOCK:
+                _SESSIONS_RESPONSE_CACHE.setdefault(key, restored)
     while True:
         with _SESSIONS_SINGLEFLIGHT_LOCK:
             ttl = _sessions_cache_ttl_seconds()
@@ -5865,10 +5877,15 @@ def _refresh_sessions_snapshot(key, progress, previous=None):
         )
         if progress:
             _session_load_complete(rows)
+        stored = None
         with _SESSIONS_SINGLEFLIGHT_LOCK:
             # A cache invalidation during the scan must not resurrect old data.
             if previous is None or _SESSIONS_RESPONSE_CACHE.get(key) is previous:
-                _SESSIONS_RESPONSE_CACHE[key] = {"ts": time.time(), "rows": copy.deepcopy(rows or [])}
+                stored = {"ts": time.time(), "rows": copy.deepcopy(rows or [])}
+                _SESSIONS_RESPONSE_CACHE[key] = stored
+        if stored is not None:
+            # Cached rows are never mutated (readers get copies).
+            session_snapshots.save(key, stored["rows"], stored["ts"])
         return rows
     except Exception as exc:
         if progress:
@@ -32956,7 +32973,11 @@ def find_all_sessions(repo_path, progress=None, include_old=True):
     for agent in pkood_agents:
         conversations.append(agent)
 
-    _apply_watchtower_worker_display_names(conversations)
+    # Ticket titles are decoration: a caller is waiting on this list, and a
+    # cold ticket fetch held it for ~8 s (CCC-1016).
+    if conversations:
+        _apply_watchtower_worker_display_names(
+            conversations, inputs=_watchtower_worker_display_inputs(wait=False))
 
     # Add backlog items (GitHub issues + TODO.md), skipping those with active sessions
     _issue_pattern = re.compile(r"(?:issue|fix)[/-](\d+)")
@@ -39508,6 +39529,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 progress=True,
             )
             _save_conv_meta_cache()
+            _save_effective_repo_cache()
             rows = _apply_session_query_params(rows, qs)
             # CCC-863 follow-up: this is the endpoint loadConversationList()
             # actually calls to populate conversationsData -- the field was

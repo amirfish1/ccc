@@ -49,6 +49,11 @@ os.environ.setdefault(
 )
 
 
+# Session-list snapshots outlive a process by design; in tests one test's rows
+# would answer another's first read. The store's own tests set a directory.
+os.environ.setdefault("CCC_SESSION_SNAPSHOT_DIR", "")
+
+
 # Notes recall reads the user's own notes from the home folder; no test may.
 os.environ.setdefault("CCC_NOTES_HOME", tempfile.mkdtemp(prefix="ccc-test-notes-"))
 

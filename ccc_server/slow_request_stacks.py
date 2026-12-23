@@ -30,7 +30,7 @@ WATCH_AFTER_S = _env_float("CCC_SLOW_STACK_AFTER_S", 4.0)
 MIN_GAP_S = _env_float("CCC_SLOW_STACK_MIN_GAP_S", 120.0)
 POLL_S = 0.5
 
-# Bounded archive reads only: long-lived streams and waits would always fire.
+# Bounded list reads only: long-lived streams and waits would always fire.
 WATCHED_PREFIXES = (
     "/api/conversations/list",
     "/api/conversations/all",
@@ -52,7 +52,7 @@ def watched(method, path):
     if method not in ("GET", "HEAD") or WATCH_AFTER_S <= 0:
         return False
     route = str(path or "").split("?", 1)[0]
-    return route.startswith(WATCHED_PREFIXES)
+    return route == "/api/sessions" or route.startswith(WATCHED_PREFIXES)
 
 
 def begin(key, method, path, *, ident=None, now=None):

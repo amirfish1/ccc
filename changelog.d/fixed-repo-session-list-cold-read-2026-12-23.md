@@ -1,0 +1,1 @@
+- The per-repo session list (`/api/sessions?repo_path=`) answers right away after a dashboard restart: the last list is kept on disk and shown while a fresh one is built, instead of leaving the caller waiting up to a minute. Rebuilding it is also faster, because unchanged Hermes chats are no longer re-read and WatchTower ticket titles load in the background.
