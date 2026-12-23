@@ -108,3 +108,17 @@ def test_aliases_find_each_other_and_newer_note_leads(notes_env):
               f"---\nname: {name}-price\nmodified: {day}\n---\nWDG monthly price is {price}.\n")
     hits = nf.search("WidgetWorks monthly price")
     assert ["$12" in hits[0]["text"], "$10" in hits[1]["text"]] == [True, True]
+
+
+def test_days_written_without_a_year_date_a_note():
+    day = "2026-01-10"
+    assert nf._latest_date("Kelsey, Dec 15: still theirs.", day) == "2025-12-15"
+    assert nf._latest_date("Agreed January 3, moves Jan 28.", day) == "2026-01-03"  # the 28th is a plan
+    assert nf._latest_date("Signed March 4, 2025.", day) == "2025-03-04"
+    assert nf._latest_date("Decided 12 things at Jan 9:30.", day) == ""
+
+
+def test_editing_a_tracker_does_not_make_its_old_items_look_new(notes_env):
+    write(notes_env / ".claude/command-center/apps/move/data.json", json.dumps({"plan": [], "checklist": [
+        {"title": "Reminder texts", "note": "The old system sends the widget reminder texts."}]}))
+    assert nf.search("widget reminder texts")[0]["date"] == ""

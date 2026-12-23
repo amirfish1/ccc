@@ -34,7 +34,7 @@ from pathlib import Path
 _SYNC_MIN_INTERVAL_S = 10.0
 _CHUNK_CHARS = 1100
 _MAX_FILE_BYTES = 2_000_000
-_SCHEMA_VERSION = "2"
+_SCHEMA_VERSION = "3"
 
 _lock = threading.Lock()
 _last_sync: dict[str, float] = {}
@@ -133,6 +133,9 @@ def source_files() -> dict[str, tuple[str, float, int]]:
 _FRONT_RE = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 _FRONT_LINE_RE = re.compile(r"^[ \t]*([A-Za-z_]+):[ \t]*(\S.*?)[ \t]*$", re.M)
 _DATE_RE = re.compile(r"\b(20\d\d-[01]\d-[0-3]\d)(?!\d)")
+_MONTH_DAY_RE = re.compile(  # "Dec 15", "December 15, 2026"
+    r"\b(?:(Jan)(?:uary)?|(Feb)(?:ruary)?|(Mar)(?:ch)?|(Apr)(?:il)?|(May)|(June?)|(July?)|(Aug)(?:ust)?"
+    r"|(Sep)(?:t(?:ember)?)?|(Oct)(?:ober)?|(Nov)(?:ember)?|(Dec)(?:ember)?)\.? (\d{1,2})\b(?!:\d)(?:,? (20\d\d)\b)?")
 
 
 def _day(ts: float) -> str:
@@ -140,8 +143,19 @@ def _day(ts: float) -> str:
 
 
 def _latest_date(text: str, today: str) -> str:
-    """Newest past date written in the text; a future one is a plan, not an age."""
-    return max((d for d in _DATE_RE.findall(text) if d <= today), default="")
+    """Newest past date written in the text; a future one is a plan, not an age.
+    A day without a year is read as its most recent occurrence only within the
+    last six months: "Dec 28" written just before the day is a plan too."""
+    found = _DATE_RE.findall(text)
+    for *months, day, year in _MONTH_DAY_RE.findall(text):
+        if not 1 <= int(day) <= 31:
+            continue
+        rest = f"-{next(i for i, m in enumerate(months, 1) if m):02d}-{int(day):02d}"
+        if year or today[:4] + rest <= today:
+            found.append((year or today[:4]) + rest)
+        elif int(today[5:7]) + 12 - int(rest[1:3]) <= 6:
+            found.append(str(int(today[:4]) - 1) + rest)
+    return max((d for d in found if d <= today), default="")
 
 
 def _split_long(text: str) -> list[str]:
@@ -226,7 +240,9 @@ def _tracker_chunks(path: str, text: str, mtime: float) -> list[tuple[str, str, 
             head = next((str(item[k]) for k in ("title", "step", "system", "what", "question", "name")
                          if item.get(k)), "") if isinstance(item, dict) else ""
             body = "\n".join(words)
-            date = _latest_date(body, today) or _day(mtime)
+            # No file date here: one edit anywhere restamps every old item as
+            # new, and an outdated line would then outrank the current answer.
+            date = _latest_date(body, today)
             for piece in _split_long(body):
                 out.append((f"{app} › {section}" + (f" › {head[:90]}" if head else ""), piece, date))
     return out
