@@ -11,6 +11,9 @@ This module is the thin read-only surface that powers:
   - `ccc recall "<query>"` / `ccc shipped "<topic>"` / `ccc history <path>` /
     `ccc decisions "<topic>"` (./ccc CLI)
 
+recall() also carries `tickets` and `notes` (ccc_server.notes_fts), and
+decisions() carries `logged`, the choices recorded at the decision desk.
+
 No new retrieval logic lives here. search_sessions() only returns
 session_id, so recall() enriches each hit with title/repo/date/snippet read
 from two tables that ship_graph.search_sessions() has already synced in the
@@ -36,6 +39,7 @@ from pathlib import Path
 
 import federation
 from ccc_server import lineage as _lineage
+from ccc_server import notes_fts as _notes
 from ccc_server import session_fts as _sfts
 from ccc_server import ship_graph as _sg
 
@@ -198,6 +202,9 @@ def recall_in_process(query: str, limit: int = 20) -> dict:
     tickets = _ticket_hits(query, min(limit, 5))
     if tickets:
         out["tickets"] = tickets
+    notes = _notes.search(query, limit=min(limit, 5))
+    if notes:
+        out["notes"] = notes
     return out
 
 
@@ -461,6 +468,10 @@ def decisions(topic: str, limit: int = 10, repo: str | None = None,
         return {"topic": "", "results": []}
     limit = max(1, min(int(limit), 50))
     repo = (repo or "").strip() or None
+    # Choices agents recorded at the decision desk: a separate list, so nobody
+    # reads an agent's own call as the owner's words.
+    logged = _notes.search(t, limit=min(limit, 5), kinds=("decision",))
+    extra = {"logged": logged} if logged else {}
     extracted = _dex.search_decisions(t, repo=repo, limit=limit)
     if extracted:
         return {"topic": t, "results": [{
@@ -471,7 +482,7 @@ def decisions(topic: str, limit: int = 10, repo: str | None = None,
             "status": "candidate", "confidence": d["confidence"],
             "source": {"path": d["source_path"], "line": d["source_line"],
                        "timestamp": d["ts"], "engine": d["engine"]},
-        } for d in extracted]}
+        } for d in extracted], **extra}
 
     hits = _decision_hits(t, 50 if repo else limit)
     sids = [h["session_id"] for h in hits]
@@ -489,4 +500,4 @@ def decisions(topic: str, limit: int = 10, repo: str | None = None,
             "snippet": h["snippet"],
             "provenance": "session_snippet", "status": "unverified",
         })
-    return {"topic": t, "results": results[:limit]}
+    return {"topic": t, "results": results[:limit], **extra}

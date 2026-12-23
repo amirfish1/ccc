@@ -49,6 +49,10 @@ os.environ.setdefault(
 )
 
 
+# Notes recall reads the user's own notes from the home folder; no test may.
+os.environ.setdefault("CCC_NOTES_HOME", tempfile.mkdtemp(prefix="ccc-test-notes-"))
+
+
 # Archive projections materialize continuation topics in the ship index. Tests
 # must never contend with (or write fixture rows into) the running dashboard.
 # Set before importing server; focused index tests may override it themselves.

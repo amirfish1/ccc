@@ -966,9 +966,34 @@ def cmd_ask(args):
     return 0
 
 
+def _local_notes(query, limit, args, kinds=None):
+    """Matching notes read straight from this machine's index, or None when
+    the caller named another server. Separate from the server call so a slow
+    session search can never hide an answer that is already written down."""
+    if getattr(args, "server", None) or os.environ.get("CCC_SERVER"):
+        return None
+    try:
+        from ccc_server import notes_fts
+        return notes_fts.search(query, limit=min(limit, 5), kinds=kinds)
+    except Exception:
+        return None
+
+
+def _print_note_hits(notes, heading):
+    print(heading)
+    for n in notes:
+        path = str(n.get("path") or "").replace(os.path.expanduser("~"), "~", 1)
+        print(f"  {n.get('title') or '(untitled)'}  ·  {n.get('kind')}  ·  {n.get('date') or 'undated'}")
+        print(f"    {' '.join(str(n.get('text') or '').split())}")
+        if n.get("kind") != "decision":
+            print(f"    {path}")
+    print()
+
+
 def _print_ticket_hits(tickets):
     tty = sys.stdout.isatty()
-    width = shutil.get_terminal_size((100, 20)).columns if tty else 100
+    # A pipe has no width: agents read this, and a cut line hides the outcome.
+    width = shutil.get_terminal_size((100, 20)).columns if tty else 420
     bold = (lambda t: f"\033[1m{t}\033[0m") if tty else (lambda t: t)
     dim = (lambda t: f"\033[2m{t}\033[0m") if tty else (lambda t: t)
 
@@ -991,7 +1016,8 @@ def _print_ticket_hits(tickets):
         for s in (t.get("sessions") or [])[:3]:
             label = {"closed": "closed by", "worked": "worked by"}.get(s.get("role"), "touched by")
             sid = str(s.get("session_id") or "")[:8]
-            print(pad + dim(_fit(f"{label} {sid}  {s.get('title') or ''}", width - len(pad))))
+            name = "" if str(s.get("title") or "").startswith("Drain the ") else s.get("title") or ""
+            print(pad + dim(_fit(f"{label} {sid}  {name}", min(width, 100) - len(pad))))
         print()
     print(bold("Sessions"))
 
@@ -1024,11 +1050,26 @@ def cmd_recall(args):
         except (ImportError, OSError, ValueError, AttributeError):
             pass
     qs = urllib.parse.urlencode({"q": text, "limit": limit, "scope": getattr(args, "scope", "all")})
+    notes = _local_notes(text, args.limit, args)
+    notes_heading = "Notes (what was written down; the date is how current it is)"
+    if notes and not args.json:
+        _print_note_hits(notes, notes_heading)
+        sys.stdout.flush()
     try:
         payload = _get_json(base, f"/api/memory/recall?{qs}", timeout=15)
     except OSError as e:  # URLError, plus raw TimeoutError from mid-read stalls
-        print(f"ccc: cannot reach CCC at {base} ({e}) — is CCC running?", file=sys.stderr)
+        if isinstance(e, TimeoutError) or "timed out" in str(e):
+            print("ccc: the session and ticket search timed out. That is not the same as nothing "
+                  "found; run it again.", file=sys.stdout if notes and not args.json else sys.stderr)
+        else:
+            print(f"ccc: cannot reach CCC at {base} ({e}) — is CCC running?", file=sys.stderr)
         return 1
+    if notes is None:
+        notes = payload.get("notes") or []
+        if notes and not args.json:
+            _print_note_hits(notes, notes_heading)
+    elif notes:
+        payload["notes"] = notes
     if ranker and payload.get("results"):
         payload["results"] = ranker(text, payload["results"])[:args.limit]
     if args.json:
@@ -1603,16 +1644,21 @@ def cmd_decisions(args):
         print(json.dumps(payload, indent=2))
         return 0
     results = payload.get("results") or []
+    logged = payload.get("logged") or []
+    if logged:
+        _print_note_hits(logged, "Logged choices (made by an agent or the owner; reversed ones left out)")
     if not results:
-        print(f"(no decisions found for {text!r})")
+        if not logged:
+            print(f"(no decisions found for {text!r})")
         return 0
+    print("Owner's words")
     for r in results:
         where = f"[{r.get('node_name')}]" if r.get("local") is False else ""
         meta = " | ".join(x for x in (where, r.get("title"), r.get("repo"), r.get("date")) if x)
         print(f"{r.get('session_id') or '?':<38} {meta}")
         provenance = r.get("provenance")
         if provenance:
-            label = ("user quote (candidate)" if provenance == "extracted_user_quote"
+            label = ("user quote; check for a later ruling" if provenance == "extracted_user_quote"
                      else "session snippet (unverified)")
             source = r.get("source") or {}
             location = source.get("path") or ""
@@ -4034,10 +4080,11 @@ def main(argv=None):
 
     p = sub.add_parser(
         "recall",
-        help="find past sessions relevant to a query (title, repo, date, snippet)",
-        description="GET /api/memory/recall: ranked sessions from CCC's commit/"
-                    "ticket-aware session graph. Use before re-deriving context "
-                    "a past session already covered.",
+        help="what do we already know about this? notes, tickets and past sessions",
+        description="Searches the notes already written down (every project's memory "
+                    "notes, queue learnings, project trackers, logged decisions, and "
+                    "folders listed in notes-sources.json), then tickets and past "
+                    "sessions. Use before re-deriving context.",
     )
     p.add_argument("query", nargs="*", help="the search query (or pipe it on stdin)")
     p.add_argument("--limit", type=int, default=10, metavar="N",
