@@ -6608,8 +6608,7 @@
 
   function stopSpeechRecognition() {
     if (sharedState._nativeSttListener) {
-      const SR = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SpeechRecognition;
-      try { if (SR) SR.stop(); } catch (_) {}
+      try { sharedState._nativeSttListener.stop(); } catch (_) {}
       try { sharedState._nativeSttListener.remove(); } catch (_) {}
       sharedState._nativeSttListener = null;
     }

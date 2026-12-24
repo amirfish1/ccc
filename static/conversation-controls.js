@@ -788,8 +788,18 @@
     await (0, sharedState.sendToTerminal)(paneId, 'send');
   }
 
+  // The iPhone app puts its plugins on the top page only; a conversation shown
+  // inside another app's frame has to borrow them from there.
+  function nativeSpeechPlugin() {
+    if (!/CCC-iOS/.test(navigator.userAgent)) return null;
+    for (const get of [() => window, () => window.top]) {
+      try { const SR = get().Capacitor?.Plugins?.SpeechRecognition; if (SR) return SR; } catch (_) {}
+    }
+    return null;
+  }
+
   async function toggleNativeSpeechRecognition(paneId) {
-    const SR = window.Capacitor.Plugins.SpeechRecognition;
+    const SR = nativeSpeechPlugin();
     if (sharedState._sttRecording) { (0, sharedState.stopSpeechRecognition)(); return; }
     let textarea = null;
     if (paneId === 'gc') textarea = document.getElementById('gcHumanInput');
@@ -809,7 +819,7 @@
       sharedState._sttPreText = (textarea.value || '').slice(0, textarea.selectionStart || 0);
       sharedState._sttPostText = (textarea.value || '').slice(textarea.selectionEnd || 0);
       if (sharedState._nativeSttListener) { try { sharedState._nativeSttListener.remove(); } catch (_) {} sharedState._nativeSttListener = null; }
-      sharedState._nativeSttListener = await SR.addListener('partialResults', (data) => {
+      const listener = await SR.addListener('partialResults', (data) => {
         const matches = (data && (data.matches || data.value)) || [];
         let t = matches[0] || '';
         if (sharedState._sttPreText && t && !/[\s.,!?;:]$/.test(sharedState._sttPreText) && !/^\s/.test(t)) t = ' ' + t;
@@ -819,6 +829,7 @@
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         setTimeout(() => { sharedState._sttUpdatingText = false; }, 0);
       });
+      sharedState._nativeSttListener = { remove: () => listener.remove(), stop: () => SR.stop() };
       await SR.start({ language: 'en-US', maxResults: 1, partialResults: true, popup: false });
       sharedState._sttRecording = true;
       sharedState._sttActivePaneId = paneId;
@@ -831,8 +842,7 @@
   }
 
   function toggleSpeechRecognition(paneId) {
-    const _nativeSR = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SpeechRecognition;
-    if (_nativeSR && /CCC-iOS/.test(navigator.userAgent)) {
+    if (nativeSpeechPlugin()) {
       return toggleNativeSpeechRecognition(paneId);
     }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -929,7 +939,10 @@
       };
 
       sharedState._sttRecognition.onerror = (event) => {
-        if (event.error === 'not-allowed') {
+        if (/CCC-iOS/.test(navigator.userAgent) && /not-allowed$/.test(event.error)) {
+          // No browser address bar here, so point at the iPhone's own switches.
+          (0, sharedState.showOpToast)('<strong>Microphone access blocked.</strong> In iPhone Settings, find <strong>CCC</strong> and turn on <strong>Microphone</strong> and <strong>Speech Recognition</strong>. If those switches are missing, the CCC iPhone app needs an update.', 'error');
+        } else if (event.error === 'not-allowed') {
           if (typeof isCccMacApp === 'function' && isCccMacApp()) {
             (0, sharedState.showOpToast)('<strong>Microphone access blocked.</strong> To fix this:<br>1. Open <strong>System Settings &gt; Privacy &amp; Security &gt; Microphone</strong>.<br>2. Toggle <strong>Command Center for Claude+</strong> ON.<br>3. Restart the application.', 'error');
           } else {

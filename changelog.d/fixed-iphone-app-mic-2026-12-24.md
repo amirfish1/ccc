@@ -1,0 +1,1 @@
+- The microphone button in the iPhone app now works in conversations opened inside another app, and a blocked microphone points to iPhone Settings instead of a browser address bar.
