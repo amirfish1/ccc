@@ -33254,6 +33254,14 @@ body.mobile-ask-open .mobile-bottom-nav { z-index: 950; }
 .ns-rank-row { gap: 9px; padding: 4px 8px; margin: 4px 0; border-radius: 8px; font-size: 13px; }
 .ns-rank-row em { font-style: normal; color: var(--text-muted); font-size: 11px; }
 .ns-rank-name small { margin-left: 6px; }
+#nsModelPanel :is(.ns-rank-name select, .ns-rank-add) { font: inherit; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 1px 4px; max-width: 100%; field-sizing: content; cursor: pointer; }
+#nsModelPanel .ns-rank-name select[data-rank-effort] { color: var(--text-muted); font-size: 11px; }
+#nsModelPanel :is(.ns-rank-row:hover .ns-rank-name select, .ns-rank-add) { border-color: var(--border); }
+.ns-rank-name select option, .ns-rank-name select optgroup, .ns-rank-add option, .ns-rank-add optgroup { color: var(--text); background: var(--surface); }
+#nsModelPanel .ns-rank-add { font-size: 12px; padding: 3px 9px; background: var(--bg); }
+.ns-rank-remove { font: inherit; font-size: 16px; line-height: 1; color: var(--text-muted); background: none; border: 0; border-radius: 6px; padding: 2px 6px; cursor: pointer; }
+.ns-rank-remove:hover { color: var(--text); }
+:is(.ns-rank-name select, .ns-rank-add, .ns-rank-remove):focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
 .ns-rank-row .ns-pace-verdict { font-size: 10.5px; padding: 1px 6px; }
 .ns-rank-cut { margin: 6px 0; font-size: 10.5px; font-weight: 600; }
 #nsComposerAdvisor .ns-advisor-suggest {

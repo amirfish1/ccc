@@ -1,0 +1,1 @@
+"Optimize usage" lists can now be edited in place: change a row's model or thinking level, remove it, or add another model. Ranked Claude and Codex models also move to the newest version of their family, instead of staying on a retired version that auto-pick skipped.

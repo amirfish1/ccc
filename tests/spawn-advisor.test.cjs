@@ -116,3 +116,34 @@ test('banked resets and a plan end date raise urgency', () => {
   data.resources.claude.plan_ends_at = '2026-11-01T00:00:00Z';
   assert.equal(rank(data, 'deep', catalog2, engines2, {}, now2).find(r => r.engine === 'claude').unavailable, 'Plan has ended');
 });
+
+// A saved ranking names versions; the catalog drops one when its successor ships.
+const {functionSource} = require('./conversation-source.cjs');
+const editor = vm.createContext({sharedState: {MODEL_OPTIONS_BY_ENGINE: {}}, effortLevelsForEngine: () => ['low', 'medium', 'high', 'max'].map(id => ({id}))});
+for (const name of ['modelFamilyVersion', 'currentNsAdvisorConfig', 'nsAdvisorEffortIds', 'nsAdvisorEffortFor']) vm.runInContext(functionSource(name), editor);
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('ranked rows follow the newest usable version of their family', () => {
+  const saved = {rankings: {deep: [choice('claude','opus-5-5','medium'), choice('codex','gpt-6.1-sol'), choice('devin','claude-opus-5-5')], routine: []}, cutoffs: {deep: 2, routine: null}};
+  const live = {claude: [{id:'opus-5-6'}, {id:'opus-6', available:false}, {id:'opus-7', policy_blocked:true}], codex: [{id:'gpt-6.2-sol'}, {id:'gpt-6.3-astra'}], devin: [{id:'claude-opus-5-6'}]};
+  const next = plain(editor.currentNsAdvisorConfig(saved, live));
+  assert.deepEqual(next.rankings.deep.map(r => r.model), ['opus-5-6', 'gpt-6.2-sol', 'claude-opus-5-5']);
+  assert.equal(next.rankings.deep[0].effort, 'medium');
+  assert.equal(saved.rankings.deep[0].model, 'opus-5-5');
+});
+
+test('two versions that become the same row collapse and the cutoff follows', () => {
+  const saved = {rankings: {deep: [choice('claude','opus-5-5','high'), choice('claude','opus-5-6','high'), choice('codex','gpt-6.2-sol')]}, cutoffs: {deep: 2}};
+  const next = plain(editor.currentNsAdvisorConfig(saved, {claude: [{id:'opus-5-6'}], codex: [{id:'gpt-6.2-sol'}]}));
+  assert.deepEqual(next.rankings.deep.map(r => r.model), ['opus-5-6', 'gpt-6.2-sol']);
+  assert.equal(next.cutoffs.deep, 1);
+});
+
+test('a new row gets a level the model supports and never duplicates a row', () => {
+  editor.sharedState.MODEL_OPTIONS_BY_ENGINE = {claude: [{id:'opus-5-6', reasoning_efforts:['medium','high']}], devin: [{id:'swe-2-max'}]};
+  const pick = (engine, model, wanted, others=[]) => editor.nsAdvisorEffortFor(engine, model, wanted, others);
+  assert.equal(pick('claude', 'opus-5-6', 'max'), 'medium');
+  assert.equal(pick('claude', 'opus-5-6', 'medium', [choice('claude','opus-5-6','medium')]), 'high');
+  assert.equal(pick('devin', 'swe-2-max', 'medium'), '');
+  assert.equal(pick('devin', 'swe-2-max', 'medium', [choice('devin','swe-2-max')]), undefined);
+});

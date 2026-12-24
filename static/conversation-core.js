@@ -23049,6 +23049,38 @@
       || a.tier - b.tier || b.urgency - a.urgency || a.index - b.index);
   }
 
+  // Rankings are saved with a versioned model id, but the catalog drops a
+  // version once its successor ships, which left the row permanently
+  // unavailable. Read each row as the newest usable version of its family
+  // (the rule the pickers use). The saved file changes on the next edit.
+  function currentNsAdvisorConfig(config, catalog) {
+    if (!config?.rankings) return config;
+    const next = { ...config, rankings: { ...config.rankings }, cutoffs: { ...(config.cutoffs || {}) } };
+    for (const depth of Object.keys(next.rankings)) {
+      const cut = next.cutoffs[depth];
+      const seen = new Set(), rows = [];
+      (config.rankings[depth] || []).forEach((row, index) => {
+        const version = row.engine === 'claude' || row.engine === 'codex' ? modelFamilyVersion(row.model) : null;
+        let model = row.model, best = version?.v;
+        if (version) for (const option of catalog[row.engine] || []) {
+          const v = modelFamilyVersion(option.id);
+          if (v && v.fam === version.fam && v.v > best && option.available !== false && !option.disabled && !option.policy_blocked) {
+            best = v.v; model = option.id;
+          }
+        }
+        const key = JSON.stringify([row.engine, model, row.effort || '']);
+        if (seen.has(key)) {
+          if (Number.isInteger(cut) && index < cut) next.cutoffs[depth]--;
+          return;
+        }
+        seen.add(key);
+        rows.push(model === row.model ? row : { ...row, model });
+      });
+      next.rankings[depth] = rows;
+    }
+    return next;
+  }
+
   function markNsAdvisorManual() {
     if (!sharedState.nsAdvisor || sharedState.nsAdvisor.applying || sharedState.currentConversation !== '__new__') return;
     sharedState.nsAdvisor.manual = true;
@@ -23069,6 +23101,15 @@
     finally { sharedState.nsAdvisor.loading = false; renderNsAdvisor(); }
   }
 
+  function nsAdvisorCatalog() {
+    const catalog = {};
+    for (const [engine, models] of Object.entries(sharedState.MODEL_OPTIONS_BY_ENGINE)) {
+      catalog[engine] = models.map(m => ({ ...m, policy_blocked: m.policy_blocked
+        || sharedState.spawnDefaultsState.blockedModels.has(String(m.id).toLowerCase()) }));
+    }
+    return catalog;
+  }
+
   function nsAdvisorChoices(preference) {
     const engines = {};
     for (const option of Array.from(sharedState.$convInputEngineSelect?.options || [])) {
@@ -23078,15 +23119,11 @@
         efforts: effortLevelsForEngine(option.value).map(x => x.id),
       };
     }
-    const catalog = {};
-    for (const [engine, models] of Object.entries(sharedState.MODEL_OPTIONS_BY_ENGINE)) {
-      catalog[engine] = models.map(m => ({ ...m, policy_blocked: m.policy_blocked
-        || sharedState.spawnDefaultsState.blockedModels.has(String(m.id).toLowerCase()) }));
-    }
+    const catalog = nsAdvisorCatalog();
     const { data, depth } = sharedState.nsAdvisor;
     // A manual model may be outside the ranking. Run the same catalog,
     // policy, effort and allowance checks before restoring it.
-    const config = preference ? { ...data?.config, rankings: { [depth]: [preference] } } : data?.config;
+    const config = preference ? { ...data?.config, rankings: { [depth]: [preference] } } : currentNsAdvisorConfig(data?.config, catalog);
     return rankNsAdvisorChoices(config, depth, catalog, engines, data?.headroom, Date.now());
   }
 
@@ -23228,7 +23265,7 @@
     if (!config) return '<p class="ns-panel-note" role="status">Loading your preferences…</p>';
     const depth = sharedState.nsAdvisor.depth === 'deep' ? 'Deep' : 'Routine';
     if (sharedState.nsAdvisor.whyTab === 'ranking') {
-      return '<div class="ns-panel-bar"><strong>Edit order</strong><button type="button" class="ns-panel-btn" data-advisor-tab="allowances">Done</button></div>'
+      return '<div class="ns-panel-bar"><strong>Edit models</strong><button type="button" class="ns-panel-btn" data-advisor-tab="allowances">Done</button></div>'
         + nsAdvisorRankingHtml(config, esc);
     }
     return (best ? '<div class="ns-advisor-result"><strong>' + (automatic ? 'Auto picks ' : 'Auto would pick ') + esc(label(best)) + '</strong>'
@@ -23236,10 +23273,54 @@
       : '<p class="ns-panel-note" role="status">No eligible model. Check availability and allowances, or choose a model.</p>')
       + '<div class="ns-panel-bar"><strong>' + depth + ' order</strong>'
       + '<span class="ns-panel-key" aria-hidden="true"><i class="ns-pick-meter is-even"><i class="ns-pick-fill" style="width:45%"></i><i class="ns-pick-mark" style="left:70%"></i></i>bar = used · mark = time gone</span>'
-      + '<button type="button" class="ns-panel-btn" data-advisor-tab="ranking">Edit order</button></div>';
+      + '<button type="button" class="ns-panel-btn" data-advisor-tab="ranking">Edit models</button></div>';
+  }
+
+  // Engines and models a ranking can hold: enabled, installed engines and the
+  // newest usable version of each model.
+  function nsAdvisorModelGroups() {
+    const catalog = nsAdvisorCatalog();
+    const off = sharedState.spawnDefaultsState.disabled_engines || [];
+    return Array.from(sharedState.$convInputEngineSelect?.options || [])
+      .filter(o => !o.disabled && !o.hidden && !off.includes(o.value) && sharedState._emnInstalled?.[o.value] === true)
+      .map(o => {
+        const usable = (catalog[o.value] || []).filter(m => m.id && m.available !== false && !m.disabled && !m.policy_blocked);
+        return { engine: o.value, models: o.value === 'claude' || o.value === 'codex' ? latestModelsOnly(usable) : usable };
+      })
+      .filter(group => group.models.length);
+  }
+
+  function nsAdvisorEffortIds(engine, model) {
+    const levels = effortLevelsForEngine(engine).map(x => x.id);
+    const own = (sharedState.MODEL_OPTIONS_BY_ENGINE[engine] || []).find(m => m.id === model)?.reasoning_efforts;
+    if (Array.isArray(own)) return levels.filter(id => own.includes(id));
+    // "swe-2-max" and "Gemini 4 Neon (Low)" already carry their level.
+    return /[- (](low|medium|high|xhigh|max)\)?$/i.test(model) ? [] : levels;
+  }
+
+  // Keep the wanted level when the model has it, else Medium, else the engine
+  // default; skip a level this ranking already lists for the model.
+  function nsAdvisorEffortFor(engine, model, wanted, others) {
+    const ids = nsAdvisorEffortIds(engine, model);
+    const used = new Set(others.filter(r => r.engine === engine && r.model === model).map(r => r.effort || ''));
+    const order = [wanted, 'medium', ...ids, ''].filter(id => id === '' || ids.includes(id));
+    return order.find(id => !used.has(id));
+  }
+
+  function nsAdvisorModelOptionsHtml(groups, row) {
+    const esc = sharedState.escapeHtml, attr = sharedState.escapeAttr;
+    const text = (engine, model) => { const p = nsAdvisorModelParts(engine, model, ''); return p.name + (p.effort ? ' ' + p.effort : ''); };
+    const option = (engine, model) => '<option value="' + attr(JSON.stringify([engine, model])) + '"'
+      + (row && row.engine === engine && row.model === model ? ' selected' : '') + '>' + esc(text(engine, model)) + '</option>';
+    const listed = !row || groups.some(g => g.engine === row.engine && g.models.some(m => m.id === row.model));
+    return (listed ? '' : option(row.engine, row.model))
+      + groups.map(g => '<optgroup label="' + attr(g.engine === 'antigravity' ? 'Gemini' : spawnEngineLabel(g.engine)) + '">'
+        + g.models.map(m => option(g.engine, m.id)).join('') + '</optgroup>').join('');
   }
 
   function nsAdvisorRankingHtml(config, esc) {
+    const groups = nsAdvisorModelGroups();
+    const attr = sharedState.escapeAttr;
     const depth = sharedState.nsAdvisor.rankDepth || sharedState.nsAdvisor.depth || 'deep';
     const rows = config?.rankings?.[depth] || [];
     const raw = config?.cutoffs?.[depth];
@@ -23255,15 +23336,23 @@
       const [tone] = nsAdvisorVerdict(c, Date.now());
       const pace = nsAdvisorPaceBadge(c, Date.now());
       const parts = nsAdvisorModelParts(row.engine, row.model, row.effort);
+      const efforts = nsAdvisorEffortIds(row.engine, row.model);
       return (i === cut ? line : '') + '<li class="ns-rank-row' + (i >= cut ? ' is-fallback' : '') + (c.unavailable ? ' is-unavailable' : '') + '" draggable="true" tabindex="0" data-rank-i="' + i + '"'
         + (c.unavailable ? ' title="' + esc(c.unavailable) + '"' : '') + '><span class="ns-rank-grip" aria-hidden="true">⋮⋮</span><span class="ns-rank-num">' + (i + 1) + '</span>'
-        + '<span class="ns-rank-name">' + esc(parts.name) + (parts.effort ? ' <em>' + esc(parts.effort) + '</em>' : '') + ' <small>' + esc(row.engine === 'antigravity' ? 'Gemini' : spawnEngineLabel(row.engine)) + '</small></span>'
-        + '<span class="ns-pace-verdict ' + tone + '">' + esc(pace) + '</span></li>';
+        + '<span class="ns-rank-name"><select data-rank-model aria-label="Model ' + (i + 1) + '">' + nsAdvisorModelOptionsHtml(groups, row) + '</select>'
+        + (efforts.length || row.effort ? '<select data-rank-effort aria-label="Thinking for ' + attr(parts.name) + '">'
+          + (row.effort && !efforts.includes(row.effort) ? [row.effort] : []).concat('', efforts).map(id => '<option value="' + attr(id) + '"' + (id === (row.effort || '') ? ' selected' : '') + '>'
+            + esc(id ? sharedState.REASONING_LEVEL_LABELS[id] || id : 'Default') + '</option>').join('') + '</select>' : '')
+        + ' <small>' + esc(row.engine === 'antigravity' ? 'Gemini' : spawnEngineLabel(row.engine)) + '</small></span>'
+        + '<span class="ns-pace-verdict ' + tone + '">' + esc(c.unavailable ? 'unavailable' : pace) + '</span>'
+        + '<button type="button" class="ns-rank-remove" data-rank-remove aria-label="Remove ' + attr(parts.name) + '" title="Remove">&times;</button></li>';
     }).join('') + (cut >= rows.length ? line : '');
     return '<div class="ns-rank-top"><div class="ns-advisor-depth" role="group" aria-label="Ranking to edit">'
       + ['deep', 'routine'].map(d => '<button type="button" data-rank-depth="' + d + '" aria-pressed="' + (d === depth) + '">' + (d === 'deep' ? 'Deep' : 'Routine') + '</button>').join('')
       + '</div></div><p class="ns-rank-hint">Drag to reorder. Drag the line to set "good enough": above it, the allowance closest to expiring wins; below it, used only as a fallback.</p>'
-      + '<ol class="ns-rank-list" data-rank-list="' + depth + '">' + items + '</ol><p class="ns-advisor-error" role="status"></p>';
+      + '<ol class="ns-rank-list" data-rank-list="' + depth + '">' + items + '</ol>'
+      + '<select class="ns-rank-add" data-rank-add aria-label="Add a model"><option value="">+ Add model</option>' + nsAdvisorModelOptionsHtml(groups, null) + '</select>'
+      + '<p class="ns-advisor-error" role="status">' + esc(sharedState.nsAdvisor.rankError || '') + '</p>';
   }
 
   async function saveNsAdvisorRanking(host, depth, rows, cut) {
@@ -23274,7 +23363,14 @@
     next.cutoffs = { ...(next.cutoffs || {}), [depth]: cut };
     sharedState.nsAdvisor.data.config = next;
     sharedState.nsAdvisor.applied = null;
-    renderNsAdvisor();
+    sharedState.nsAdvisor.rankError = '';
+    // renderNsAdvisor leaves the list alone while one of its selects has
+    // focus; these repaints must land, so drop the focus first.
+    const repaint = () => {
+      if (document.activeElement?.closest?.('#nsModelPanelHead')) document.activeElement.blur();
+      renderNsAdvisor();
+    };
+    repaint();
     try {
       const response = await fetch('/api/spawn-advisor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
       const data = await response.json();
@@ -23285,19 +23381,21 @@
     } catch (error) {
       sharedState.nsAdvisor.focusRank = undefined;
       sharedState.nsAdvisor.data.config = config;
-      renderNsAdvisor();
-      const status = document.querySelector('#nsModelPanelHead .ns-rank-list + .ns-advisor-error');
-      if (status) status.textContent = error.message;
+      // Kept in state: a background refresh would wipe text set on the node.
+      sharedState.nsAdvisor.rankError = error.message;
+      repaint();
     }
   }
 
   function bindNsAdvisorTabs(host, config) {
     host.querySelectorAll('[data-advisor-tab]').forEach(button => button.addEventListener('click', () => {
       sharedState.nsAdvisor.whyTab = button.dataset.advisorTab;
+      sharedState.nsAdvisor.rankError = '';
       renderNsAdvisor();
     }));
     host.querySelectorAll('[data-rank-depth]').forEach(button => button.addEventListener('click', () => {
       sharedState.nsAdvisor.rankDepth = button.dataset.rankDepth;
+      sharedState.nsAdvisor.rankError = '';
       renderNsAdvisor();
     }));
     const list = host.querySelector('[data-rank-list]');
@@ -23312,6 +23410,57 @@
       }
       saveNsAdvisorRanking(host, depth, rows, cut === null ? rows.length : cut);
     };
+    const ranked = config.rankings[depth];
+    const rawCut = config.cutoffs?.[depth];
+    const cutoff = Number.isInteger(rawCut) ? Math.min(rawCut, ranked.length) : ranked.length;
+    const fail = text => {
+      sharedState.nsAdvisor.rankError = text;
+      host.querySelector('.ns-advisor-error').textContent = text;
+    };
+    const replaceRow = (el, row, field) => {
+      const li = el.closest('li');
+      const rows = ranked.slice();
+      rows[Number(li.dataset.rankI)] = { ...row, reason: '' };
+      sharedState.nsAdvisor.focusRank = Array.from(list.children).indexOf(li);
+      sharedState.nsAdvisor.focusRankField = field;
+      saveNsAdvisorRanking(host, depth, rows, cutoff);
+    };
+    list.querySelectorAll('[data-rank-model]').forEach(select => select.addEventListener('change', () => {
+      const index = Number(select.closest('li').dataset.rankI);
+      const [engine, model] = JSON.parse(select.value);
+      const effort = nsAdvisorEffortFor(engine, model, ranked[index].effort || (engine === ranked[index].engine ? '' : 'medium'), ranked.filter((_, i) => i !== index));
+      if (effort === undefined) {
+        select.value = JSON.stringify([ranked[index].engine, ranked[index].model]);
+        fail('That model is already in this list.');
+        return;
+      }
+      replaceRow(select, { engine, model, effort }, 'model');
+    }));
+    list.querySelectorAll('[data-rank-effort]').forEach(select => select.addEventListener('change', () => {
+      const index = Number(select.closest('li').dataset.rankI);
+      const { engine, model, effort } = ranked[index];
+      if (ranked.some((r, i) => i !== index && r.engine === engine && r.model === model && (r.effort || '') === select.value)) {
+        select.value = effort || '';
+        fail('That model and thinking level is already in this list.');
+        return;
+      }
+      replaceRow(select, { engine, model, effort: select.value }, 'effort');
+    }));
+    list.querySelectorAll('[data-rank-remove]').forEach(button => button.addEventListener('click', () => {
+      const index = Number(button.closest('li').dataset.rankI);
+      saveNsAdvisorRanking(host, depth, ranked.filter((_, i) => i !== index), index < cutoff ? cutoff - 1 : cutoff);
+    }));
+    host.querySelector('[data-rank-add]')?.addEventListener('change', event => {
+      const [engine, model] = JSON.parse(event.target.value);
+      const effort = nsAdvisorEffortFor(engine, model, 'medium', ranked);
+      if (effort === undefined) {
+        event.target.value = '';
+        fail('That model is already in this list.');
+        return;
+      }
+      const rows = ranked.concat({ engine, model, effort, reason: '' });
+      saveNsAdvisorRanking(host, depth, rows, cutoff === ranked.length ? rows.length : cutoff);
+    });
     let dragged = null;
     list.querySelectorAll('li').forEach(li => {
       li.addEventListener('dragstart', event => {
@@ -23348,12 +23497,15 @@
         if (j < 0 || j >= order.length) return;
         [order[i], order[j]] = [order[j], order[i]];
         sharedState.nsAdvisor.focusRank = j;
+        sharedState.nsAdvisor.focusRankField = '';
         commit(order);
       });
     });
     const focus = sharedState.nsAdvisor.focusRank;
     if (focus !== undefined) {
-      list.children[focus]?.focus();
+      const field = sharedState.nsAdvisor.focusRankField;
+      const li = list.children[focus];
+      ((field && li?.querySelector('[data-rank-' + field + ']')) || li)?.focus();
     }
   }
 
@@ -23363,7 +23515,7 @@
     if (!host || sharedState.nsAdvisor.editing || sharedState.nsAdvisor.dragging) return;
     host.hidden = false;
     host.classList.remove('is-editing');
-    const config = sharedState.nsAdvisor.data?.config;
+    const config = currentNsAdvisorConfig(sharedState.nsAdvisor.data?.config, nsAdvisorCatalog());
     // One control for engine choice: "Change" opens a floating panel that
     // lists the ranked models with their allowance. With auto off or a load
     // error there is no ranking to show; the note and its Preferences/Retry
@@ -23432,7 +23584,9 @@
     const panelHead = document.getElementById('nsModelPanelHead');
     const ordering = !!config?.enabled && !sharedState.nsAdvisor.error && sharedState.nsAdvisor.whyTab === 'ranking';
     panel?.classList.toggle('is-ordering', ordering);
-    if (panelHead) panelHead.innerHTML = nsAdvisorPanelHeadHtml(config, choices, best, automatic, label);
+    // A background refresh must not close a list the user has open.
+    const picking = document.activeElement?.matches?.('#nsModelPanelHead select');
+    if (panelHead && !picking) panelHead.innerHTML = nsAdvisorPanelHeadHtml(config, choices, best, automatic, label);
     host.querySelectorAll('[data-depth]').forEach(button => button.addEventListener('click', () => {
       sharedState.nsAdvisor.depth = button.dataset.depth;
       sharedState.nsAdvisor.manual = false;
@@ -23452,7 +23606,7 @@
       renderNsAdvisor();
     });
     host.querySelectorAll('[data-advisor-refresh]').forEach(button => button.addEventListener('click', () => loadNsAdvisor(true)));
-    if (panelHead) bindNsAdvisorTabs(panelHead, config);
+    if (panelHead && !picking) bindNsAdvisorTabs(panelHead, config);
     renderNsModelPickerPills();
     host.querySelector('[data-advisor-edit]')?.addEventListener('click', () => {
       if (!config) { loadNsAdvisor(true); return; }
