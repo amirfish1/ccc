@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import WebKit
 
 // The connection controls belong to the app, so a missing or unreachable
 // server can never strand the user inside a blank remote page.
@@ -44,7 +45,7 @@ class ServerNavigationController: UINavigationController {
         setViewControllers([controller], animated: animated)
     }
 
-    @objc private func openSettings() {
+    @objc func openSettings() {
         guard !(topViewController is ServerSettingsViewController) else { return }
         pushViewController(settingsController(), animated: true)
     }
@@ -52,6 +53,11 @@ class ServerNavigationController: UINavigationController {
 
 final class ServerBridgeViewController: CAPBridgeViewController {
     private let serverURL: URL
+    private var loadingObserver: NSKeyValueObservation?
+    // Retry and Settings only take reading space while the page is up, so the
+    // bar shows only when connecting fails or takes long.
+    private var needsBar = false
+    private var connected = false
 
     init(serverURL: URL) {
         self.serverURL = serverURL
@@ -81,6 +87,39 @@ final class ServerBridgeViewController: CAPBridgeViewController {
         // The page decides when the keyboard closes. Letting a scroll pull it
         // down would end a dictation keyboard's recording.
         webView?.scrollView.keyboardDismissMode = .none
+        loadingObserver = webView?.observe(\.isLoading) { [weak self] view, _ in
+            if !view.isLoading { self?.pageSettled(view) }
+        }
+        showBarIfStalled()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(!needsBar, animated: animated)
+    }
+
+    private func pageSettled(_ view: WKWebView) {
+        // A failed load ends on the bundled error page, which is not https.
+        guard let url = view.url, url.scheme == "https", url.host == serverURL.host else {
+            return setConnected(false)
+        }
+        let status = "performance.getEntriesByType('navigation')[0]?.responseStatus || 200"
+        view.evaluateJavaScript(status) { [weak self] value, _ in
+            self?.setConnected((value as? Int ?? 200) < 400)
+        }
+    }
+
+    private func setConnected(_ value: Bool) {
+        connected = value
+        needsBar = !value
+        guard navigationController?.topViewController === self else { return }
+        navigationController?.setNavigationBarHidden(value, animated: true)
+    }
+
+    private func showBarIfStalled() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            if let self = self, !self.connected { self.setConnected(false) }
+        }
     }
 
     @objc private func retry() {
@@ -91,6 +130,12 @@ final class ServerBridgeViewController: CAPBridgeViewController {
 
 final class ServerSettingsViewController: UIViewController, UITextFieldDelegate {
     var onConnect: ((URL) -> Void)?
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(false, animated: animated)
+    }
+
     private let addressField = UITextField()
     private let errorLabel = UILabel()
 

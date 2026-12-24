@@ -1,0 +1,1 @@
+- The iPhone app hides its Retry / Settings bar while connected, leaving more room for the page. Long-press the app icon to change the server address. Needs a new build of the app.

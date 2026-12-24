@@ -54,6 +54,25 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
 
+    // Long-pressing the app icon offers Server settings, since the bar that
+    // holds it is hidden while connected.
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        if connectionOptions.shortcutItem != nil { openServerSettings() }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        openServerSettings()
+        completionHandler(true)
+    }
+
+    private func openServerSettings() {
+        DispatchQueue.main.async {
+            (self.window?.rootViewController as? ServerNavigationController)?.openSettings()
+        }
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         for context in URLContexts {
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: context.url, options: [:])

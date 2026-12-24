@@ -7,8 +7,9 @@ On first launch, **Connect to CCC** asks for the HTTPS address from the desktop
 dashboard's **Settings > Phone access**. Tap **Connect** to save the address on
 this device and open CCC. Later launches reconnect to the saved server.
 
-**Settings** in the native navigation bar lets you change the address. It stays
-available when the server is offline. **Retry** reloads the configured server;
+The native bar with **Settings** and **Retry** appears only when the server
+cannot be reached or is slow to answer. To change the address while connected,
+long-press the app icon and choose **Server settings**. **Retry** reloads the configured server;
 a bundled error page explains how to recover from connection failures.
 Addresses must be HTTPS server roots (an optional port is supported), without
 embedded credentials, paths, queries, or fragments. Server authentication, if
