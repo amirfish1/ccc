@@ -1,0 +1,1 @@
+- **Command rules for one machine.** Add your own command rules for a machine: list shell commands agents must not run there in `~/.claude/command-center/command-rules.json`, with the reason and the safe alternative they should use. See `docs/command-rules.md`.

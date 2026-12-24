@@ -426,6 +426,39 @@ def broad_scan_reason(root):
     )
 
 
+# Optional rules for this machine: commands its owner wants refused before they
+# run. No file (the default) means no rules. See docs/command-rules.md.
+COMMAND_RULES_PATH = "~/.claude/command-center/command-rules.json"
+
+
+def host_rule_reason(command, path=None):
+    """The reason from the first host rule that refuses `command`, else "".
+
+    A rule refuses when every `match` regex is found in the whole command text
+    (heredoc bodies included) and `unless` is not. A broken rule is skipped, so
+    a typo never blocks an agent or disables the other rules.
+    """
+    if not isinstance(command, str) or not command:
+        return ""
+    try:
+        with open(os.path.expanduser(path or COMMAND_RULES_PATH), encoding="utf-8") as f:
+            rules = json.load(f)
+    except (OSError, ValueError):
+        return ""
+    for rule in rules if isinstance(rules, list) else []:
+        try:
+            match = rule["match"]
+            match = [match] if isinstance(match, str) else match
+            if not match or not all(re.search(m, command) for m in match):
+                continue
+            if rule.get("unless") and re.search(rule["unless"], command):
+                continue
+            return "Blocked by a rule on this machine: " + rule["reason"]
+        except (AttributeError, KeyError, TypeError, re.error):
+            continue
+    return ""
+
+
 _SHELL_NAMES = {"sh", "bash", "dash", "zsh"}
 # Grok runs this hook from ~/.claude/settings.json under its own shell tool name.
 SHELL_TOOL_NAMES = {"Bash", "run_terminal_command"}
@@ -535,6 +568,11 @@ def main():
                 else broad_tool_scan(tool_name, tool_input))
         if root:
             _deny(broad_scan_reason(root))
+            return
+        # Any tool that carries a command: Monitor runs shell text too.
+        reason = host_rule_reason(tool_input.get("command"))
+        if reason:
+            _deny(reason)
             return
 
         if not session_id:
