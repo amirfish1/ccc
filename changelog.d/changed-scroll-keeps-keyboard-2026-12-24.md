@@ -1,0 +1,1 @@
+- On phones, scrolling a conversation no longer closes the keyboard, so a dictation keyboard keeps recording while you read back. Drag the message box down to close the keyboard.

@@ -12883,18 +12883,11 @@
   }
   wireConvListRowSwipe(document.body);
 
-  // WhatsApp-style drag-to-dismiss the on-screen keyboard. Deliberately NOT
-  // tied to the swipe-rotate gesture above: that one bails (swipeStartBlocked)
-  // the moment a drag begins on a link, code block, copy button, or ask-user
-  // card — all of which carpet a real transcript — so coupling dismissal to it
-  // left the keyboard stuck most of the time. Instead, one broad capture-phase
-  // listener on the document: whenever a composer holds focus (keyboard up) and
-  // the user drags DOWN past a small threshold anywhere outside the composer
-  // itself, blur the input so the keyboard slides away. Capture phase + a
-  // document target means it fires no matter which child element owns the touch
-  // or stops propagation. Passive (we never preventDefault) so scrolling is
-  // untouched — the keyboard just drops alongside the scroll, exactly like a
-  // native chat app. iOS Safari dismisses the keyboard on .blur().
+  // Drag the composer down to dismiss the on-screen keyboard. Scrolling the
+  // transcript keeps it up, so a dictation keyboard can go on recording while
+  // the user reads back. Capture phase + a document target means it fires even
+  // if a child stops propagation; passive, so scrolling is untouched. iOS
+  // dismisses the keyboard on .blur().
 
   installConversationView1();
 

@@ -90,14 +90,13 @@ if ((0, sharedState.isTouchPrimary)()) {
       kdArmed = false; kdFired = false;
       if (!e.touches || e.touches.length !== 1) return;
       if (!_focusedComposer()) return;                 // keyboard not up → nothing to dismiss
-      // A drag that begins on an interactive element inside the composer is
-      // the user working the draft (selecting text, scrolling a long message,
-      // tapping a button) — never dismiss on that. Drags starting on the
-      // composer's own chrome (padding, gaps) DO count: that's the "drag the
-      // composer down to drop the keyboard" gesture.
+      // Only a drag that starts on the composer's own chrome (padding, gaps)
+      // drops the keyboard. Scrolling the transcript must leave it up: closing
+      // it ends a dictation keyboard's recording mid-sentence. Drags on the
+      // text or a button are the user working the draft.
       const t = e.target;
-      if (t && t.closest && t.closest('.conv-input-bar, .conv-panel-input, .gc-reader-input-row')
-          && t.closest('textarea, input, button, a, select, [contenteditable], [role="button"]')) return;
+      if (!t || !t.closest || !t.closest('.conv-input-bar, .conv-panel-input, .gc-reader-input-row')
+          || t.closest('textarea, input, button, a, select, [contenteditable], [role="button"]')) return;
       kdStartY = e.touches[0].clientY;
       kdArmed = true;
     }, { passive: true, capture: true });

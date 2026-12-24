@@ -6,7 +6,7 @@ const puppeteer = require('../require-puppeteer');
 const {findChromePath} = require('../puppeteer-browser-config');
 const source = require('./legacy-dashboard-source.cjs');
 const start = source.indexOf('  function _swipeActionButtonForRow(row) {');
-const handler = source.slice(start, source.indexOf('  // WhatsApp-style drag-to-dismiss', start));
+const handler = source.slice(start, source.indexOf('  // Drag the composer down to dismiss', start));
 const css = fs.readFileSync('static/app.css', 'utf8') + fs.readFileSync('static/simple.css', 'utf8');
 
 test('swipe left reveals More + Archive, full swipe archives, right swipe stars, More opens the sheet', async () => {
