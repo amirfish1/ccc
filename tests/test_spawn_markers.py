@@ -364,3 +364,27 @@ def test_all_tab_row_shaping_keeps_typed_spawn_lane():
     shaped = src[anchor:anchor + 600]
     assert "spawned_lane: c.spawned_lane || ''" in shaped
     assert "spawned_kind: c.spawned_kind || ''" in shaped
+
+
+def test_concurrent_writers_keep_each_others_keys(monkeypatch, tmp_path):
+    from ccc_server import headless_run
+    marker_dir = tmp_path / "spawn-markers"
+    monkeypatch.setattr(server, "SPAWN_MARKERS_DIR", marker_dir)
+    monkeypatch.setattr(headless_run, "_spawn_markers_dir", lambda: marker_dir)
+    for n in range(40):
+        sid = f"race-{n:04d}"
+        start = threading.Barrier(3)
+        writers = [
+            lambda: server._merge_spawn_marker(sid, caller="worker.py"),
+            lambda: server._merge_spawn_marker(sid, runtime="free"),
+            lambda: headless_run._stamp_spawn_marker(
+                sid, lane="workers", kind="routine", spawned_via="ccc-app-routine"),
+        ]
+        threads = [threading.Thread(target=lambda w=w: (start.wait(), w())) for w in writers]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert json.loads((marker_dir / f"{sid}.json").read_text()) == {
+            "caller": "worker.py", "runtime": "free", "lane": "workers",
+            "kind": "routine", "spawned_via": "ccc-app-routine"}

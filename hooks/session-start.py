@@ -26,6 +26,12 @@ import os
 import re
 import subprocess
 import sys
+import time
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 MARKERS_DIR = os.path.expanduser("~/.claude/command-center/spawn-markers")
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$")
@@ -113,12 +119,32 @@ def _read_marker(marker_path):
     return data if isinstance(data, dict) else {}
 
 
-def _write_marker(marker_path, data):
+def _merge_marker(marker_path, fields):
+    """Add fields to the marker as it is now, not as it was before the ps scan.
+
+    The scan takes long enough for CCC to label the session meanwhile; writing
+    back the copy read before it erased that label. Same lock file and wait
+    limit as ccc_server/spawn_marker_lock.py, which this copy cannot import.
+    """
     os.makedirs(MARKERS_DIR, exist_ok=True)
-    tmp = marker_path + ".%d.tmp" % os.getpid()
-    with open(tmp, "w") as f:
-        json.dump(data, f, sort_keys=True)
-    os.replace(tmp, marker_path)
+    with open(os.path.join(MARKERS_DIR, ".lock"), "a") as lock:
+        deadline = time.monotonic() + 2.0
+        while fcntl is not None:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+        existing = _read_marker(marker_path)
+        data = dict(existing, **fields)
+        if data == existing:
+            return
+        tmp = marker_path + ".%d.tmp" % os.getpid()
+        with open(tmp, "w") as f:
+            json.dump(data, f, sort_keys=True)
+        os.replace(tmp, marker_path)
 
 
 def main():
@@ -179,15 +205,15 @@ def main():
 
     # Merge, never clobber: CCC may have stamped runtime before the hook ran,
     # and an earlier start may already own caller/parent_session_id.
-    data = dict(existing)
+    fields = {}
     if caller:
-        data["caller"] = caller[:80]
+        fields["caller"] = caller[:80]
     if parent:
-        data["parent_session_id"] = parent
+        fields["parent_session_id"] = parent
     if runtime:
-        data["runtime"] = runtime
-    if data and data != existing:
-        _write_marker(marker_path, data)
+        fields["runtime"] = runtime
+    if any(existing.get(key) != value for key, value in fields.items()):
+        _merge_marker(marker_path, fields)
 
     if runtime == "free":
         print(json.dumps({

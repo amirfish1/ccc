@@ -75,6 +75,25 @@ class HookLabelTests(unittest.TestCase):
             marker = json.loads((Path(d) / "child-0001.json").read_text())
         self.assertEqual(marker, {"caller": "worker.sh", "parent_session_id": "parent-0001"})
 
+    def test_label_written_during_the_scan_survives(self):
+        # The dashboard labels a routine session while the hook is still
+        # working out who launched it.
+        with tempfile.TemporaryDirectory() as d:
+            def scan():
+                with patch.object(server, "SPAWN_MARKERS_DIR", Path(d)):
+                    server._merge_spawn_marker(
+                        "child-0001", lane="workers", kind="routine", spawned_via="ccc-app-routine")
+                return {123: (1, "claude -p task")}
+            with patch.object(self.mod, "MARKERS_DIR", d), \
+                    patch.object(self.mod.sys, "stdin", io.StringIO('{"session_id":"child-0001"}')), \
+                    patch.object(self.mod.os, "getppid", return_value=123), \
+                    patch.object(self.mod, "_ps_table", side_effect=scan), \
+                    patch.object(self.mod, "_claude_env", return_value="CCC_CALLER_NAME=worker.py"):
+                self.mod.main()
+            marker = json.loads((Path(d) / "child-0001.json").read_text())
+        self.assertEqual(marker, {"caller": "worker.py", "kind": "routine", "lane": "workers",
+                                  "spawned_via": "ccc-app-routine"})
+
     def test_bad_payload_is_silent(self):
         r = subprocess.run([sys.executable, str(HOOK)], input="not json", capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))

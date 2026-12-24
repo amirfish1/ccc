@@ -32,6 +32,7 @@ from pathlib import Path
 
 from ccc_server import headless_transcripts
 from ccc_server.paths import SPAWN_DEFAULTS_FILE
+from ccc_server.spawn_marker_lock import marker_lock
 
 PORT_FILE = Path.home() / ".claude" / "command-center" / "port.txt"
 
@@ -90,23 +91,24 @@ def _stamp_spawn_marker(session_id, *, lane, kind, spawned_via):
         markers_dir = _spawn_markers_dir()
         markers_dir.mkdir(parents=True, exist_ok=True)
         marker_path = markers_dir / f"{sid}.json"
-        try:
-            data = json.loads(marker_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
-        if not isinstance(data, dict):
-            data = {}
-        changed = False
-        for key, value in (("lane", lane), ("kind", kind), ("spawned_via", spawned_via)):
-            value = str(value or "").strip()[:64]
-            if value and data.get(key) != value:
-                data[key] = value
-                changed = True
-        if not changed:
-            return
-        tmp_path = Path(str(marker_path) + f".{os.getpid()}.tmp")
-        tmp_path.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-        tmp_path.replace(marker_path)
+        with marker_lock(markers_dir):
+            try:
+                data = json.loads(marker_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            changed = False
+            for key, value in (("lane", lane), ("kind", kind), ("spawned_via", spawned_via)):
+                value = str(value or "").strip()[:64]
+                if value and data.get(key) != value:
+                    data[key] = value
+                    changed = True
+            if not changed:
+                return
+            tmp_path = Path(str(marker_path) + f".{os.getpid()}.tmp")
+            tmp_path.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            tmp_path.replace(marker_path)
     except OSError:
         pass
 

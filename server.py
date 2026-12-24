@@ -27,6 +27,7 @@ from ccc_server import archive_list_replay as _list_replay
 from ccc_server import archive_paging as _archive_paging
 from ccc_server import archive_preview as _archive_preview
 from ccc_server import archive_sidebar_pages as _archive_sidebar_pages
+from ccc_server.spawn_marker_lock import marker_lock
 import ast
 import base64
 import traceback
@@ -6610,41 +6611,20 @@ def _apply_spawn_markers(rows, markers=None):
 
 
 def _write_spawn_marker(session_id, *, lane, kind="", spawned_via=""):
-    """Atomically persist typed launch metadata for one known session."""
-    sid = str(session_id or "").strip()
-    clean_lane = str(lane or "").strip().lower()
-    if not sid or Path(sid).name != sid:
-        raise ValueError("invalid session_id")
-    if clean_lane not in _SPAWN_MARKER_LANES:
+    """Persist typed launch metadata for one known session; the lane is required."""
+    if str(lane or "").strip().lower() not in _SPAWN_MARKER_LANES:
         raise ValueError("invalid spawn marker lane")
-    payload = {"lane": clean_lane}
-    clean_kind = str(kind or "").strip()[:_SPAWN_MARKER_VALUE_MAX_CHARS]
-    clean_via = str(spawned_via or "").strip()[:_SPAWN_MARKER_VALUE_MAX_CHARS]
-    if clean_kind:
-        payload["kind"] = clean_kind
-    if clean_via:
-        payload["spawned_via"] = clean_via
-    SPAWN_MARKERS_DIR.mkdir(parents=True, exist_ok=True)
-    marker_path = SPAWN_MARKERS_DIR / f"{sid}.json"
-    tmp_path = marker_path.with_suffix(f".json.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        tmp_path.replace(marker_path)
-    finally:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+    _merge_spawn_marker(session_id, lane=lane, kind=kind, spawned_via=spawned_via)
 
 
 def _merge_spawn_marker(session_id, *, lane="", kind="", spawned_via="",
                         caller="", parent_session_id="", runtime=""):
     """Merge fields into one marker without clobbering fields other writers own.
 
-    `_write_spawn_marker` is a whole-file replace for the single-writer case.
-    A free-runtime stamp and the session-start hook's caller tag can land in
-    either order, so each writer merges only the keys it knows — empty values
-    are skipped rather than erasing an earlier writer's data.
+    A lane or free-runtime stamp and the session-start hook's caller tag can
+    land in either order, so each writer merges only the keys it knows — empty
+    values are skipped rather than erasing an earlier writer's data — and holds
+    the shared marker lock from its read to its rename.
     """
     sid = str(session_id or "").strip()
     if not sid or Path(sid).name != sid:
@@ -6655,13 +6635,6 @@ def _merge_spawn_marker(session_id, *, lane="", kind="", spawned_via="",
     clean_runtime = str(runtime or "").strip().lower()[:_SPAWN_MARKER_VALUE_MAX_CHARS]
     if clean_runtime and clean_runtime not in _SPAWN_MARKER_RUNTIMES:
         raise ValueError("invalid spawn marker runtime")
-    marker_path = SPAWN_MARKERS_DIR / f"{sid}.json"
-    try:
-        payload = json.loads(marker_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        payload = {}
-    if not isinstance(payload, dict):
-        payload = {}
     fields = {
         "lane": clean_lane,
         "kind": str(kind or "").strip()[:_SPAWN_MARKER_VALUE_MAX_CHARS],
@@ -6670,21 +6643,28 @@ def _merge_spawn_marker(session_id, *, lane="", kind="", spawned_via="",
         "parent_session_id": str(parent_session_id or "").strip()[:166],
         "runtime": clean_runtime,
     }
-    for key, value in fields.items():
-        if value:
-            payload[key] = value
-    if not payload:
+    fields = {key: value for key, value in fields.items() if value}
+    if not fields:
         return
     SPAWN_MARKERS_DIR.mkdir(parents=True, exist_ok=True)
+    marker_path = SPAWN_MARKERS_DIR / f"{sid}.json"
     tmp_path = marker_path.with_suffix(f".json.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
-        tmp_path.replace(marker_path)
-    finally:
+    with marker_lock(SPAWN_MARKERS_DIR):
         try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+            payload = json.loads(marker_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        payload.update(fields)
+        try:
+            tmp_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            tmp_path.replace(marker_path)
+        finally:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _infer_session_spawned_via(row_or_entry, sid=None, markers=None, spawn_registry_by_sid=None):
