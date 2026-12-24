@@ -24994,8 +24994,8 @@
         ? '<button class="conv-repo-pin" data-role="unpin-repo" title="Pinned to this repo. Click to reset to the session’s real repo.">repo</button>'
         : '';
 
-      // History-search match indicators. `_historySnippet` (with HTML <mark>
-      // already embedded) is set when this session was matched by the
+      // History-search match indicators. `_historySnippet` (raw transcript
+      // text with <mark> around the match) is set when this session was matched by the
       // claude-index FTS5 backend in addition to / instead of the local
       // session-list filter. Badge renders as a sibling of `.conv-title`
       // so the rename flow that reads the title's textContent doesn't
@@ -25031,7 +25031,7 @@
         ? '<span class="conv-empty-session-chip" title="This session has no transcript messages">[EMPTY]</span>'
         : '';
       const historySnippetHtml = c._historySnippet
-        ? '<div class="conv-history-snippet is-search-result">' + c._historySnippet + '</div>'
+        ? '<div class="conv-history-snippet is-search-result">' + _historySnippetHtml(c._historySnippet) + '</div>'
         : '';
 
       const ctxPct = _convRowContextPct(c);
@@ -41825,6 +41825,17 @@
   // Strip <mark> tags so we can use snippet text as a synthetic title
   // without leaking HTML through escapeHtml later.
   // Shared conversation-core.js: _stripHistoryHtml.
+
+  // Snippets are raw transcript text, so only the search's own <mark> pairs
+  // may become markup. An unescaped "<image name=[Image…" swallowed the row's
+  // closing tags and nested every later result inside it (CCC-1031). Some
+  // indexes send entities already escaped; keep those from escaping twice.
+  function _historySnippetHtml(snippet) {
+    return escapeHtml(snippet)
+      .replace(/&amp;(lt|gt|amp|quot|#39);/g, '&$1;')
+      .replace(/&lt;mark&gt;([\s\S]*?)&lt;\/mark&gt;/g, '<mark>$1</mark>')
+      .replace(/&lt;\/?mark&gt;/g, '');
+  }
 
   function _historySourceRank(source) {
     source = String(source || '').toLowerCase();

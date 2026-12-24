@@ -1,0 +1,1 @@
+- Session search results no longer drift to the right or overlap after a match that contains a piece of HTML. Matched conversation text is now always shown as plain text, so markup in a transcript cannot run in the dashboard.
