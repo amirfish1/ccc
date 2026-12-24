@@ -49,13 +49,15 @@
       if(sentinel && spec.kind!=='engine') {node.textContent=labels.get(node);return {node,rank:node.value?9:-1,index};}
       if(spec.kind==='engine'&&!node.value)return {node,rank:-1,index};
       node.disabled=row.disabled;
-      const suffix=spec.kind==='engine'?row.reason||row.observation:row.reason||(row.unknown?'Stored/manual identifier · catalog unchecked':row.capabilities.join(', '));
+      // Inline controls name only what stops a choice; there is no note beside them.
+      const suffix=spec.inline?row.reason:spec.kind==='engine'?row.reason||row.observation:row.reason||(row.unknown?'Stored/manual identifier · catalog unchecked':row.capabilities.join(', '));
       const routeHint = spec.routeHint && node.value === value;
       node.textContent=labels.get(node)+(suffix && !routeHint?' · '+suffix:'');node.title=suffix;
       if(routeHint) spec.routeHint.textContent=suffix || '';
       return {node,rank:row.rank,index};
     });
     rows.sort((a,b)=>a.rank-b.rank||a.index-b.index).forEach(row=>select.append(row.node));select.value=value;
+    if(spec.inline)return;
     const current=project(engine,{id:spec.kind==='engine'?'':value.startsWith('__')?'':value},context,state);
     const selected=select.selectedOptions[0];
     spec.note.textContent=(selected?.disabled ? selected.title+'. ' : '')+current.observation+'. Connection validity and runtime quota are not verified. '+(spec.kind==='model'&&value&&!value.startsWith('__')&&current.unknown?'Current identifier is retained; native validation decides whether it can be saved. ':'')+'Future policy only; setup is not run automatically.';
@@ -65,7 +67,10 @@
   function decorate(select, spec) {
     if(!select?.parentNode)return;
     let saved=controls.get(select);
-    if(!saved) {
+    if(!saved && spec.inline) {
+      controls.set(select,saved={...spec});
+      select.addEventListener('focus',()=>refreshOne(select,controls.get(select)));
+    } else if(!saved) {
       const wrap=document.createElement('details');wrap.className='choice-eligibility';
       const summary=document.createElement('summary');summary.textContent='Choice details & engine setup';
       const note=document.createElement('p');note.id='choiceEvidence-'+(++serial);

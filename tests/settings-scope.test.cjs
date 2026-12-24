@@ -9,7 +9,7 @@ function between(a,b){const start=app.indexOf(a),end=app.indexOf(b,start+a.lengt
 const grouping=between('  function organizeSettings() {','  organizeSettings();')+'  organizeSettings();';
 const search=between('  function ensureSettingsRowCrumb(','  function clearSettingsSearch(');
 const manager=between('  async function openQueueManager(','  // Routes a ticket');
-const queueMarkup=manager.slice(manager.indexOf('    modal.innerHTML ='),manager.indexOf('    document.body.appendChild(modal);'));
+const queueMarkup=manager.slice(manager.indexOf('    const inheritOptions ='),manager.indexOf('    document.body.appendChild(modal);'));
 const encoded=JSON.stringify(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')).replace(/</g,'\\u003c');
 const preference=between('    settingsPreferenceClick = function handleSettingsPreferenceClick(e)', "    $settingsModal.addEventListener('click', settingsPreferenceClick);");
 const dynamicFiles=[['static/free-settings.js','free','fsProviders'],['static/fleet-failover.js','limits','cccFleetLimitsPanel'],['static/leftover.js','leftover','loTasks'],['static/free-key-wizard.js','free','wizard']];
@@ -25,7 +25,7 @@ $settingsModal.addEventListener('click',settingsPreferenceClick);
 window.__show=id=>{$settingsModal.hidden=false;$settingsModal.classList.add('open');document.querySelectorAll('#settingsPane>.settings-section').forEach(n=>{const on=n.dataset.sectionId===id;n.classList.toggle('is-active-section',on);n.setAttribute('aria-hidden',String(!on));if(on){const d=n.querySelector(':scope>details');if(d)d.open=true;}});};window.__search=applySettingsSearch;
 const external=document.getElementById('scopeExternal');external.append(parsed.getElementById('convSimpleActionsMenu'));const font=document.createElement('div');font.className='font-size-controls';for(const id of ['fontMinus','fontPlus'])font.append(parsed.getElementById(id));external.append(font);
 const slot=document.createElement('div');slot.dataset.contextReaderSlot='';external.append(slot);
-const q=document.createElement('div');q.className='fq-config-composer';const modal=q,queueChoices='',pathChoices='',githubRepoChoices='';${queueMarkup}external.append(q);
+const escapeHtml=v=>v,spawnEngineLabel=v=>v,queueChoices='',pathChoices='',githubRepoChoices='';${queueMarkup}modal.className='fq-config-composer';external.append(modal);
 window.__dynamic=${JSON.stringify(dynamic).replace(/</g,'\\u003c')};
 window.__dynamicMount=()=>{for(const sample of window.__dynamic){const section=document.createElement('section');section.className='settings-section';section.dataset.sectionId=sample.section;const root=document.createElement('div');root.id=sample.container;if(sample.container==='wizard')root.className='ccc-fkw-modal';section.append(root);document.getElementById('settingsPane').append(section);for(const tag of sample.tags){const t=document.createElement('template');t.innerHTML=tag+'</button></select></textarea></a>';const node=t.content.firstElementChild;if(node){node.dataset.scopeFixtureSource=sample.file;root.append(node);}}}};
 window.__forbidden=[];window.fetch=(...args)=>{window.__forbidden.push('fetch');return Promise.reject(Error('No requests permitted'));};const put=Storage.prototype.setItem;Storage.prototype.setItem=function(...args){window.__forbidden.push('storage');return put.apply(this,args);};

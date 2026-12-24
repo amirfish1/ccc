@@ -38688,50 +38688,45 @@
       applyEffortsByEngine(options.efforts_by_engine);
     }
     const queueChoices = queues.map(q => '<option value="' + escapeAttr(q.queue) + '"></option>').join('');
+    const inheritOptions = '<option value=""></option><option value="on">On</option><option value="off">Off</option>';
+    const builderEngines = ['claude', 'codex', 'gemini', 'cursor', 'antigravity', 'kilo', 'opencode', 'kimi', 'hermes', 'devin', 'grok', 'aider', 'droid', 'pi'];
+    const switchRow = (id, label, input) => '<div class="fq-opt-row"><span id="' + id + 'Label">' + label + '</span><button type="button" class="settings-toggle" id="' + id + '" role="switch" aria-checked="false" aria-labelledby="' + id + 'Label"><span class="settings-toggle-track"><span class="settings-toggle-thumb"></span></span></button>' + input + '</div>';
     const modal = document.createElement('div');
     modal.className = 'upd-overlay fq-config-composer open';
     modal.innerHTML =
         '<div class="upd-backdrop" data-fq-config-cancel></div>'
       + '<div class="upd-dialog fq-config-dialog" role="dialog" aria-modal="true" aria-labelledby="fqConfigTitle">'
-      +   '<div class="fq-ticket-header"><h2 class="upd-title" id="fqConfigTitle">Queue configuration</h2><button type="button" class="fq-ticket-close" data-fq-config-cancel aria-label="Close">&times;</button></div>'
+      +   '<div class="fq-ticket-header"><h2 class="upd-title" id="fqConfigTitle">New queue</h2><button type="button" class="fq-ticket-close" data-fq-config-cancel aria-label="Close">&times;</button></div>'
       +   '<div class="fq-ticket-body fq-config-body">'
-      +     '<div class="fq-config-help">Create a queue with safe local defaults, or select an existing queue to revise it. Changes are saved only when you apply them.</div>'
-      +     '<div class="fq-config-section"><div class="fq-config-eyebrow">Queue</div><div class="fq-config-grid">'
-      +       '<div class="fq-config-field"><label for="fqConfigQueue">Queue name</label><input id="fqConfigQueue" list="fqConfigQueues" maxlength="64" placeholder="e.g. PRODUCT" autocomplete="off"><datalist id="fqConfigQueues">' + queueChoices + '</datalist><span class="fq-config-help">Letters, numbers, _ and - only.</span></div>'
-      +       '<div class="fq-config-field"><label for="fqConfigWorkers">Workers</label><input id="fqConfigWorkers" type="number" min="1" max="16"><span class="fq-config-help">Concurrent workers when auto-drain is on.</span></div>'
-      +       '<div class="fq-config-field wide"><label>Ticket backend</label><div class="fq-seg" id="fqBackendSeg" role="group" aria-label="Ticket backend"><button type="button" data-backend="file">Local WatchTower queue</button><button type="button" data-backend="github">GitHub issues</button></div><select id="fqConfigBackend" name="fq-config-backend" hidden><option value="file">Local WatchTower queue</option><option value="github">GitHub issues</option></select><span class="fq-config-help">GitHub queues require an owner/repository.</span></div>'
-      +     '</div></div>'
-      +     '<div class="fq-config-section" id="fqWorkerSection"><div class="fq-config-eyebrow">Worker</div>'
-      +       '<div class="fq-runs-on"><div class="fq-runs-on-line" id="fqRunsOn"></div><p class="fq-config-help" id="fqRunsOnNote"></p></div>'
-      +       '<div class="fq-config-grid">'
-      +       '<div class="fq-config-field wide"><label>Run new workers on</label><div class="fq-engine-chips" id="fqWorkerSeg" role="radiogroup" aria-label="Worker engine, model and effort"></div><select id="fqConfigEngine" hidden><option value="">Follow worker default</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="gemini">Gemini</option><option value="cursor">Cursor</option><option value="antigravity">Antigravity</option><option value="kilo">Kilo</option><option value="opencode">OpenCode</option><option value="kimi">Kimi</option><option value="hermes">Hermes</option><option value="devin">Devin</option><option value="grok">Grok</option><option value="aider">Aider</option><option value="droid">Droid</option><option value="pi">Pi</option></select><span class="fq-config-help">Common engine · model · effort combos, like the new-session picks. "Worker default" follows the shared worker defaults; Custom covers anything else.</span></div>'
-      +       '<div class="fq-config-field wide"><details class="fq-custom" id="fqCustomDetails"><summary>Custom model or effort</summary><div class="fq-config-grid fq-custom-grid">'
-      +         '<div class="fq-config-field"><label for="fqConfigModel">Model</label><select id="fqConfigModel"></select><input id="fqConfigCustomModel" placeholder="Model id" hidden><span class="fq-config-help">Cost tiers shown per model; Highspeed is the fast (2× price) tier.</span></div>'
-      +         '<div class="fq-config-field"><label for="fqConfigEffort">Effort</label><select id="fqConfigEffort"><option value="">Follow worker default</option><option value="low">Light</option><option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra High</option><option value="max">Max</option></select><span class="fq-config-help">Reasoning budget passed to WatchTower workers for this queue.</span></div>'
-      +       '</div></details></div>'
-      +       '<div class="fq-config-field wide"><label for="fqConfigPath">Working repository</label><input id="fqConfigPath" list="fqConfigPaths" placeholder="/path/to/repository"><datalist id="fqConfigPaths">' + pathChoices + '</datalist><span class="fq-config-help">Suggestions come from queues already configured on this machine.</span></div>'
-      +     '</div></div>'
-      +     '<div class="fq-config-section fq-config-roles" hidden><div class="fq-config-eyebrow">Roles</div>'
-      +       '<div class="fq-config-help">Which engine and model runs each stage. Choices come from the catalog WatchTower validates against.</div>'
-      +       '<div class="fq-roles" id="fqRoles"></div></div>'
-      +     '<div class="fq-config-section"><div class="fq-config-eyebrow">Policy</div><div class="fq-config-grid">'
-      +       '<div class="fq-config-field"><label>Drain policy</label><div class="fq-config-checkrow"><button type="button" class="settings-toggle" id="fqDrainToggle" role="switch" aria-checked="false" aria-label="Auto-drain new work"><span class="settings-toggle-track"><span class="settings-toggle-thumb"></span></span></button><span class="fq-config-checkrow-label">Auto-drain new work</span></div><input type="checkbox" id="fqConfigDrain" hidden><span class="fq-config-help">Off keeps tickets as a deliberate backlog until run manually.</span></div>'
-      +       '<div class="fq-config-field"><label>Claim types</label><div class="fq-config-checks"><label><input name="fq-config-claim-type" value="bug" type="checkbox"> Bugs</label><label><input name="fq-config-claim-type" value="feature" type="checkbox"> Features</label></div><span class="fq-config-help">Choose neither to accept both ticket types.</span></div>'
-      +       '<div class="fq-config-field"><label>Product gate</label><div class="fq-config-checkrow"><button type="button" class="settings-toggle" id="fqGateToggle" role="switch" aria-checked="false" aria-label="Require Ack before workers implement"><span class="settings-toggle-track"><span class="settings-toggle-thumb"></span></span></button><span class="fq-config-checkrow-label">Require my Ack before implementing</span></div><input type="checkbox" id="fqConfigGate" hidden><span class="fq-config-help">Workers post a short pitch after diagnosis and wait for Ack/Nack.</span></div>'
-      +       '<div class="fq-config-field"><label for="fqConfigFallback">Worker fallback · retry on another engine</label><select id="fqConfigFallback" class="bug-input"><option value="">Use machine default</option><option value="on">On</option><option value="off">Off</option></select><span class="fq-config-help">Unset follows the machine worker fallback policy. Off is an explicit queue exception. Fallback never rewrites stored pins.</span></div>'
-      +       '<div class="fq-config-field"><label for="fqConfigHeadroom">Switch engines when quota runs low</label><select id="fqConfigHeadroom" class="bug-input"><option value="">Use machine default</option><option value="on">On</option><option value="off">Off</option></select><span class="fq-config-help">Unset follows the machine headroom dispatch policy. Off is an explicit queue exception.</span></div>'
-      +     '</div></div>'
-      +     '<div class="fq-config-section fq-config-github" hidden><div class="fq-config-eyebrow">GitHub</div><div class="fq-config-grid">'
-      +       '<div class="fq-config-field wide"><label for="fqConfigGithubRepo">GitHub repository</label><input id="fqConfigGithubRepo" list="fqConfigGithubRepos" placeholder="owner/repository"><datalist id="fqConfigGithubRepos">' + githubRepoChoices + '</datalist><span class="fq-config-help">Choose a configured repository or enter owner/repository.</span></div>'
-      +       '<div class="fq-config-field"><label for="fqConfigGithubAssignee">GitHub assignee (optional)</label><input id="fqConfigGithubAssignee" placeholder="@me"><span class="fq-config-help">Used by GitHub-backed claims.</span></div>'
-      +       '<div class="fq-config-field"><label for="fqConfigQueueLabel">Queue label (optional)</label><input id="fqConfigQueueLabel" placeholder="watchtower:QUEUE" autocomplete="off"><span class="fq-config-help">Marks an issue as this queue’s when 2+ queues share the repo. Match the GitHub label exactly (case matters). Use * for a catch-all that owns every issue no other queue claims (one per repo); blank uses the default.</span></div>'
-      +     '</div></div>'
+      +     '<div class="fq-config-section" id="fqNameSection"><div class="fq-config-field"><label for="fqConfigQueue">Queue name</label><input id="fqConfigQueue" list="fqConfigQueues" maxlength="64" placeholder="e.g. PRODUCT" autocomplete="off"><datalist id="fqConfigQueues">' + queueChoices + '</datalist></div></div>'
+      +     '<div class="fq-config-section"><div class="fq-config-eyebrow">How it runs</div>'
+      +       switchRow('fqDrainToggle', 'Start new tickets automatically', '<input type="checkbox" id="fqConfigDrain" hidden>')
+      +       '<div class="fq-opt-row"><label for="fqConfigWorkers">Tickets worked on at once</label><input id="fqConfigWorkers" type="number" min="1" max="16"></div>'
+      +       '<div class="fq-opt-row"><span id="fqClaimLabel">Works on</span><div class="fq-seg" id="fqClaimSeg" role="group" aria-labelledby="fqClaimLabel"><button type="button" data-claim="">Bugs and features</button><button type="button" data-claim="bug">Bugs only</button><button type="button" data-claim="feature">Features only</button></div><select id="fqConfigClaim" name="fq-config-claim-type" hidden><option value="">Bugs and features</option><option value="bug">Bugs only</option><option value="feature">Features only</option></select></div>'
+      +       switchRow('fqGateToggle', 'Ask me before building', '<input type="checkbox" id="fqConfigGate" hidden>')
+      +       switchRow('fqFallbackToggle', 'Try another engine if this one keeps failing', '<select id="fqConfigFallback" hidden>' + inheritOptions + '</select>')
+      +       switchRow('fqHeadroomToggle', 'Use another engine when quota runs low', '<select id="fqConfigHeadroom" hidden>' + inheritOptions + '</select>')
+      +     '</div>'
+      +     '<div class="fq-config-section" id="fqWorkerSection"><div class="fq-config-eyebrow">Who does the work</div>'
+      +       '<div class="fq-role-row" data-role="builder"><div class="fq-role-name">Builder<small>does the ticket</small></div>'
+      +         '<div class="fq-role-pickers"><select id="fqConfigEngine" aria-label="Builder engine"><option value="">Default</option>' + builderEngines.map(id => '<option value="' + id + '">' + escapeHtml(spawnEngineLabel(id)) + '</option>').join('') + '</select>'
+      +         '<select id="fqConfigModel" aria-label="Builder model"></select><input id="fqConfigCustomModel" aria-label="Builder model id" placeholder="Model id" hidden>'
+      +         '<select id="fqConfigEffort" aria-label="Builder thinking"></select></div></div>'
+      +       '<div class="fq-config-roles" id="fqRoles" hidden></div>'
+      +     '</div>'
+      +     '<div class="fq-config-section"><div class="fq-config-eyebrow">Where</div>'
+      +       '<div class="fq-opt-row"><label for="fqConfigPath">Code folder</label><input id="fqConfigPath" list="fqConfigPaths" placeholder="/path/to/repository"><datalist id="fqConfigPaths">' + pathChoices + '</datalist></div>'
+      +       '<div class="fq-opt-row"><span id="fqBackendLabel">Tickets are kept</span><div class="fq-seg" id="fqBackendSeg" role="group" aria-labelledby="fqBackendLabel"><button type="button" data-backend="file">On this machine</button><button type="button" data-backend="github">In GitHub issues</button></div><select id="fqConfigBackend" name="fq-config-backend" hidden><option value="file">On this machine</option><option value="github">In GitHub issues</option></select></div>'
+      +       '<div class="fq-opt-row fq-config-github" hidden><label for="fqConfigGithubRepo">GitHub repository</label><input id="fqConfigGithubRepo" list="fqConfigGithubRepos" placeholder="owner/repository"><datalist id="fqConfigGithubRepos">' + githubRepoChoices + '</datalist></div>'
+      +       '<div class="fq-opt-row fq-config-github" hidden><label for="fqConfigGithubAssignee">Assign issues to</label><input id="fqConfigGithubAssignee" placeholder="@me"></div>'
+      +       '<div class="fq-opt-row fq-config-github" hidden><label for="fqConfigQueueLabel">Issue label<small>* takes every issue no other queue claims</small></label><input id="fqConfigQueueLabel" placeholder="watchtower:QUEUE" autocomplete="off"></div>'
+      +     '</div>'
       +   '</div>'
       +   '<div class="upd-actions"><button type="button" class="upd-btn" data-fq-config-cancel>Cancel</button><button type="button" class="upd-btn upd-primary" data-fq-config-save>Save queue</button></div>'
       + '</div>';
     document.body.appendChild(modal);
     const $ = (sel) => modal.querySelector(sel);
-    const fields = { queue: $('#fqConfigQueue'), workers: $('#fqConfigWorkers'), backend: $('#fqConfigBackend'), engine: $('#fqConfigEngine'), path: $('#fqConfigPath'), model: $('#fqConfigModel'), customModel: $('#fqConfigCustomModel'), effort: $('#fqConfigEffort'), drain: $('#fqConfigDrain'), gate: $('#fqConfigGate'), repo: $('#fqConfigGithubRepo'), assignee: $('#fqConfigGithubAssignee'), queueLabel: $('#fqConfigQueueLabel'), fallback: $('#fqConfigFallback'), headroom: $('#fqConfigHeadroom') };
+    const fields = { queue: $('#fqConfigQueue'), workers: $('#fqConfigWorkers'), backend: $('#fqConfigBackend'), engine: $('#fqConfigEngine'), path: $('#fqConfigPath'), model: $('#fqConfigModel'), customModel: $('#fqConfigCustomModel'), effort: $('#fqConfigEffort'), drain: $('#fqConfigDrain'), gate: $('#fqConfigGate'), repo: $('#fqConfigGithubRepo'), assignee: $('#fqConfigGithubAssignee'), queueLabel: $('#fqConfigQueueLabel'), fallback: $('#fqConfigFallback'), headroom: $('#fqConfigHeadroom'), claim: $('#fqConfigClaim') };
     // Friendly model labels + cost tiers (the "which model should this queue
     // run on" answer inline): curated labels from the picker registry, tier
     // from the production cost classifier ($$$/$$/$/low cost).
@@ -38741,166 +38736,114 @@
     };
     const modelLabel = (engine, id) => {
       const curated = (MODEL_OPTIONS_BY_ENGINE[engine] || []).find(o => _normalizeModelId(o.id) === _normalizeModelId(id));
-      if (curated && curated.label) return curated.label;
-      if (options.model_labels && options.model_labels[id]) return options.model_labels[id];
-      return id;
+      const named = [curated && curated.label, options.model_labels && options.model_labels[id]].find(label => label && label !== id)
+        || (typeof getModelPillLabel === 'function' ? getModelPillLabel(engine, id, '') : '') || id;
+      return named.replace(/[- ](\d)[- ](\d)$/, ' $1.$2');
     };
+    // An unset field says what it currently resolves to, so "Default" never
+    // hides which engine, model or thinking level a worker really gets.
+    const defaultText = (name) => name ? name + ' (default)' : 'Default';
+    const machine = options.machine_defaults || {};
+    const workerDefaults = () => Object.assign({}, (typeof spawnDefaultsState === 'object' && spawnDefaultsState) || {}, machine.worker_engine ? machine : {});
+    const builderEngine = () => fields.engine.value || workerDefaults().worker_engine || '';
     const setModel = (model) => {
-      const serverChoices = Array.isArray(modelsByEngine[fields.engine.value]) ? modelsByEngine[fields.engine.value] : [];
-      const clientChoices = (MODEL_OPTIONS_BY_ENGINE[fields.engine.value] || []).map(o => o.id);
-      const choices = Array.from(new Set([...serverChoices, ...clientChoices]));
+      const engine = builderEngine(), dfl = workerDefaults();
       const selected = String(model || '');
+      const catalog = MODEL_OPTIONS_BY_ENGINE[engine] || [];
+      // Models this machine cannot run (no key, retired) are not offered.
+      const unusable = new Set(catalog.filter(o => o.available === false && o.id !== selected).map(o => o.id));
+      const ids = [...(Array.isArray(modelsByEngine[engine]) ? modelsByEngine[engine] : []), ...catalog.map(o => o.id)].filter(id => !unusable.has(id));
+      // "opus-5-5" and "claude-opus-5-5" are one model: list it once, keeping
+      // the spelling this queue already stores.
+      const seen = new Set(selected && ids.includes(selected) ? [_normalizeModelId(selected)] : []);
+      const choices = ids.filter(id => {
+        const key = _normalizeModelId(id);
+        if (!key || (seen.has(key) && id !== selected)) return false;
+        seen.add(key);
+        return true;
+      }).filter((id, i, all) => all.indexOf(id) === i);
       const known = !selected || choices.includes(selected);
-      const isBlocked = (id) => typeof spawnDefaultsState === 'object' && spawnDefaultsState.blockedModels instanceof Set
-        && spawnDefaultsState.blockedModels.has(String(id || '').trim().toLowerCase());
-      fields.model.innerHTML = '<option value="">Follow worker default</option>'
-        + choices.map(choice => '<option value="' + escapeAttr(choice) + '">' + escapeHtml(modelLabel(fields.engine.value, choice) + tierText(fields.engine.value, choice) + (isBlocked(choice) ? ' - ⚠ blocked by model policy' : '')) + '</option>').join('')
-        + '<option value="__custom__">Custom model…</option>';
+      const isBlocked = (id) => dfl.blockedModels instanceof Set && dfl.blockedModels.has(String(id || '').trim().toLowerCase());
+      const inherited = (engine === dfl.worker_engine && dfl.worker_model) || (dfl.models || {})[engine] || '';
+      fields.model.innerHTML = '<option value="">' + escapeHtml(defaultText(inherited && modelLabel(engine, inherited))) + '</option>'
+        + choices.map(choice => '<option value="' + escapeAttr(choice) + '">' + escapeHtml(modelLabel(engine, choice) + tierText(engine, choice) + (isBlocked(choice) ? ' - ⚠ blocked by model policy' : '')) + '</option>').join('')
+        + '<option value="__custom__">Other model…</option>';
       fields.model.value = known ? selected : '__custom__';
       fields.customModel.hidden = known;
       fields.customModel.value = known ? '' : selected;
-      window.cccChoiceEligibility?.decorate(fields.model,{kind:'model',engine:()=>fields.engine.value || '',context:()=>({name:'queue',policyConfirmation:true})});
+      window.cccChoiceEligibility?.decorate(fields.model,{kind:'model',inline:true,engine:builderEngine,context:()=>({name:'queue',policyConfirmation:true})});
     };
-    // One "Runs on" line answers what new workers launch as; below it the
-    // common engine·model·effort combos ride as chips (the same top-used
-    // picks the new-session bar and Settings offer), with the full selects
-    // folded under Custom for anything the picks don't cover.
-    const currentModel = () => fields.model.value === '__custom__' ? fields.customModel.value.trim() : fields.model.value;
-    function syncRunsOn() {
-      const line = $('#fqRunsOn'), note = $('#fqRunsOnNote');
-      if (!line || !note) return;
-      const dfl = (typeof spawnDefaultsState === 'object' && spawnDefaultsState) || {};
-      const engine = fields.engine.value || dfl.worker_engine || '';
-      const model = currentModel() || dfl.worker_model || '';
-      const effort = fields.effort.value || dfl.worker_reasoning_effort || '';
-      line.textContent = 'Runs on ' + (engine || 'worker default') + ' · ' + (model || 'engine default') + ' · ' + (effort || 'default effort');
-      const pinned = [['engine', fields.engine.value], ['model', currentModel()], ['effort', fields.effort.value]].filter(pair => pair[1]).map(pair => pair[0]);
-      note.textContent = pinned.length
-        ? 'Set on this queue: ' + pinned.join(', ') + '. The rest follows the worker defaults.'
-        : 'Follows the shared worker defaults.';
-    }
-    function workerComboPicks() {
-      const picks = [];
-      try {
-        const allowed = typeof ENGINE_HUB_WORKER_ENGINES !== 'undefined' ? ENGINE_HUB_WORKER_ENGINES : null;
-        const top = typeof getTopSpawnPicks === 'function' ? (getTopSpawnPicks() || []) : [];
-        for (const p of top) {
-          if (!p || !p.engine || (allowed && !allowed.includes(p.engine))) continue;
-          picks.push(p);
-          if (picks.length >= 6) break;
-        }
-      } catch (_) {}
-      return picks;
-    }
-    function syncWorkerChips() {
-      const seg = $('#fqWorkerSeg');
-      if (!seg) return;
-      const model = currentModel();
-      seg.querySelectorAll('.orch-tier-chip').forEach(chip => {
-        let on;
-        if (chip.hasAttribute('data-fq-custom')) on = fields.model.value === '__custom__';
-        else if (!chip.hasAttribute('data-engine')) on = !fields.engine.value && !model && !fields.effort.value;
-        else on = chip.dataset.engine === fields.engine.value
-          && _normalizeModelId(chip.dataset.model || '') === _normalizeModelId(model)
-          && (chip.dataset.effort || '') === fields.effort.value;
-        chip.classList.toggle('is-selected', on);
-        chip.setAttribute('aria-checked', on ? 'true' : 'false');
-      });
-    }
-    function syncWorker() { syncWorkerChips(); syncRunsOn(); }
-    function pickWorkerCombo(engine, model, effort) {
-      if (fields.engine.value !== engine) {
-        fields.engine.value = engine;
-        fields.engine.dispatchEvent(new Event('change', { bubbles: true }));
+    const setEffort = (effort) => {
+      const engine = builderEngine(), levels = engine ? effortLevelsForEngine(engine) : allEffortLevels();
+      const inherited = workerDefaults().worker_reasoning_effort || '';
+      const name = (levels.find(level => level.id === inherited) || {}).label || '';
+      renderEffortOptions(fields.effort, levels, effort || '', defaultText(name));
+      if (effort && fields.effort.value !== effort) {
+        fields.effort.add(new Option(effort, effort));
+        fields.effort.value = effort;
       }
-      setModel(model);
-      const levels = engine ? effortLevelsForEngine(engine) : allEffortLevels();
-      renderEffortOptions(fields.effort, levels, effort || '', 'Follow worker default');
-      // The engine change above re-rendered chips mid-transition (model was
-      // still blank); reconcile once the final combo is in place.
-      renderWorkerChips();
-      syncWorker();
-    }
-    function renderWorkerChips() {
-      const seg = $('#fqWorkerSeg');
-      if (!seg) return;
-      const hadFocus = seg.contains(document.activeElement);
-      const model = currentModel();
-      const picks = workerComboPicks();
-      // The stored combo is always one of the chips so the current pin lights.
-      if (fields.engine.value && !picks.some(p => p.engine === fields.engine.value && _normalizeModelId(p.model || '') === _normalizeModelId(model))) {
-        picks.unshift({ engine: fields.engine.value, model, effort: fields.effort.value });
-      }
-      const glyphs = (typeof MODEL_PICKER_ENGINE_GLYPHS !== 'undefined' && MODEL_PICKER_ENGINE_GLYPHS) || {};
-      const comboLabel = (engine, mdl, eff) => typeof getModelPillLabel === 'function'
-        ? getModelPillLabel(engine, mdl, eff) : (mdl || engine + ' default');
-      seg.innerHTML = '<button type="button" class="orch-tier-chip" data-fq-combo role="radio"><span class="orch-glyph" style="font-size:8px">⚙</span>Worker default</button>'
-        + picks.map(p => '<button type="button" class="orch-tier-chip" data-fq-combo role="radio"'
-          + ' data-engine="' + escapeAttr(p.engine) + '" data-model="' + escapeAttr(p.model || '') + '" data-effort="' + escapeAttr(p.effort || '') + '">'
-          + '<span class="orch-glyph orch-glyph-' + escapeAttr(p.engine) + '">' + escapeHtml(glyphs[p.engine] || '?') + '</span>'
-          + escapeHtml(comboLabel(p.engine, p.model || '', p.effort || '')) + '</button>').join('')
-        + '<button type="button" class="orch-tier-chip fq-custom-chip" data-fq-custom role="radio">Custom…</button>';
-      seg.querySelectorAll('[data-fq-combo]').forEach(chip => chip.addEventListener('click', () => {
-        if (!chip.hasAttribute('data-engine')) {
-          fields.engine.value = '';
-          fields.engine.dispatchEvent(new Event('change', { bubbles: true }));
-          syncWorker();
-          return;
-        }
-        pickWorkerCombo(chip.dataset.engine || '', chip.dataset.model || '', chip.dataset.effort || '');
-      }));
-      seg.querySelector('[data-fq-custom]')?.addEventListener('click', () => {
-        const details = $('#fqCustomDetails');
-        if (details) details.open = true;
-        fields.model.focus();
-      });
-      syncWorkerChips();
-      const details = $('#fqCustomDetails');
-      // A pin no combo chip expresses (effort-only, custom id) shows where it lives.
-      if (details) details.open = details.open || fields.model.value === '__custom__'
-        || (!seg.querySelector('.is-selected') && !!(fields.engine.value || model || fields.effort.value));
-      if (hadFocus) seg.querySelector('.is-selected')?.focus();
-    }
+    };
+    const syncCustomModel = () => {
+      const engine = builderEngine(), option = fields.model.querySelector('option[value="__custom__"]');
+      if (option) option.hidden = !!engine && ENGINE_SUPPORTS_CUSTOM_MODEL[engine] === false;
+    };
+    // Queue exceptions store on, off or nothing (follow the machine). The
+    // switch shows what applies now; flipping it back restores what was saved.
+    const saved = { fallback: '', headroom: '', engine: '' };
+    const policyKeys = { fallback: 'fallback_to_default_worker', headroom: 'headroom_dispatch' };
+    const policyOn = (name, value) => value ? value === 'on' : machine[policyKeys[name]] === true;
+    const setSwitch = (id, on) => {
+      const toggle = $(id);
+      toggle.classList.toggle('is-on', on);
+      toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+    };
+    const syncSwitches = () => {
+      setSwitch('#fqDrainToggle', fields.drain.checked);
+      setSwitch('#fqGateToggle', fields.gate.checked);
+      setSwitch('#fqFallbackToggle', policyOn('fallback', fields.fallback.value));
+      setSwitch('#fqHeadroomToggle', policyOn('headroom', fields.headroom.value));
+    };
+    const flipPolicy = (name) => {
+      const want = !policyOn(name, fields[name].value);
+      if (policyOn(name, saved[name]) === want) fields[name].value = saved[name];
+      else fields[name].value = machine[policyKeys[name]] === want ? '' : want ? 'on' : 'off';
+      syncSwitches();
+    };
     const apply = (entry) => {
       const c = (entry && entry.config) || defaults;
-      const title = $('#fqConfigTitle');
-      if (title) title.textContent = entry && entry.queue ? entry.queue + ' · queue settings' : 'Queue configuration';
+      $('#fqConfigTitle').textContent = entry && entry.queue ? entry.queue + ' queue' : 'New queue';
       fields.queue.value = (entry && entry.queue) || initialQueue || '';
       fields.workers.value = c.desired_workers == null ? 1 : c.desired_workers;
       fields.backend.value = c.backend || 'file';
-      if(c.engine && !Array.from(fields.engine.options).some(o=>o.value===c.engine)) { const o=document.createElement('option');o.value=c.engine;o.textContent=c.engine+' · stored engine';fields.engine.append(o); }
-      fields.engine.value = c.engine || '';
-      fields.path.value = c.repo_path || ''; setModel(c.model);
-      var eng = fields.engine.value;
-      var levels = eng ? effortLevelsForEngine(eng) : allEffortLevels();
-      renderEffortOptions(fields.effort, levels, c.effort || '', 'Follow worker default');
-      const supportsCustom = !eng || ENGINE_SUPPORTS_CUSTOM_MODEL[eng] !== false;
-      const customOpt = fields.model.querySelector('option[value="__custom__"]');
-      if (customOpt) customOpt.hidden = !supportsCustom;
-      if (!supportsCustom && fields.model.value === '__custom__') { fields.customModel.hidden = false; }
+      if(c.engine && !Array.from(fields.engine.options).some(o=>o.value===c.engine)) fields.engine.add(new Option(c.engine, c.engine));
+      fields.engine.options[0].textContent = defaultText(workerDefaults().worker_engine && spawnEngineLabel(workerDefaults().worker_engine));
+      fields.engine.value = saved.engine = c.engine || '';
+      fields.path.value = c.repo_path || '';
+      setModel(c.model); setEffort(c.effort); syncCustomModel();
       fields.drain.checked = !!c.auto_drain; fields.gate.checked = !!c.product_gate;
-      fields.fallback.value = typeof c.fallback_to_default_worker === 'boolean' ? (c.fallback_to_default_worker ? 'on' : 'off') : '';
-      fields.headroom.value = typeof c.headroom_dispatch === 'boolean' ? (c.headroom_dispatch ? 'on' : 'off') : '';
+      Object.keys(policyKeys).forEach(name => {
+        const value = c[policyKeys[name]];
+        fields[name].value = saved[name] = typeof value === 'boolean' ? (value ? 'on' : 'off') : '';
+      });
       fields.repo.value = c.github_repo || ''; fields.assignee.value = c.github_assignee || '';
       fields.queueLabel.value = c.queue_label || '';
       fields.queueLabel.placeholder = 'watchtower:' + (String(fields.queue.value || '').trim().toUpperCase() || 'QUEUE');
-      modal.querySelectorAll('input[name="fq-config-claim-type"]').forEach(box => { box.checked = Array.isArray(c.claim_types) && c.claim_types.includes(box.value); });
+      const types = ['bug', 'feature'].filter(type => Array.isArray(c.claim_types) && c.claim_types.includes(type));
+      fields.claim.value = types.length === 1 ? types[0] : '';
       modal.querySelectorAll('.fq-config-github').forEach(el => { el.hidden = fields.backend.value !== 'github'; });
       syncSegmented();
-      syncDrainToggle();
-      syncGateToggle();
-      renderWorkerChips();
-      syncRunsOn();
-      window.cccChoiceEligibility?.decorate(fields.engine,{kind:'engine',engine:()=>fields.engine.value,context:()=>({name:'queue'})});
+      syncSwitches();
+      window.cccChoiceEligibility?.decorate(fields.engine,{kind:'engine',inline:true,engine:()=>fields.engine.value,context:()=>({name:'queue'})});
       loadRoles(entry ? entry.queue : '');
     };
     // CCC-1235: per-role engine/model (WatchTower WT-14). Loaded per queue
     // from /api/queue/roles; edits are held here and written on Save.
     let rolesState = null;
     const roleEdits = {};
-    const ROLE_SOURCE_LABELS = { queue: 'set on this queue', default: 'default', ticket: 'ticket', 'policy-fallback': 'policy fallback' };
+    const ROLE_JOBS = { planner: ['Planner', 'writes the plan'], plan_reviewer: ['Plan reviewer', 'checks the plan'],
+      verifier: ['Verifier', 'checks the finished work'], assessor: ['Assessor', 'reviews the fix after closing'] };
     async function loadRoles(queueName) {
-      const section = $('.fq-config-roles');
+      const section = $('#fqRoles');
       rolesState = null;
       Object.keys(roleEdits).forEach(k => delete roleEdits[k]);
       if (!section) return;
@@ -38919,45 +38862,46 @@
       const host = $('#fqRoles');
       if (!host || !rolesState) return;
       const engines = rolesState.engines || [];
-      const modelsFor = (eng) => ((engines.find(e => e.engine === eng) || {}).models) || [];
-      host.innerHTML = rolesState.roles.map(row => {
-        const edit = roleEdits[row.role] || { engine: row.override_engine, model: row.override_model };
-        const effective = escapeHtml(row.engine || '?') + (row.model ? ' · ' + escapeHtml(modelLabel(row.engine, row.model)) : '');
-        const src = '<span class="fq-role-source is-' + escapeAttr(row.source) + '">' + escapeHtml(ROLE_SOURCE_LABELS[row.source] || row.source) + '</span>';
-        let pickers = '';
-        if (row.editable) {
-          const modelEngine = edit.engine || rolesState.builder_engine;
-          const choices = modelsFor(modelEngine);
-          pickers = '<div class="fq-role-pickers">'
-            + '<select data-role-engine="' + escapeAttr(row.role) + '" aria-label="' + escapeAttr(row.label + ' engine') + '">'
-            + '<option value="">Default engine</option>'
-            + engines.map(e => '<option value="' + escapeAttr(e.engine) + '"' + (e.engine === edit.engine ? ' selected' : '') + '>' + escapeHtml(spawnEngineLabel(e.engine)) + '</option>').join('')
-            + '</select>'
-            + '<select data-role-model="' + escapeAttr(row.role) + '" aria-label="' + escapeAttr(row.label + ' model') + '">'
-            + '<option value="">Default model</option>'
-            + choices.map(m => '<option value="' + escapeAttr(m) + '"' + (m === edit.model ? ' selected' : '') + '>' + escapeHtml(modelLabel(modelEngine, m) + tierText(modelEngine, m)) + '</option>').join('')
-            + '</select></div>';
-        }
+      const option = (value, label, on) => '<option value="' + escapeAttr(value) + '"' + (on ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+      // The server's defaults were worked out for the saved builder engine.
+      const current = fields.engine.value === saved.engine;
+      const editFor = (row) => roleEdits[row.role] || { engine: row.override_engine || '', model: row.override_model || '' };
+      const engineFor = (row, edit) => edit.engine || (current && !row.override_engine && row.engine) || builderEngine() || rolesState.builder_engine;
+      const rows = rolesState.roles.filter(row => row.editable);
+      host.innerHTML = rows.map(row => {
+        const edit = editFor(row), engine = engineFor(row, edit);
+        const [name, job] = ROLE_JOBS[row.role] || [row.label, ''];
+        const models = ((engines.find(e => e.engine === engine) || {}).models) || [];
+        const inheritedEngine = current && !row.override_engine && row.engine ? spawnEngineLabel(row.engine) : '';
+        const inheritedModel = current && !row.override_model && edit.engine === (row.override_engine || '') && row.model ? modelLabel(row.engine, row.model) : '';
         const err = errors && errors[row.role];
         return '<div class="fq-role-row" data-role="' + escapeAttr(row.role) + '">'
-          + '<div class="fq-role-head"><span class="fq-role-name">' + escapeHtml(row.label) + '</span>'
-          + '<span class="fq-role-effective">' + effective + '</span>' + src + '</div>'
-          + pickers
-          + '<div class="fq-config-help">' + escapeHtml(row.hint || '') + '</div>'
+          + '<div class="fq-role-name">' + escapeHtml(name) + (job ? '<small>' + escapeHtml(job) + '</small>' : '') + '</div>'
+          + '<div class="fq-role-pickers">'
+          + '<select data-role-engine="' + escapeAttr(row.role) + '" aria-label="' + escapeAttr(name + ' engine') + '">'
+          + option('', defaultText(inheritedEngine), !edit.engine)
+          // A stored choice missing from the catalog still shows as itself.
+          + (edit.engine && !engines.some(e => e.engine === edit.engine) ? option(edit.engine, spawnEngineLabel(edit.engine), true) : '')
+          + engines.map(e => option(e.engine, spawnEngineLabel(e.engine), e.engine === edit.engine)).join('') + '</select>'
+          + '<select data-role-model="' + escapeAttr(row.role) + '" aria-label="' + escapeAttr(name + ' model') + '">'
+          + option('', defaultText(inheritedModel), !edit.model)
+          + (edit.model && !models.includes(edit.model) ? option(edit.model, modelLabel(engine, edit.model) + tierText(engine, edit.model), true) : '')
+          + models.map(m => option(m, modelLabel(engine, m) + tierText(engine, m), m === edit.model)).join('') + '</select></div>'
           + (err ? '<div class="fq-role-error" role="alert">' + escapeHtml(err) + '</div>' : '')
           + '</div>';
       }).join('');
+      const repaint = (attribute, role) => { renderRoles(); host.querySelector('select[' + attribute + '="' + role + '"]')?.focus(); };
       host.querySelectorAll('select[data-role-engine]').forEach(sel => sel.addEventListener('change', () => {
         const role = sel.getAttribute('data-role-engine');
         // A model belongs to one engine's catalog: switching engine resets it.
         roleEdits[role] = { engine: sel.value, model: '' };
-        renderRoles();
+        repaint('data-role-engine', role);
       }));
       host.querySelectorAll('select[data-role-model]').forEach(sel => sel.addEventListener('change', () => {
-        const role = sel.getAttribute('data-role-model');
-        const row = rolesState.roles.find(r => r.role === role) || {};
-        const prev = roleEdits[role] || { engine: row.override_engine || '', model: row.override_model || '' };
-        roleEdits[role] = { engine: prev.engine, model: sel.value };
+        const role = sel.getAttribute('data-role-model'), row = rows.find(r => r.role === role), edit = editFor(row);
+        // Picking a model also fixes the engine that model was listed under.
+        roleEdits[role] = { engine: sel.value ? engineFor(row, edit) : edit.engine, model: sel.value };
+        repaint('data-role-model', role);
       }));
     }
     function changedRoles() {
@@ -38969,43 +38913,27 @@
       });
       return changed;
     }
-    // Segmented engine/backend pickers drive the hidden selects (kept so the
-    // payload code below is untouched); the drain switch drives its checkbox.
-    const segBtns = (segId, attr, select) => {
-      const seg = $(segId);
-      if (!seg) return;
-      seg.querySelectorAll('button').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (select.value === (btn.getAttribute('data-' + attr) || '')) return;
-          select.value = btn.getAttribute('data-' + attr) || '';
-          select.dispatchEvent(new Event('change', { bubbles: true }));
-          syncSegmented();
-        });
-      });
-    };
+    // Segmented pickers and switches drive hidden inputs that Save reads.
+    const segBtns = (segId, attr, select) => $(segId).querySelectorAll('button').forEach(btn => btn.addEventListener('click', () => {
+      const value = btn.getAttribute('data-' + attr) || '';
+      if (select.value === value) return;
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      syncSegmented();
+    }));
     function syncSegmented() {
-      const bseg = $('#fqBackendSeg');
-      if (bseg) bseg.querySelectorAll('button').forEach(b => b.classList.toggle('is-active', (b.getAttribute('data-backend') || '') === fields.backend.value));
-    }
-    function syncDrainToggle() {
-      const t = $('#fqDrainToggle');
-      if (t) { t.classList.toggle('is-on', fields.drain.checked); t.setAttribute('aria-checked', fields.drain.checked ? 'true' : 'false'); }
-    }
-    function syncGateToggle() {
-      const t = $('#fqGateToggle');
-      if (t) { t.classList.toggle('is-on', fields.gate.checked); t.setAttribute('aria-checked', fields.gate.checked ? 'true' : 'false'); }
+      [['#fqBackendSeg', 'backend', fields.backend], ['#fqClaimSeg', 'claim', fields.claim]].forEach(([segId, attr, select]) => $(segId).querySelectorAll('button').forEach(btn => {
+        const on = (btn.getAttribute('data-' + attr) || '') === select.value;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }));
     }
     segBtns('#fqBackendSeg', 'backend', fields.backend);
-    const drainToggle = $('#fqDrainToggle');
-    if (drainToggle) drainToggle.addEventListener('click', () => {
-      fields.drain.checked = !fields.drain.checked;
-      syncDrainToggle();
-    });
-    const gateToggle = $('#fqGateToggle');
-    if (gateToggle) gateToggle.addEventListener('click', () => {
-      fields.gate.checked = !fields.gate.checked;
-      syncGateToggle();
-    });
+    segBtns('#fqClaimSeg', 'claim', fields.claim);
+    $('#fqDrainToggle').addEventListener('click', () => { fields.drain.checked = !fields.drain.checked; syncSwitches(); });
+    $('#fqGateToggle').addEventListener('click', () => { fields.gate.checked = !fields.gate.checked; syncSwitches(); });
+    $('#fqFallbackToggle').addEventListener('click', () => flipPolicy('fallback'));
+    $('#fqHeadroomToggle').addEventListener('click', () => flipPolicy('headroom'));
     const onKey = event => {
       if(modal.style.display==='none')return;
       if (event.key === 'Escape' && !event.isComposing) {
@@ -39026,36 +38954,26 @@
     // Handle the top dialog before document-level shortcuts for Settings below it.
     document.addEventListener('keydown', onKey, true);
     apply(findQueue(initialQueue));
-    fields.queue.addEventListener('change', () => { const found = findQueue(fields.queue.value); if (found) apply(found); else { loadRoles(''); const title = $('#fqConfigTitle'); if (title) title.textContent = 'Queue configuration'; } });
+    // The title names an existing queue; only a new one needs a name typed.
+    $('#fqNameSection').hidden = !!findQueue(initialQueue);
+    fields.queue.addEventListener('change', () => { const found = findQueue(fields.queue.value); if (found) apply(found); else { loadRoles(''); $('#fqConfigTitle').textContent = 'New queue'; } });
     fields.backend.addEventListener('change', () => modal.querySelectorAll('.fq-config-github').forEach(el => { el.hidden = fields.backend.value !== 'github'; }));
-    fields.engine.addEventListener('change', () => {
-      setModel('');
-      // Rebuild effort dropdown for the selected engine's ladder
-      const eng = fields.engine.value;
-      const levels = eng ? effortLevelsForEngine(eng) : allEffortLevels();
-      renderEffortOptions(fields.effort, levels, '', 'Follow worker default');
-      // Show/hide custom model based on engine support
-      const supportsCustom = !eng || ENGINE_SUPPORTS_CUSTOM_MODEL[eng] !== false;
-      const customOpt = fields.model.querySelector('option[value="__custom__"]');
-      if (customOpt) customOpt.hidden = !supportsCustom;
-      if (!supportsCustom) { fields.customModel.hidden = true; fields.customModel.value = ''; if (fields.model.value === '__custom__') fields.model.value = ''; }
-      renderWorkerChips();
-      syncWorker();
-    });
+    fields.engine.addEventListener('change', () => { setModel(''); setEffort(''); syncCustomModel(); renderRoles(); });
     fields.model.addEventListener('change', () => {
       const custom = fields.model.value === '__custom__';
+      // Picking a model also fixes the engine that model was listed under.
+      if (fields.model.value && !custom && !fields.engine.value) {
+        const engine = builderEngine(), model = fields.model.value, effort = fields.effort.value;
+        fields.engine.value = engine;
+        if (fields.engine.value === engine) { setModel(model); setEffort(effort); renderRoles(); }
+      }
       fields.customModel.hidden = !custom;
       if (custom) fields.customModel.focus();
-      const details = $('#fqCustomDetails');
-      if (custom && details) details.open = true;
-      syncWorker();
     });
-    fields.customModel.addEventListener('input', syncWorker);
-    fields.effort.addEventListener('change', syncWorker);
     modal.querySelectorAll('[data-fq-config-cancel]').forEach(el => el.addEventListener('click', close));
     modal.querySelector('[data-fq-config-save]').addEventListener('click', async () => {
       const save = modal.querySelector('[data-fq-config-save]');
-      const claim_types = Array.from(modal.querySelectorAll('input[name="fq-config-claim-type"]:checked')).map(box => box.value);
+      const claim_types = fields.claim.value ? [fields.claim.value] : [];
       const model = fields.model.value === '__custom__' ? fields.customModel.value : fields.model.value;
       const payload = { queue: fields.queue.value, workers: fields.workers.value, backend: fields.backend.value, engine: fields.engine.value, repo_path: fields.path.value, model, effort: fields.effort.value, auto_drain: fields.drain.checked, product_gate: fields.gate.checked, claim_types, github_repo: fields.repo.value, github_assignee: fields.assignee.value, queue_label: fields.queueLabel.value, fallback_to_default_worker: fields.fallback.value === '' ? null : fields.fallback.value === 'on', headroom_dispatch: fields.headroom.value === '' ? null : fields.headroom.value === 'on', roles: changedRoles() };
       save.disabled = true;
@@ -39076,11 +38994,12 @@
     });
     requestAnimationFrame(() => {
       // Worker-intent openers (the launch chip, Edit exceptions) land on the
-      // worker section; anything else starts at the queue name.
+      // builder row; anything else starts at the first control.
       if (findQueue(initialQueue) && (openerAttribute === 'data-fq-plan-queue' || openerAttribute === 'data-queue-policy')) {
-        const section = $('#fqWorkerSection');
-        section?.scrollIntoView({ block: 'start' });
-        section?.querySelector('.orch-tier-chip')?.focus();
+        $('#fqWorkerSection').scrollIntoView({ block: 'nearest' });
+        fields.engine.focus();
+      } else if (findQueue(initialQueue)) {
+        $('#fqDrainToggle').focus();
       } else {
         fields.queue.focus();
       }

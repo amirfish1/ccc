@@ -15,8 +15,8 @@
   if (window.CCCModelSliders) return;
 
   const ENGINE_IDS = ['convInputEngineSelect', 'kptToolbarEngineSelect', 'spawnDefaultsEngine', 'spawnDefaultsWorkerEngine', 'onbEngineSelect'];
-  const MODEL_IDS = ['convInputModelSelect', 'spawnDefaultsModel', 'spawnDefaultsWorkerModel', 'fqConfigModel'];
-  const EFFORT_IDS = ['convInputEffortSelect', 'spawnDefaultsEffort', 'spawnDefaultsWorkerEffort', 'fqConfigEffort'];
+  const MODEL_IDS = ['convInputModelSelect', 'spawnDefaultsModel', 'spawnDefaultsWorkerModel'];
+  const EFFORT_IDS = ['convInputEffortSelect', 'spawnDefaultsEffort', 'spawnDefaultsWorkerEffort'];
   const MAX_STOPS = 7;
   const EFFORT_SHORT = { '': 'Auto', minimal: 'Min', low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max', none: 'Off' };
 

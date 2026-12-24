@@ -1,0 +1,1 @@
+Queue settings are easier to read. One row per worker (builder, planner, plan reviewer, verifier, assessor) shows the engine and model it really uses, including older models still saved on the queue. Everything else is a plain switch or choice in one of three groups, with nothing folded away.

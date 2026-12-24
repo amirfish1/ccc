@@ -26466,16 +26466,13 @@ body.has-gc-reader .pwa-install-banner {
 .fq-config-field input, .fq-config-field select { min-width: 0; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); padding: 7px 8px; font: inherit; }
 .fq-config-field input:focus, .fq-config-field select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(88,166,255,0.14); }
 .fq-config-help { color: var(--faint, var(--text-muted)); font-size: 11px; line-height: 1.35; }
-.fq-runs-on { margin-bottom: 10px; }
-.fq-runs-on-line { font-size: 1.1em; font-weight: 600; margin: 2px 0 4px; }
-.fq-runs-on > .fq-config-help { display: block; }
-.fq-custom > summary { cursor: pointer; font-size: 12px; color: var(--text-muted); }
-.fq-custom > summary:hover { color: var(--text); }
-.fq-custom .fq-custom-grid { margin-top: 8px; }
-.fq-custom-chip { border-style: dashed; }
-.fq-config-checks { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; }
-.fq-config-checks label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text); }
-.fq-config-github[hidden] { display: none; }
+.fq-opt-row { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 34px; font-size: 13px; color: var(--text); }
+.fq-opt-row small, .fq-role-name small { display: block; font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
+.fq-opt-row > input:not([type="checkbox"]) { flex: 0 1 380px; min-width: 0; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); padding: 6px 8px; font: inherit; }
+.fq-opt-row > input[type="number"] { flex: 0 0 64px; }
+.fq-opt-row > input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(88,166,255,0.14); }
+.fq-opt-row + .fq-opt-row { margin-top: 2px; }
+.fq-config-github[hidden], .fq-config-section[hidden] { display: none; }
 /* Segmented pickers (engine / backend) — settings-modal visual language. */
 .fq-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; background: var(--surface-2); border-radius: 8px; width: fit-content; }
 .fq-seg button {
@@ -26486,8 +26483,6 @@ body.has-gc-reader .pwa-install-banner {
 }
 .fq-seg button:hover { color: var(--text); }
 .fq-seg button.is-active { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
-.fq-config-checkrow { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
-.fq-config-checkrow-label { font-size: 12.5px; color: var(--text); }
 
 /* Queue-health strip: one glanceable line per project with open tickets,
    above the ticket list. Wraps gracefully at narrow widths. */
@@ -33942,31 +33937,25 @@ body.has-mobile-bottom-nav .jobs-add-actions button { min-height: 40px; padding:
   .fq-plan-pop-chips .orch-tier-chip { height: 30px; font-size: 12.5px; }
 }
 
-/* CCC-1235: queue manager Roles section (planner / plan reviewer / builder / verifier) */
-.fq-roles { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
-.fq-role-row {
-  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
-}
-.fq-role-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; }
-.fq-role-name { font-weight: 600; font-size: 12.5px; color: var(--text); min-width: 96px; }
-.fq-role-effective {
-  font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--text-muted);
-  overflow-wrap: anywhere;
-}
-.fq-role-source {
-  font-size: 10px; padding: 1px 6px; border-radius: 999px;
-  border: 1px solid var(--border); color: var(--text-muted);
-}
-.fq-role-source.is-queue { color: #58a6ff; border-color: rgba(88,166,255,0.45); }
-.fq-role-source.is-policy-fallback { color: #d29922; border-color: rgba(210,153,34,0.5); }
-.fq-role-pickers { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
-.fq-role-pickers select {
-  flex: 1 1 160px; min-width: 0; box-sizing: border-box; border: 1px solid var(--border);
+/* CCC-1235: queue manager, one row per worker (builder, planner, reviewers) */
+.fq-role-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); align-items: center; gap: 4px 12px; padding: 3px 0; }
+.fq-role-name { font-weight: 600; font-size: 13px; color: var(--text); }
+.fq-role-pickers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); gap: 6px; }
+.fq-role-pickers select, .fq-role-pickers input {
+  width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--border);
   border-radius: 6px; background: var(--bg); color: var(--text); padding: 6px 8px; font: inherit; font-size: 12.5px;
 }
-.fq-role-pickers select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(88,166,255,0.14); }
-.fq-role-error { margin-top: 4px; font-size: 11.5px; color: #f85149; overflow-wrap: anywhere; }
+.fq-role-pickers input { grid-column: 2; grid-row: 2; }
+.fq-role-pickers select:focus, .fq-role-pickers input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(88,166,255,0.14); }
+.fq-role-error { grid-column: 1 / -1; font-size: 11.5px; color: #f85149; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .fq-role-row { grid-template-columns: minmax(0, 1fr); }
+  .fq-role-name small { display: inline; margin-left: 6px; }
+  .fq-role-pickers { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+  .fq-role-pickers input, .fq-role-pickers #fqConfigEffort { grid-column: 1 / -1; grid-row: auto; }
+  .fq-opt-row:has(> .fq-seg), .fq-opt-row:has(> input[list]), .fq-opt-row.fq-config-github:not([hidden]) { flex-wrap: wrap; }
+  .fq-opt-row > input:not([type="checkbox"]):not([type="number"]) { flex: 1 1 100%; }
+}
 
 /* WT-27: worker-spawned session badge (Coding list row + breadcrumb header). */
 .ccc-worker-origin {
@@ -36602,7 +36591,6 @@ body.has-settings-modal-open #cccNotifyStack { z-index: 9998; }
   .fq-config-dialog select {
     min-height: 44px;
   }
-  .fq-config-dialog .fq-config-checks label { min-height: 44px; }
   .fq-config-dialog .settings-toggle,
   button.settings-toggle[data-ff-toggle] {
     display: inline-flex;

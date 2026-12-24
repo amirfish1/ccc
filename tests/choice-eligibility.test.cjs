@@ -101,14 +101,12 @@ test('phone keyboard cached setup handoff returns to staged policy without probe
  const backHit=await page.$eval('#choiceEligibilityReturn',n=>{const r=n.getBoundingClientRect();return r.height>=44&&n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});assert(backHit);await page.screenshot({path:path.join(scratch,'setup-phone.png'),fullPage:true});await page.keyboard.press('Escape');assert.equal(await page.$eval('#spawnDefaultsModel',n=>n.value),'custom-stored');assert.equal(await page.evaluate(()=>document.activeElement.textContent),'Engine setup · keep draft');
  await page.screenshot({path:path.join(scratch,'policy-phone.png'),fullPage:true});
 });
-test('queue editor preserves an unsupported custom identifier and keeps native disclosures',async t=>{
- const page=await open(t,390);await page.click('#queue');await page.waitForSelector('.fq-config-composer');await page.waitForFunction(()=>(()=>{const m=document.querySelector('.fq-config-composer');return !!(m&&m.querySelector('#fqRunsOn')&&m.querySelector('#fqRunsOn').textContent);})());
+test('queue editor preserves an unsupported custom identifier and shows it inline',async t=>{
+ const page=await open(t,390);await page.click('#queue');await page.waitForSelector('.fq-config-composer');await page.waitForFunction(()=>(()=>{const m=document.querySelector('.fq-config-composer');return !!m&&m.querySelector('#fqConfigEffort').options.length>1;})());
  assert.equal(await page.$eval('#fqConfigCustomModel',n=>n.value),'custom-queue');assert.equal(await page.$eval('#fqConfigCustomModel',n=>n.hidden),false);
  assert.equal(await page.$eval('#fqConfigModel',n=>n.disabled),false);
- // The merged editor is the full form: a stored custom id opens Custom with the
- // same eligibility evidence Settings shows.
- assert.equal(await page.$eval('#fqCustomDetails',n=>n.open),true);
- assert.equal(await page.$$eval('.fq-config-composer details.choice-eligibility',ns=>ns.some(n=>n.getClientRects().length)),true);
+ // The queue dialog shows its controls plainly: nothing folded beside them.
+ assert.equal(await page.$$eval('.fq-config-composer details',ns=>ns.length),0);
  await page.screenshot({path:path.join(scratch,'queue-phone.png'),fullPage:true});await page.keyboard.press('Escape');assert.equal(await page.$('.fq-config-composer'),null);
 });
 test('current incompatible catalog value stays selected and disabled; no automatic substitution',async t=>{
@@ -134,8 +132,8 @@ test('native installation cache retains booleans and excludes null instead of in
  assert.deepEqual(JSON.parse(JSON.stringify(await cache.window.run())),{codex:true,kimi:false});
 });
 test('queue-local engine pick shares catalog exclusions; policy-blocked defers to save confirmation',async t=>{
- const page=await open(t);await page.click('#queue');await page.waitForFunction(()=>(()=>{const m=document.querySelector('.fq-config-composer');return !!(m&&m.querySelector('#fqRunsOn')&&m.querySelector('#fqRunsOn').textContent);})());await page.evaluate(()=>{const s=document.querySelector('#fqConfigEngine');s.value='claude';s.dispatchEvent(new Event('change',{bubbles:true}));});
- const rows=await page.$eval('#fqConfigModel',n=>Object.fromEntries([...n.options].map(o=>[o.value,{disabled:o.disabled,text:o.textContent}])));assert.equal(rows.blocked.disabled,false);assert.equal(rows.retired.disabled,true);assert.match(rows.retired.text,/Removed from catalog/);assert.equal(rows.sonnet.disabled,false);assert.equal(await page.$eval('#fqConfigModel',n=>n.value),'');assert.match(await page.$eval('#fqRunsOn',n=>n.textContent),/claude/);await page.screenshot({path:path.join(scratch,'queue-desktop.png'),fullPage:true});
+ const page=await open(t);await page.click('#queue');await page.waitForFunction(()=>(()=>{const m=document.querySelector('.fq-config-composer');return !!m&&m.querySelector('#fqConfigEffort').options.length>1;})());await page.evaluate(()=>{const s=document.querySelector('#fqConfigEngine');s.value='claude';s.dispatchEvent(new Event('change',{bubbles:true}));});
+ const rows=await page.$eval('#fqConfigModel',n=>Object.fromEntries([...n.options].map(o=>[o.value,{disabled:o.disabled,text:o.textContent}])));assert.equal(rows.blocked.disabled,false);assert.equal(rows.retired,undefined,'a model that cannot run is not offered');assert.equal(rows.sonnet.disabled,false);assert.equal(await page.$eval('#fqConfigModel',n=>n.value),'');assert.equal(await page.$eval('#fqConfigEngine',n=>n.value),'claude');await page.screenshot({path:path.join(scratch,'queue-desktop.png'),fullPage:true});
 });
 
 test('cached unknown-engine identity and warnings survive unrelated native renders',async t=>{

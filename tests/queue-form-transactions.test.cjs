@@ -37,3 +37,11 @@ for(const width of [1440,390])test('feature warning remains saved, no retry, sep
 test('consumer display failure after publication stays saved and never retries',async t=>{const {page,posts}=await open(t,390);await edit(page);await page.evaluate(()=>window.__renderFail=true);await page.focus('[data-fq-config-save]');await page.keyboard.press('Enter');await page.waitForFunction(()=>document.body.innerText.includes('visible queue list could not refresh'));assert.equal(JSON.parse(fs.readFileSync(file)).MANUAL.planner_model,'default');assert.doesNotMatch(await page.evaluate(()=>document.body.innerText),/Could not save queue/);assert.equal(posts.filter(p=>p.route==='/api/queue/config').length,1);});
 
 test('phone transaction controls retain usable touch targets',async t=>{const {page}=await open(t,390);await edit(page);const small=await page.$$eval('.fq-config-dialog button,.fq-config-dialog select,.fq-config-dialog input:not([type="checkbox"]):not([type="radio"])',ns=>ns.filter(n=>n.getClientRects().length).filter(n=>n.getBoundingClientRect().height<44||n.getBoundingClientRect().width<44).map(n=>n.id||n.outerHTML));assert.deepEqual(small,[]);await page.keyboard.press('Escape');assert.equal(await page.$eval('[data-ff-toggle]',n=>{const r=n.getBoundingClientRect();return r.width>=44&&r.height>=44;}),true);});
+test('a role model missing from the catalog shows as itself and an untouched Save keeps it',async t=>{
+ const {page,posts}=await open(t);const conf=JSON.parse(fs.readFileSync(file));conf.MANUAL.planner_engine='codex';conf.MANUAL.planner_model='retired-model';fs.writeFileSync(file,JSON.stringify(conf));
+ await page.focus('#opener');await page.keyboard.press('Enter');await page.waitForSelector('[data-role-model="planner"]');
+ assert.equal(await page.$eval('[data-role-model="planner"]',n=>n.value),'retired-model');
+ assert.match(await page.$eval('[data-role-model="planner"]',n=>n.selectedOptions[0].textContent),/retired.model/i);
+ await page.click('[data-fq-config-save]');await page.waitForFunction(()=>!document.querySelector('.fq-config-composer'));
+ assert.deepEqual(posts.at(-1).body.roles,{});assert.equal(JSON.parse(fs.readFileSync(file)).MANUAL.planner_model,'retired-model');
+});

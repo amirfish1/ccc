@@ -18,13 +18,15 @@ ROLE_LABELS = {
     "plan_reviewer": "Plan reviewer",
     "builder": "Builder",
     "verifier": "Verifier",
+    "assessor": "Assessor",
 }
 
 ROLE_HINTS = {
     "planner": "Writes the plan. Default: the builder's engine at its strongest model.",
     "plan_reviewer": "Reviews the plan. A different model family is recommended.",
-    "builder": "Implements the ticket. Set with Engine and Model above.",
+    "builder": "Does the ticket. Follows the queue's own engine and model.",
     "verifier": "Checks the finished work. A different family than the builder is recommended.",
+    "assessor": "Reviews the fix after the ticket closes. A different family than the builder is recommended.",
 }
 
 

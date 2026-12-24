@@ -3366,9 +3366,27 @@ def _queue_config_options():
             models_by_engine.setdefault(engine, {})[model] = model
             model_labels.setdefault(model, model)
     repo_paths.add(str(Path.cwd()))
+    # Read as saved: the normalized defaults drop the headroom key.
+    try:
+        machine = json.loads(SPAWN_DEFAULTS_FILE.read_text())
+    except (OSError, ValueError):
+        machine = {}
+    machine = machine if isinstance(machine, dict) else {}
+    fallback = machine.get("worker_fallback")
     return {
         "ok": True,
         "defaults": dict(_QUEUE_CONFIG_DEFAULTS),
+        # What a queue without its own on/off choice follows, so the dialog's
+        # switches can show the behaviour that really applies.
+        "machine_defaults": {
+            "fallback_to_default_worker":
+                isinstance(fallback, dict) and fallback.get("enabled") is True,
+            "headroom_dispatch": machine.get("worker_headroom_dispatch") is True,
+            "worker_engine": str(machine.get("worker_engine") or ""),
+            "worker_model": str(machine.get("worker_model") or ""),
+            "worker_reasoning_effort":
+                str(machine.get("worker_reasoning_effort") or ""),
+        },
         "queues": sorted(queues, key=lambda row: row["queue"]),
         "repo_paths": sorted(repo_paths),
         "github_repos": sorted(github_repos),

@@ -3,7 +3,10 @@ queue list the dashboard renders — wt status hides them; CCC reads
 queue-config.json directly and used to leak them (the picker dropdowns kept
 offering retired queues)."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import server
@@ -45,6 +48,22 @@ class ConfigOptionsTest(unittest.TestCase):
             payload = server._queue_config_options()
         names = {q["queue"] for q in payload["queues"]}
         self.assertEqual(names, {"CCC"})
+
+    def test_config_options_report_what_unset_switches_follow(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "spawn-defaults.json"
+            with mock.patch.object(server, "SPAWN_DEFAULTS_FILE", path), \
+                    mock.patch.object(server, "_wt_read_config", return_value=CFG):
+                missing = server._queue_config_options()["machine_defaults"]
+                self.assertFalse(path.exists(), "reading options must not write defaults")
+                path.write_text(json.dumps({
+                    "worker_engine": "claude", "worker_model": "opus-5-6",
+                    "worker_fallback": {"enabled": True, "models": []},
+                    "worker_headroom_dispatch": True}))
+                got = server._queue_config_options()["machine_defaults"]
+        self.assertFalse(missing["fallback_to_default_worker"] or missing["headroom_dispatch"])
+        self.assertTrue(got["fallback_to_default_worker"] and got["headroom_dispatch"])
+        self.assertEqual((got["worker_engine"], got["worker_model"]), ("claude", "opus-5-6"))
 
 
 class SessionLinkTest(unittest.TestCase):
