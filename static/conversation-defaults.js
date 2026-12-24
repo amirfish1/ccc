@@ -3721,6 +3721,10 @@
     [/(?:^|[\s;&|(`"'])((?:[^\s"'`]*tokeneconomizer[^\s"'`]*\/)?te)["']?\s+(?:(?:--host|--cwd)\s+(?:"[^"]*"|'[^']*'|[^\s;|)]+)\s+)*(status|microskills|facts|toolprune|untool|config|fold|judge|doctor|repos|repomap|probe)\b/gi,
       (m) => 'TokenEconomizer ' + m[2].toLowerCase()],
     [/(?:^|[\s;&|(`"'])((?:[^\s"'`]*\/)?wt)["']?\s+([a-z][\w-]*)/g, (m) => (0, sharedState._ccWtCommandLabel)(m)],
+    // "desk" is an ordinary word, so only a known subcommand in command
+    // position (optionally after VAR=x or `timeout N`) counts.
+    [/(?:^|[\n;|&(`]|\b(?:then|do|else)\s)[ \t]*(?:\w+=[^\s;|&]*[ \t]+)*(?:timeout[ \t]+(?:-\S+[ \t]+)*\d\w*[ \t]+)?((?:[^\s"'`;|&(]*\/)?desk)[ \t]+(check|log|ask|list|show|reverse|digest|rule|feedback|review-block|sync-waits)(?![\w-])/g,
+      (m) => (0, sharedState._ccWtCommandLabel)(m, 'desk')],
     [/(?:^|[\s;&|(`])ccc\s+([a-z][\w-]*)/g, (m) => 'ccc ' + m[1]],
     [/(?:localhost|127\.0\.0\.1|\$\{?CCC[A-Z_]*\}?)(?::809[01])?(\/api\/[\w\-./]*)/g,
       (m) => 'CCC API ' + m[1].replace(/\/[0-9a-f]{8}-[0-9a-f-]{27}/gi, '/<id>').replace(/\/$/, '')],

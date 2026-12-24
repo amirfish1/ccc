@@ -97,7 +97,7 @@
     return null;
   }
 
-  function _ccWtCommandLabel(match) {
+  function _ccWtCommandLabel(match, name = 'wt') {
     // Read shell words only to this command's boundary. Quoted prose may
     // mention other tickets; only whole arguments can identify the target.
     const args = match.input.slice(match.index + match[0].length);
@@ -116,7 +116,7 @@
     }
     const refs = [];
     let queue = '';
-    const proseFlag = /^--(?:note|summary|progress|reason|title|question|text|recommend|undo|caveat|follow-up|unresolved|accept|detail)$/;
+    const proseFlag = /^--(?:note|summary|progress|reason|title|question|text|recommend|undo|why|chose|caveat|follow-up|unresolved|accept|detail)$/;
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
       if (proseFlag.test(token.split('=')[0])) { if (!token.includes('=')) i++; continue; }
@@ -126,7 +126,7 @@
       if (ref && !refs.includes(ref[1])) refs.push(ref[1]);
     }
     const context = refs.length ? refs.join(', ') : (/^[\w.-]+$/.test(queue) ? queue : '');
-    return 'wt ' + match[2] + (context ? ' · ' + context : '');
+    return name + ' ' + match[2] + (context ? ' · ' + context : '');
   }
 
   function _ccOrchScan(text, seen) {

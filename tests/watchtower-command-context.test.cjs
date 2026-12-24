@@ -29,6 +29,24 @@ test('WatchTower commands retain distinct ticket targets and queue context', () 
   assert.deepEqual(labels('wt find APP-12; wt find APP-13; wt find APP-12'), ['wt find · APP-12', 'wt find · APP-13']);
 });
 
+test('decision desk commands get a label; the word desk in prose does not', () => {
+  assert.deepEqual(labels('desk check "Should APP-99 ship?" | head -30'), ['desk check']);
+  assert.deepEqual(labels('cd /tmp; timeout 40 desk check "x" 2>&1'), ['desk check']);
+  assert.deepEqual(labels('ls && /opt/bin/desk ask --slug color --question "q" --why "w" --ticket APP-12'), ['desk ask · APP-12']);
+  assert.deepEqual(labels('desk log --question "q" --chose APP-98 --why APP-99 --undo "u" --ref APP-12'), ['desk log · APP-12']);
+  assert.deepEqual(labels('OUT=$(DECISION_DESK_DIR=/tmp/d desk list --json)'), ['desk list']);
+  assert.deepEqual(labels('git commit -m "the desk check runs first"; echo help desk log; desk checks; cat desk/list'), []);
+});
+
+test('decision desk labels lead, so a long run cannot hide them in the +N chip', () => {
+  const source = fs.readFileSync(require.resolve('../static/conversation-content.js'), 'utf8');
+  const start = source.indexOf('  function _ccOrchLabels(units) {');
+  const labelsOf = vm.runInNewContext('(' + source.slice(start, source.indexOf('\n  }\n', start) + 4).trim() + ')');
+  const call = orch => ({ el: { matches: () => true, dataset: { ccOrch: orch } } });
+  const units = ['wt show · APP-1', 'wt show · APP-2', 'ccc recall', 'wt ls · APP', 'desk check'].map(call);
+  assert.equal(labelsOf(units)[0], 'desk check');
+});
+
 test('filing and claim results identify their ticket without guessing on empty or ambiguous results', () => {
   assert.deepEqual(resultLabels('wt add -q APP --title "Repair the panel"', 'FILED: APP-42\nDispatching worker'), ['wt add · APP-42']);
   assert.deepEqual(resultLabels('wt claim -q APP --json', '{"ref":"APP-42","note":"See OTHER-1"}'), ['wt claim · APP-42']);

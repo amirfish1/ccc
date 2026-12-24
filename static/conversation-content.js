@@ -2420,7 +2420,10 @@
         (tc.dataset.ccOrch || '').split('|').filter(Boolean).forEach(l => seen.add(l));
       }
     }
-    return Array.from(seen);
+    // Headers show four chips, then "+N": a decision must not hide in the count.
+    const isDesk = l => l.startsWith('desk ');
+    const labels = Array.from(seen);
+    return [...labels.filter(isDesk), ...labels.filter(l => !isDesk(l))];
   }
 
   const DEBUG_MODE_STORAGE_KEY = 'ccc-debug-mode';

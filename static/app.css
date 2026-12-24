@@ -2590,6 +2590,12 @@
     font-weight: 400; color: var(--text-muted);
   }
   body.conv-compact .conversations-view .activity-run-orchestration .cc-orch-chip::before { content: "·  " attr(data-cc-orch); }
+  /* Decision desk use keeps the filled purple pill where wt / ccc go quiet. */
+  body.conv-compact .conversations-view .activity-run-orchestration .cc-orch-chip[data-cc-orch^="desk "] {
+    background: rgba(163,113,247,0.16); border: 1px solid rgba(163,113,247,0.45); border-radius: 9px;
+    padding: 0 7px; font-weight: 600; color: var(--orch-chip-text); text-decoration: none;
+  }
+  body.conv-compact .conversations-view .activity-run-orchestration .cc-orch-chip[data-cc-orch^="desk "]::before { content: attr(data-cc-orch); }
   body.conv-compact .activity-run-orchestration .cc-orch-link { text-decoration: underline dotted; text-underline-offset: 3px; }
   body.conv-compact .activity-run-orchestration:not(:empty) { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   body.conv-compact .activity-run-preview { height: 1.5em; -webkit-line-clamp: 1; }
