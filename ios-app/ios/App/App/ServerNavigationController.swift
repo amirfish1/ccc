@@ -74,7 +74,9 @@ final class ServerBridgeViewController: CAPBridgeViewController {
         title = "CCC"
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             title: "Retry", style: .plain, target: self, action: #selector(retry))
-        webView?.scrollView.keyboardDismissMode = .interactive
+        // The page decides when the keyboard closes. Letting a scroll pull it
+        // down would end a dictation keyboard's recording.
+        webView?.scrollView.keyboardDismissMode = .none
     }
 
     @objc private func retry() {
