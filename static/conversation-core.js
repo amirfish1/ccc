@@ -19818,42 +19818,42 @@
     return Math.max(...qLower.split(/\s+/).filter(Boolean).map(w => _searchWordRank(name, w)));
   }
 
+  // The final renderers call this again after the UUID pass; it must keep the
+  // same order as the bands, or old titles climb back over recent sessions.
   function _prioritizeNameMatches(rows, qLower) {
-    if (!qLower || !Array.isArray(rows) || rows.length < 2) return rows;
-    const word = [];
-    const prefix = [];
-    const rest = [];
-    for (const c of rows) {
-      const rank = _conversationNameMatchRank(c, qLower);
-      if (rank === 0) word.push(c);
-      else if (rank === 1) prefix.push(c);
-      else rest.push(c);
-    }
-    return word.length || prefix.length ? word.concat(prefix, rest) : rows;
+    return _prioritizeSearchResultBands(rows, qLower);
   }
 
   function _isRecallHistoryMatch(c) {
     return !!(c && c._historyMatch && c._historySource === 'recall');
   }
 
-  // Titles holding the query as a word, then recent recall hits, then titles
-  // that only contain it inside another word, then everything else.
+  // Search order: an exact title, then real matches from the last two days
+  // (title word, title word start, recall text hit), then older titles, then
+  // titles that only contain the query inside another word, then the rest.
+  // Inside a band newer days come first; rows from one day keep the incoming
+  // order, so live sessions do not trade places on every refresh.
   function _prioritizeSearchResultBands(rows, qLower) {
     if (!qLower || !Array.isArray(rows) || rows.length < 2) return rows;
-    const word = [];
-    const prefix = [];
-    const recall = [];
-    const inside = [];
-    const rest = [];
-    for (const c of rows) {
-      const rank = _conversationNameMatchRank(c, qLower);
-      if (rank === 0) word.push(c);
-      else if (rank === 1) prefix.push(c);
-      else if (_isRecallHistoryMatch(c)) recall.push(c);
-      else if (rank === 2) inside.push(c);
-      else rest.push(c);
-    }
-    return word.concat(prefix, recall, inside, rest);
+    const now = Date.now() / 1000;
+    const today = new Date().setHours(0, 0, 0, 0) / 1000;
+    const ranked = rows.map((row, idx) => {
+      const ts = _historyTsSeconds(row && (row.last_interacted || row.modified || row.mtime));
+      const recent = ts >= now - 2 * 86400;
+      const rank = _conversationNameMatchRank(row, qLower);
+      const name = String((row && (row.display_name || row.ai_title)) || '').trim().toLowerCase();
+      let band = 7;
+      if (name === qLower) band = 0;
+      else if (rank < 2) band = (recent ? 1 : 4) + rank;
+      else if (_isRecallHistoryMatch(row)) band = 3;
+      else if (rank === 2) band = 6;
+      const daysAgo = sharedState.convAlphaSort ? 0
+        : ts ? Math.max(0, Math.ceil((today - ts) / 86400)) : Infinity;
+      return { row, idx, band, daysAgo };
+    });
+    ranked.sort((x, y) => x.band - y.band
+      || (x.daysAgo === y.daysAgo ? 0 : x.daysAgo - y.daysAgo) || x.idx - y.idx);
+    return ranked.map(item => item.row);
   }
 
   function rowMatchesEffortQuery(row, q) {

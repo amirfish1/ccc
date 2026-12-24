@@ -46,8 +46,7 @@ class TestSearchUiStatic(unittest.TestCase):
             app_js,
         )
         self.assertIn("function _prioritizeSearchResultBands(rows, qLower) {", app_js)
-        self.assertIn("else if (_isRecallHistoryMatch(c)) recall.push(c);", app_js)
-        self.assertIn("return word.concat(prefix, recall, inside, rest);", app_js)
+        self.assertIn("else if (_isRecallHistoryMatch(row)) band = 3;", app_js)
         self.assertIn(
             "return _prioritizeSessionIdMatches(_prioritizeSearchResultBands(combined, qLower), qLower);",
             app_js,
