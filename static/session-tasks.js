@@ -1,7 +1,8 @@
 // Session task strip (CCC-924).
 //
 // An agent records the asks of a multi-part message with `ccc tasks add` and
-// ticks them off with `ccc tasks done`. This draws that list as one collapsed
+// ticks them off with `ccc tasks done`; `ccc tasks start` marks the ones being
+// worked on now (CCC-1038). This draws that list as one collapsed
 // line above the composer; a tap opens it. While the transcript shows its
 // "Waiting on" block, the line sits in that block's head instead, so the two
 // read as one panel (CCC-955). It appears only while the session has a list,
@@ -50,7 +51,10 @@
 
   function summaryHtml(view) {
     const head = '<b>Tasks ' + view.done + ' of ' + view.total + '</b>';
-    const tail = view.next ? ' · next: ' + esc(view.next) : ' · all done';
+    const doing = view.doing || [];
+    const tail = doing.length
+      ? ' · now: ' + esc(doing[0]) + (doing.length > 1 ? ' +' + (doing.length - 1) : '')
+      : view.next ? ' · next: ' + esc(view.next) : ' · all done';
     return head + '<span class="session-tasks-next">' + tail + '</span>';
   }
 
@@ -64,8 +68,8 @@
       shown = tasks.filter(t => !t.done || keep.has(t));
       hiddenDone = tasks.length - shown.length;
     }
-    return shown.map(t => '<li class="' + (t.done ? 'is-done' : '') + '">'
-      + '<span class="session-tasks-mark" aria-hidden="true">' + (t.done ? '✓' : '○') + '</span>'
+    return shown.map(t => '<li class="' + (t.done ? 'is-done' : t.doing ? 'is-doing" aria-current="step' : '') + '">'
+      + '<span class="session-tasks-mark" aria-hidden="true">' + (t.done ? '✓' : t.doing ? '●' : '○') + '</span>'
       + '<span class="session-tasks-num">' + esc(t.id) + '</span> ' + esc(t.text) + '</li>').join('')
       + (hiddenDone ? '<li class="session-tasks-more">' + hiddenDone + ' more done</li>' : '');
   }
@@ -102,7 +106,7 @@
     const summary = summaryHtml(view);
     const sum = strip.querySelector('summary');
     if (sum.innerHTML !== summary) sum.innerHTML = summary;
-    sum.title = view.next ? 'Next: ' + view.next : 'Every task is done';
+    sum.title = (view.doing || []).length ? 'Working on: ' + view.doing.join(', ') : view.next ? 'Next: ' + view.next : 'Every task is done';
     const items = itemsHtml(view);
     const ol = strip.querySelector('ol');
     if (ol.innerHTML !== items) ol.innerHTML = items;

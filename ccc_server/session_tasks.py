@@ -1,7 +1,8 @@
 """Per-session task checklist written by the agent (CCC-924).
 
 When one message carries several asks, the agent records them with
-``ccc tasks add`` and ticks them off with ``ccc tasks done``. The transcript
+``ccc tasks add``, marks what it is working on with ``ccc tasks start``
+(CCC-1038) and ticks them off with ``ccc tasks done``. The transcript
 view shows the list as a collapsed one-line strip above the composer, only
 while a list exists. The UI never edits it: the agent owns the list.
 
@@ -85,12 +86,14 @@ def _view(payload):
     tasks = list(payload.get("tasks") or [])
     done = sum(1 for t in tasks if t.get("done"))
     nxt = next((t for t in tasks if not t.get("done")), None)
+    doing = [t["text"] for t in tasks if t.get("doing") and not t.get("done")]
     return {
         "session_id": payload.get("session_id"),
         "tasks": tasks,
         "total": len(tasks),
         "done": done,
         "next": nxt["text"] if nxt else None,
+        "doing": doing,
         "updated_at": payload.get("updated_at"),
         "retired": _is_retired(payload),
     }
@@ -183,7 +186,7 @@ def apply(sid, action, texts=None, ids=None):
             for text in items:
                 tasks.append({"id": next_id, "text": text, "done": False, "added_at": now})
                 next_id += 1
-        elif action in ("done", "undo", "remove"):
+        elif action in ("start", "done", "undo", "remove"):
             wanted = _numbers(ids)
             known = {int(t.get("id") or 0) for t in tasks}
             missing = [n for n in wanted if n not in known]
@@ -191,10 +194,19 @@ def apply(sid, action, texts=None, ids=None):
                 raise ValueError("no task numbered " + ", ".join(map(str, missing)))
             if action == "remove":
                 tasks = [t for t in tasks if int(t.get("id") or 0) not in wanted]
+            elif action == "start":
+                # What is being worked on now: exactly the numbers given.
+                for t in tasks:
+                    if int(t.get("id") or 0) in wanted:
+                        t["doing"], t["done"] = True, False
+                        t.pop("done_at", None)
+                    else:
+                        t.pop("doing", None)
             else:
                 for t in tasks:
                     if int(t.get("id") or 0) in wanted:
                         t["done"] = action == "done"
+                        t.pop("doing", None)
                         if action == "done":
                             t["done_at"] = now
                         else:
@@ -202,7 +214,7 @@ def apply(sid, action, texts=None, ids=None):
         elif action == "clear":
             tasks = []
         else:
-            raise ValueError("action must be add, done, undo, remove or clear")
+            raise ValueError("action must be add, start, done, undo, remove or clear")
         payload = {"session_id": sid, "tasks": tasks, "updated_at": now}
         _write(sid, payload)
     return _view(payload)

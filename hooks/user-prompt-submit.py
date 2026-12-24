@@ -84,9 +84,10 @@ def _woken_by_automation(prompt):
 
 
 TASKS_CONTEXT = """CCC task list: when one message gives you 3 or more separate asks, record
-them with `ccc tasks add "ask one" "ask two" ...` (one argument per ask) and run
-`ccc tasks done N` as each one is finished. CCC shows the list above this
-session's composer."""
+them with `ccc tasks add "ask one" "ask two" ...` (one argument per ask), run
+`ccc tasks start N` when you begin one (several numbers if you do them together)
+and `ccc tasks done N` as soon as each one is finished. CCC shows the list above
+this session's composer."""
 
 
 def _open_task_count(sid):
@@ -136,7 +137,7 @@ def main():
         "hookEventName": "UserPromptSubmit",
         "additionalContext": context + (
             "\nThis session's list has %d open task(s): keep it current "
-            "(`ccc tasks list`, `ccc tasks done N`)." % open_tasks if open_tasks else ""),
+            "(`ccc tasks list`, `ccc tasks start N`, `ccc tasks done N`)." % open_tasks if open_tasks else ""),
     }}))
 
 

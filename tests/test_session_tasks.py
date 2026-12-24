@@ -59,6 +59,55 @@ def test_add_done_undo_remove_clear_round_trip(tasks_dir):
     assert not (tasks_dir / "s1.json").exists()
 
 
+def test_start_marks_exactly_what_is_being_worked_on(tasks_dir):
+    st.apply("s1", "add", texts=["one", "two", "three"])
+    assert st.get("s1")["doing"] == []
+    assert st.apply("s1", "start", ids=[1, 2])["doing"] == ["one", "two"]
+    view = st.apply("s1", "done", ids=[1])
+    assert view["doing"] == ["two"] and view["done"] == 1
+    assert st.apply("s1", "start", ids=[3])["doing"] == ["three"]  # replaces the previous one
+    view = st.apply("s1", "start", ids=[1])                        # reopens a finished one
+    assert view["done"] == 0 and "done_at" not in view["tasks"][0]
+
+
+def test_tool_hook_reminds_about_a_stale_list_then_goes_quiet(tmp_path):
+    cc = tmp_path / ".claude" / "command-center"
+    (cc / "session-tasks").mkdir(parents=True)
+    f = cc / "session-tasks" / "s1.json"
+
+    def save(tasks, age_min):
+        f.write_text(json.dumps({"tasks": tasks}))
+        os.utime(f, (time.time() - age_min * 60,) * 2)
+
+    def run(**extra):
+        out = subprocess.run(
+            [sys.executable, str(ROOT / "hooks" / "post-tool-use.py")], capture_output=True, text=True, timeout=10,
+            input=json.dumps(dict({"session_id": "s1", "tool_name": "Read", "tool_input": {}}, **extra)),
+            env=dict(os.environ, HOME=str(tmp_path)))
+        assert out.returncode == 0
+        return json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"] if out.stdout else ""
+
+    one, two = {"id": 1, "text": "a", "done": False}, {"id": 2, "text": "b", "done": False}
+    assert run() == ""                                    # no list
+    save([one, two], 1)
+    assert run() == ""                                    # just changed
+    save([dict(one, doing=True), two], 5)
+    assert run() == ""                                    # in progress and recent
+    save([dict(one, done=True), dict(two, done=True)], 60)
+    assert run() == ""                                    # finished
+    save([one, two], 5)
+    assert run(agent_id="sub") == ""                      # a subagent does not own the list
+    text = run()
+    assert "2 of 2 open, none marked in progress" in text and "ccc tasks start N" in text
+    assert run() == ""                                    # not again straight away
+    marker = cc / "live-state" / "s1_tasks_nudge.json"
+    seen = json.loads(marker.read_text())
+    marker.write_text(json.dumps(dict(seen, at=0, count=3)))
+    assert run() == ""                                    # ignored three times: quiet
+    save([dict(one, doing=True), two], 11)
+    assert "in progress: 1, unchanged for 11 minutes" in run()  # the list moved, so it may ask again
+
+
 def test_finished_list_retires_at_the_owners_next_message(tasks_dir):
     st.apply("s1", "add", texts=["one", "two"])
     later = time.time() + 60

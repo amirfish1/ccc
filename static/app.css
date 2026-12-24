@@ -33695,6 +33695,8 @@ body.mobile-ask-open .mobile-bottom-nav { z-index: 950; }
 }
 .session-tasks > ol > li { display: flex; gap: 6px; align-items: baseline; }
 .session-tasks > ol > li.is-done { color: var(--text-muted); }
+.session-tasks > ol > li.is-doing { font-weight: 600; }
+.session-tasks > ol > li.is-doing > .session-tasks-mark { color: var(--accent); }
 .session-tasks-mark { flex: none; width: 1em; text-align: center; }
 .session-tasks-mark + .session-tasks-num { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .session-tasks > ol > li.session-tasks-more { color: var(--text-muted); padding-left: 1.6em; }

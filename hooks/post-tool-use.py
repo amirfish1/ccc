@@ -169,6 +169,51 @@ def ask_user_question_payload(tool_input):
     }
 
 
+# A long turn gets no new prompt, so the reminder to keep the task list current
+# never arrives and the strip sits at "0 of 6" while work gets done (CCC-1038).
+TASKS_DIR = os.path.expanduser("~/.claude/command-center/session-tasks")
+TASKS_IDLE_S = 3 * 60        # nothing marked in progress
+TASKS_STALE_S = 10 * 60      # something is, but the list has not moved
+TASKS_NUDGE_GAP_S = 10 * 60
+TASKS_NUDGES_PER_CHANGE = 3  # then stay quiet until the list changes
+
+
+def stale_tasks_nudge(session_id, now=None):
+    """One line for the agent when its open task list looks stale, else ""."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+        return ""
+    now = time.time() if now is None else now
+    path = os.path.join(TASKS_DIR, session_id + ".json")
+    try:
+        changed = os.stat(path).st_mtime
+        if now - changed < TASKS_IDLE_S:
+            return ""
+        marker = os.path.join(LIVE_STATE_DIR, session_id + "_tasks_nudge.json")
+        try:
+            with open(marker, encoding="utf-8") as f:
+                last = json.load(f)
+        except (OSError, ValueError):
+            last = {}
+        count = last.get("count", 0) if last.get("changed") == changed else 0
+        if count >= TASKS_NUDGES_PER_CHANGE or now - last.get("at", 0) < TASKS_NUDGE_GAP_S:
+            return ""
+        with open(path, encoding="utf-8") as f:
+            tasks = json.load(f).get("tasks") or []
+        left = [t for t in tasks if not t.get("done")]
+        doing = [t for t in left if t.get("doing")]
+        if not left or (doing and now - changed < TASKS_STALE_S):
+            return ""
+        with open(marker, "w", encoding="utf-8") as f:
+            json.dump({"changed": changed, "at": now, "count": count + 1}, f)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return ""
+    state = ("in progress: " + ", ".join(str(t.get("id")) for t in doing)) if doing else "none marked in progress"
+    return ("CCC task list: %d of %d open, %s, unchanged for %d minutes. The user watches this list. "
+            "If it is out of date, run `ccc tasks done N` for what is finished and `ccc tasks start N` "
+            "for what you are on now; `ccc tasks remove N` drops one that no longer applies."
+            % (len(left), len(tasks), state, (now - changed) // 60))
+
+
 def main():
     try:
         raw = sys.stdin.read()
@@ -270,6 +315,12 @@ def main():
         with open(tmp_path, "w") as f:
             json.dump(state, f)
         os.replace(tmp_path, state_path)
+
+        # A subagent's calls carry the parent's session id; the list is not its.
+        nudge = "" if data.get("agent_id") else stale_tasks_nudge(session_id)
+        if nudge:
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PostToolUse", "additionalContext": nudge}}))
 
     except Exception:
         pass

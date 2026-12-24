@@ -76,6 +76,18 @@ test('Tasks ride in the Waiting on head and move back to the composer', async ()
         tasks: [{ id: 1, text: 'First', done: true }, { id: 2, text: 'Second', done: false }],
       } }));
       const alone = where();
+      // CCC-1038: tasks being worked on are named and marked.
+      window.dispatchEvent(new CustomEvent('ccc:session-tasks', { detail: {
+        session_id: 's1', ok: true, total: 3, done: 1, next: 'Second', doing: ['Second', 'Third'],
+        tasks: [{ id: 1, text: 'First', done: true }, { id: 2, text: 'Second', done: false, doing: true },
+          { id: 3, text: 'Third', done: false, doing: true }],
+      } }));
+      const working = { summary: where().summary,
+        marks: [...paneEl.querySelectorAll('.session-tasks-mark')].map(el => el.textContent).join('') };
+      window.dispatchEvent(new CustomEvent('ccc:session-tasks', { detail: {
+        session_id: 's1', ok: true, total: 2, done: 1, next: 'Second', doing: [],
+        tasks: [{ id: 1, text: 'First', done: true }, { id: 2, text: 'Second', done: false }],
+      } }));
       h.setStatus({ forSessionId: 's1', live: true, ticketWaits: [{ ref: 'GUT-252', title: 'Set up' }] });
       render();
       const merged = where();
@@ -107,10 +119,11 @@ test('Tasks ride in the Waiting on head and move back to the composer', async ()
       await new Promise(resolve => setTimeout(resolve, 200));
       const retired = where();
       window.fetch = realFetch;
-      return { alone, merged, redrawn, back, stripHeight, done, retired, reads, readsAfterReply };
+      return { alone, working, merged, redrawn, back, stripHeight, done, retired, reads, readsAfterReply };
     });
     const summary = 'Tasks 1 of 2 · next: Second';
     assert.deepEqual(result.alone, { count: 1, host: 'above-composer', afterLabel: false, summary, open: false });
+    assert.deepEqual(result.working, { summary: 'Tasks 1 of 3 · now: Second +1', marks: '✓●●' });
     assert.deepEqual(result.merged, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: false });
     assert.deepEqual(result.redrawn, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: true });
     assert.deepEqual(result.back, { count: 1, host: 'above-composer', afterLabel: false, summary, open: true });

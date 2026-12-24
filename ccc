@@ -27,6 +27,7 @@ command, without opening the dashboard:
     ccc send <session> "…" --new-if-large-and-stale   # continuation instead of a cold resume, when warranted
     ccc ask <session> "question"        # send and wait for the reply text
     ccc tasks add "ask one" "ask two"   # checklist for the calling session (shown above its composer)
+    ccc tasks start 1                   # what you are working on now (shown as such)
     ccc tasks done 1 2                  # also: undo N, remove N, list, clear
 
     ccc recall "that bug with the flaky test"   # sessions that touched it
@@ -840,7 +841,7 @@ def cmd_tasks(args):
             payload["caller_cwd"] = os.getcwd()
     if args.tasks_cmd == "add":
         payload["texts"] = args.text
-    elif args.tasks_cmd in ("done", "undo", "remove"):
+    elif args.tasks_cmd in ("start", "done", "undo", "remove"):
         payload["ids"] = args.number
     try:
         status, result = _post_json(base, "/api/session/tasks", payload, timeout=15)
@@ -859,7 +860,10 @@ def cmd_tasks(args):
         return 0
     print(f"Tasks {result.get('done', 0)} of {result.get('total', len(tasks))}")
     for t in tasks:
-        print(f"  {'x' if t.get('done') else ' '} {t.get('id')}. {t.get('text')}")
+        mark = "x" if t.get("done") else ">" if t.get("doing") else " "
+        print(f"  {mark} {t.get('id')}. {t.get('text')}")
+    if result.get("next") and not result.get("doing"):
+        print("nothing marked in progress: `ccc tasks start N` when you begin one")
     return 0
 
 
@@ -4222,7 +4226,8 @@ def main(argv=None):
     tsub = p.add_subparsers(dest="tasks_cmd", required=True)
     tp = tsub.add_parser("add", help="add one task per argument")
     tp.add_argument("text", nargs="+", help="task text (one argument per task)")
-    for name, what in (("done", "mark tasks done"), ("undo", "mark tasks not done"),
+    for name, what in (("start", "mark the tasks you are working on now (replaces the previous ones)"),
+                       ("done", "mark tasks done"), ("undo", "mark tasks not done"),
                        ("remove", "delete tasks")):
         tp = tsub.add_parser(name, help=what)
         tp.add_argument("number", nargs="+", help="task number from `ccc tasks list`")
