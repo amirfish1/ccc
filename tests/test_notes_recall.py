@@ -146,3 +146,17 @@ def test_newer_but_loosely_related_item_does_not_take_the_lead(notes_env):
             ("Acme sends widget reminder texts", "2026-01-02 Acme sends the widget reminder texts today."),
             ("Paint the lobby", "2026-01-20 Colour picked for the widget shelf."))
     assert "Acme" in nf.search("who sends widget reminder texts")[0]["text"]
+
+
+def test_day_summary_is_added_and_never_takes_a_notes_place(notes_env):
+    (notes_env / "sources.json").write_text(json.dumps(
+        {"globs": [str(notes_env / "docs/**/*.md")], "daily": [str(notes_env / "docs/daily/*.md")]}))
+    for i in range(3):
+        write(notes_env / f"projects/-p{i}/memory/n{i}.md", f"The widget refund window note {i} says 30 days.\n")
+    for d in range(1, 30):
+        write(notes_env / f"docs/daily/2026-03-{d:02}.md", f"## Decisions\nWidget refund window. Widget refund window, day {d}.\n")
+    hits = nf.search("widget refund window", limit=3)
+    assert [h["kind"] for h in hits] == ["memory", "memory", "memory", "daily"]
+    assert [h["kind"] for h in nf.search("widget refund window", limit=3, kinds=("memory",))] == ["memory"] * 3
+    write(notes_env / "docs/daily/2026-04-01.md", "The gizmo is blue.\n")
+    assert [h["kind"] for h in nf.search("gizmo blue")] == ["daily"]

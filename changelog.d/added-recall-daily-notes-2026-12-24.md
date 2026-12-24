@@ -1,0 +1,1 @@
+- **`ccc recall` can read automatic day summaries.** List them under `daily` in `~/.claude/command-center/notes-sources.json`. The best matching one is added after the notes, so summaries never push a written note out of the results.

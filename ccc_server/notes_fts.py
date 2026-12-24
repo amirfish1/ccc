@@ -13,8 +13,12 @@ visible from the folder it was written in. This indexes them together for
 - ``decision``  choices recorded with the decision desk; reversed ones are dropped
 - ``doc``       extra globs from ~/.claude/command-center/notes-sources.json:
                 {"globs": ["~/notes/**/*.md"],
-                 "aliases": [["widget", "wdg"]]}
+                 "aliases": [["widget", "wdg"]],
+                 "daily": ["~/notes/daily/*.md"]}
                 Words in one alias group find each other.
+- ``daily``     automatic day summaries, from "daily" in the same file. They
+                repeat what better notes say, so they never take a note's
+                place: the best one is added after the results.
 
 Cost rules (CLAUDE.md performance gates): a search lists and stats the source
 files, reads only those whose (mtime, size) moved, and never opens a
@@ -36,6 +40,8 @@ _CHUNK_CHARS = 1100
 _MAX_FILE_BYTES = 2_000_000
 _SCHEMA_VERSION = "3"
 _CLOSE_MATCH = 0.75  # share of the file's best score a newer passage needs to lead it
+
+_DAILY_MATCH = 0.5  # share of the best note's score a day summary needs to be added
 
 _lock = threading.Lock()
 _last_sync: dict[str, float] = {}
@@ -95,8 +101,8 @@ def _config(key: str) -> list:
     return value if isinstance(value, list) else []
 
 
-def _extra_globs() -> list[str]:
-    return [os.path.expanduser(g) for g in _config("globs") if isinstance(g, str)]
+def _extra_globs(key: str = "globs") -> list[str]:
+    return [os.path.expanduser(g) for g in _config(key) if isinstance(g, str)]
 
 
 def _aliases() -> dict[str, list[str]]:
@@ -124,8 +130,9 @@ def source_files() -> dict[str, tuple[str, float, int]]:
     add("learnings", _learnings_dir().glob("*.md"))
     add("tracker", (_ccc_dir() / "apps").glob("*/data.json"))
     add("decision", [_desk_log()])
-    for g in _extra_globs():
-        add("doc", (p for p in glob.iglob(g, recursive=True) if os.path.isfile(p)))
+    for kind, key in (("daily", "daily"), ("doc", "globs")):  # a file in both is a day summary
+        for g in _extra_globs(key):
+            add(kind, (p for p in glob.iglob(g, recursive=True) if os.path.isfile(p)))
     return out
 
 
@@ -415,7 +422,7 @@ def _newer_first(scored: list[tuple]) -> list[tuple]:
 def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
            excerpt_chars: int = 420) -> list[dict]:
     """Best-matching notes (the top two with a longer excerpt), at most two passages per file (the decision log
-    is one file of many decisions, so it is exempt). Never raises: notes are
+    is one file of many decisions, so it is exempt), then possibly one day summary. Never raises: notes are
     an addition to recall, not a reason for it to fail."""
     terms = query_terms(query)
     if not terms or limit <= 0:
@@ -432,13 +439,13 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
         aliases = _aliases()
         words = [[t, *aliases.get(t, [])] for t in terms]
         match = " OR ".join(f'"{w}"' for group in words for w in group)
-        where, params = "note MATCH ?", [match]
+        columns = "SELECT title, body, path, kind, date, bm25(note, 3.0, 1.0) FROM note WHERE note MATCH ? AND "
+        where, params = "kind != 'daily'", [match]
         if kinds:
-            where += f" AND kind IN ({','.join('?' * len(kinds))})"
+            where = f"kind IN ({','.join('?' * len(kinds))})"
             params += kinds
-        rows = conn.execute(
-            f"SELECT title, body, path, kind, date, bm25(note, 3.0, 1.0) FROM note "
-            f"WHERE {where} ORDER BY 6 LIMIT 80", params).fetchall()
+        rows = conn.execute(f"{columns}{where} ORDER BY 6 LIMIT 80", params).fetchall()
+        daily = [] if kinds else conn.execute(f"{columns}kind = 'daily' ORDER BY 6 LIMIT 20", [match]).fetchall()
     except sqlite3.Error:
         return []
     finally:
@@ -446,7 +453,7 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
     stems = [[_stem(w) for w in group] for group in words]
     now = time.time()
     scored = []
-    for title, body, path, kind, date, rank in rows:
+    for title, body, path, kind, date, rank in [*rows, *daily]:
         low = f"{title} {body}".lower()
         covered = sum(any(re.search(r"\b" + re.escape(s), low) for s in group)
                       for group in stems) / len(stems)
@@ -456,10 +463,12 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
         weight = fresh * (0.8 if kind == "doc" else 1.0)
         scored.append((-rank * (0.4 + covered) * weight, date or "", title, body, path, kind))
     scored.sort(key=lambda r: (r[0], r[1]), reverse=True)
+    picked = _newer_first([r for r in scored if r[5] != "daily"])[:limit]
+    extra = next((r for r in scored if r[5] == "daily"), None)
+    if extra and (not picked or extra[0] >= _DAILY_MATCH * picked[0][0]):
+        picked.append(extra)
     out = []
-    for score, date, title, body, path, kind in _newer_first(scored):
+    for score, date, title, body, path, kind in picked:
         out.append({"title": title, "text": _excerpt(body, terms, excerpt_chars * (2 if len(out) < 2 else 1)), "path": path,
                     "kind": kind, "date": date, "score": round(score, 2)})
-        if len(out) >= limit:
-            break
     return out
