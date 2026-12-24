@@ -69,6 +69,10 @@ final class ServerBridgeViewController: CAPBridgeViewController {
         return descriptor
     }
 
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(CCCSpeechPlugin())
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "CCC"

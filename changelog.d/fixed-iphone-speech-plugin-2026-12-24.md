@@ -1,0 +1,1 @@
+- The iPhone app has its own dictation code, so starting and stopping the microphone quickly cannot crash it, and pauses no longer end a dictation. Needs a new build of the app.
