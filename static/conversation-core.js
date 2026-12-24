@@ -19792,32 +19792,68 @@
     return words.length > 1 && words.every(w => name.indexOf(w) !== -1);
   }
 
+  // How well `text` holds `needle`: 0 whole word, 1 start of a word, 2 only
+  // inside another word ("art" in "restart"), Infinity not at all. Only Latin
+  // letters and digits count as word neighbours, so scripts that attach
+  // prefixes or skip spaces (Hebrew, Chinese) keep plain substring matching.
+  function _searchWordRank(text, needle) {
+    let best = Infinity;
+    const inWord = ch => !!ch && /[\p{Script=Latin}\p{N}]/u.test(ch);
+    const headInWord = inWord(needle[0]);
+    const tailInWord = inWord(needle[needle.length - 1]);
+    for (let i = text.indexOf(needle); needle && i !== -1; i = text.indexOf(needle, i + 1)) {
+      const startsWord = !headInWord || !inWord(text[i - 1]);
+      const endsWord = !tailInWord || !inWord(text[i + needle.length]);
+      best = Math.min(best, !startsWord ? 2 : endsWord ? 0 : 1);
+      if (best === 0) break;
+    }
+    return best;
+  }
+
+  function _conversationNameMatchRank(c, qLower) {
+    if (!_conversationNameMatchesQuery(c, qLower)) return Infinity;
+    const name = String((c.display_name || c.ai_title) || '').toLowerCase();
+    const phrase = _searchWordRank(name, qLower);
+    if (phrase !== Infinity) return phrase;
+    return Math.max(...qLower.split(/\s+/).filter(Boolean).map(w => _searchWordRank(name, w)));
+  }
+
   function _prioritizeNameMatches(rows, qLower) {
     if (!qLower || !Array.isArray(rows) || rows.length < 2) return rows;
-    const hit = [];
+    const word = [];
+    const prefix = [];
     const rest = [];
     for (const c of rows) {
-      if (_conversationNameMatchesQuery(c, qLower)) hit.push(c);
+      const rank = _conversationNameMatchRank(c, qLower);
+      if (rank === 0) word.push(c);
+      else if (rank === 1) prefix.push(c);
       else rest.push(c);
     }
-    return hit.length ? hit.concat(rest) : rows;
+    return word.length || prefix.length ? word.concat(prefix, rest) : rows;
   }
 
   function _isRecallHistoryMatch(c) {
     return !!(c && c._historyMatch && c._historySource === 'recall');
   }
 
+  // Titles holding the query as a word, then recent recall hits, then titles
+  // that only contain it inside another word, then everything else.
   function _prioritizeSearchResultBands(rows, qLower) {
     if (!qLower || !Array.isArray(rows) || rows.length < 2) return rows;
-    const name = [];
+    const word = [];
+    const prefix = [];
     const recall = [];
+    const inside = [];
     const rest = [];
     for (const c of rows) {
-      if (_conversationNameMatchesQuery(c, qLower)) name.push(c);
+      const rank = _conversationNameMatchRank(c, qLower);
+      if (rank === 0) word.push(c);
+      else if (rank === 1) prefix.push(c);
       else if (_isRecallHistoryMatch(c)) recall.push(c);
+      else if (rank === 2) inside.push(c);
       else rest.push(c);
     }
-    return name.concat(recall).concat(rest);
+    return word.concat(prefix, recall, inside, rest);
   }
 
   function rowMatchesEffortQuery(row, q) {
