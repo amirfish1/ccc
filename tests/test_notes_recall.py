@@ -164,3 +164,10 @@ def test_day_summary_is_added_and_never_takes_a_notes_place(notes_env):
     assert [h["kind"] for h in nf.search("widget refund window", limit=3, kinds=("memory",))] == ["memory"] * 3
     write(notes_env / "docs/daily/2026-04-01.md", "The gizmo is blue.\n")
     assert [h["kind"] for h in nf.search("gizmo blue")] == ["daily"]
+
+
+def test_each_index_format_has_its_own_file(notes_env, monkeypatch):
+    monkeypatch.delenv("CCC_NOTES_FTS_DB")
+    now = nf._get_db_path()
+    monkeypatch.setattr(nf, "_SCHEMA_VERSION", "older")
+    assert nf._get_db_path() != now and nf._get_db_path().parent == now.parent

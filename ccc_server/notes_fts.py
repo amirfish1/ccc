@@ -66,13 +66,16 @@ def _ccc_dir() -> Path:
 
 
 def _get_db_path() -> Path:
+    # The format is in the name: a CLI and a dashboard on different versions
+    # would otherwise take turns rebuilding one shared index on every search.
+    name = f"notes_fts.v{_SCHEMA_VERSION}.sqlite"
     env = os.environ.get("CCC_NOTES_FTS_DB")
     if env:
         return Path(env)
     sfts = os.environ.get("CCC_SESSION_FTS_DB")  # keep beside a redirected session index
     if sfts:
-        return Path(sfts).parent / "notes_fts.sqlite"
-    return _ccc_dir() / "notes_fts.sqlite"
+        return Path(sfts).parent / name
+    return _ccc_dir() / name
 
 
 def _projects_dir() -> Path:
