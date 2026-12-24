@@ -37708,6 +37708,13 @@ body.mobile-home-measuring .mobile-home-quick { transition: none !important; }
   padding-top: 0;
   scroll-padding-top: 0;
 }
+/* Reading back with the keyboard up (see installConversationView1): only the
+   transcript and one line of the draft stay on screen. */
+.ccc-software-keyboard-open.ccc-keyboard-reading body.mobile-show-main :is(#convToolbar, .conv-last-written, .conv-input-context) { display: none !important; }
+html.ccc-software-keyboard-open.ccc-keyboard-reading body .conv-split .conv-pane .conv-input-bar.conv-input-bar #convInput {
+  height: 22px !important;
+  max-height: 22px !important;
+}
 /* Model panel. "Change" shows engine/model/effort inline under the selection
    line; "Optimize usage" opens the ranked allowance list as a floating popup
    above the composer strip. Each ranked model is a row carrying the allowance

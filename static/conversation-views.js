@@ -80,6 +80,24 @@
   function installConversationView1() {
 if ((0, sharedState.isTouchPrimary)()) {
     let kdStartY = 0, kdArmed = false, kdFired = false;
+    // Scrolling the transcript with the keyboard up hides everything but one
+    // line of the draft, so there is room to read while dictation goes on.
+    // Tapping the draft, or closing the keyboard, brings the rest back.
+    const root = document.documentElement;
+    let readPane = null, readStartY = 0;
+    const setKeyboardReading = (on, view) => {
+      if (root.classList.contains('ccc-keyboard-reading') === on) return;
+      const top = view ? view.getBoundingClientRect().top : 0;
+      root.classList.toggle('ccc-keyboard-reading', on);
+      // Hold the text still under the finger as the bars above it go away.
+      if (view) view.scrollTop += view.getBoundingClientRect().top - top;
+    };
+    document.addEventListener('focusout', () => setKeyboardReading(false), true);
+    // touchend, not click: the browser can skip the click right after a scroll.
+    document.addEventListener('touchend', (e) => {
+      if (kdArmed && !kdFired && e.target.matches?.('.conv-input-bar textarea')
+          && Math.abs(e.changedTouches[0].clientY - kdStartY) < 10) setKeyboardReading(false);
+    }, { passive: true, capture: true });
     const _focusedComposer = () => {
       const ae = document.activeElement;
       return ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT')
@@ -87,20 +105,32 @@ if ((0, sharedState.isTouchPrimary)()) {
         ? ae : null;
     };
     document.addEventListener('touchstart', (e) => {
-      kdArmed = false; kdFired = false;
+      kdArmed = false; kdFired = false; readPane = null;
       if (!e.touches || e.touches.length !== 1) return;
       if (!_focusedComposer()) return;                 // keyboard not up → nothing to dismiss
       // Only a drag that starts on the composer's own chrome (padding, gaps)
       // drops the keyboard. Scrolling the transcript must leave it up: closing
       // it ends a dictation keyboard's recording mid-sentence. Drags on the
       // text or a button are the user working the draft.
+      // The one-line draft shown while reading back is a handle too.
       const t = e.target;
-      if (!t || !t.closest || !t.closest('.conv-input-bar, .conv-panel-input, .gc-reader-input-row')
-          || t.closest('textarea, input, button, a, select, [contenteditable], [role="button"]')) return;
+      if (!t || !t.closest) return;
+      const view = t.closest('.conversations-view');
+      if (view && root.classList.contains('ccc-software-keyboard-open')) {
+        readPane = view;
+        readStartY = e.touches[0].clientY;
+      }
+      const work = root.classList.contains('ccc-keyboard-reading') ? 'button, a, select, [role="button"]'
+        : 'textarea, input, button, a, select, [contenteditable], [role="button"]';
+      if (!t.closest('.conv-input-bar, .conv-panel-input, .gc-reader-input-row') || t.closest(work)) return;
       kdStartY = e.touches[0].clientY;
       kdArmed = true;
     }, { passive: true, capture: true });
     document.addEventListener('touchmove', (e) => {
+      if (readPane && e.touches?.length === 1 && Math.abs(e.touches[0].clientY - readStartY) > 10) {
+        setKeyboardReading(true, readPane);
+        readPane = null;
+      }
       if (!kdArmed || kdFired || !e.touches || e.touches.length !== 1) return;
       if (e.touches[0].clientY - kdStartY > 24) {       // dragged down → drop it
         kdFired = true;

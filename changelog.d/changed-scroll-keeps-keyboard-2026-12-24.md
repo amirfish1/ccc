@@ -1,1 +1,1 @@
-- On phones, scrolling a conversation no longer closes the keyboard, so a dictation keyboard keeps recording while you read back. Drag the message box down to close the keyboard.
+- On phones, scrolling a conversation no longer closes the keyboard, so a dictation keyboard keeps recording while you read back. The title bar and the rows around the message box hide and the draft shrinks to one line to make room; tap the draft to bring them back, or drag it down to close the keyboard.

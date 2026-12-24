@@ -66,8 +66,17 @@ const focused = page => page.$eval('#convInput', el => document.activeElement ==
 test('scrolling keeps the keyboard; dragging the composer closes it', async () => {
   await openPhone(async page => {
     await page.evaluate(() => {
+      document.body.classList.add('mobile-show-main');
+      document.documentElement.classList.add('ccc-software-keyboard-open');
       document.getElementById('convInput').focus();
     });
+    const reading = () => page.evaluate(() => ({
+      on: document.documentElement.classList.contains('ccc-keyboard-reading'),
+      toolbar: document.getElementById('convToolbar').getBoundingClientRect().height > 0,
+      height: document.getElementById('conversationsView').getBoundingClientRect().height,
+    }));
+    const before = await reading();
+    assert.equal(before.on, false);
     assert.equal(await focused(page), true, 'composer starts focused');
     const points = await page.evaluate(() => {
       const interactive = 'textarea, input, button, a, select, [contenteditable], [role="button"]';
@@ -84,7 +93,23 @@ test('scrolling keeps the keyboard; dragging the composer closes it', async () =
     assert.ok(points.transcript && points.chrome, JSON.stringify(points));
     await dragDown(page, ...points.transcript);
     assert.equal(await focused(page), true, 'transcript scroll keeps focus');
+    const during = await reading();
+    assert.equal(during.on, true, 'scrolling enters reading');
+    assert.equal(during.toolbar, false, 'title bar hidden');
+    assert.ok(during.height > before.height, JSON.stringify([before, during]));
+    const [x, y] = await page.$eval('#convInput', el => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    await page.touchscreen.tap(x, y);
+    assert.equal((await reading()).on, false, 'tapping the draft restores the bars');
+    assert.equal(await focused(page), true, 'and keeps the keyboard');
     await dragDown(page, ...points.chrome);
     assert.equal(await focused(page), false, 'composer drag drops focus');
+    // While reading back, the one-line draft itself is the handle.
+    await page.evaluate(() => document.getElementById('convInput').focus());
+    await dragDown(page, ...points.transcript);
+    assert.equal((await reading()).on, true, 'reading again');
+    const [dx, dy] = await page.$eval('#convInput', el => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    await dragDown(page, dx, dy);
+    assert.equal(await focused(page), false, 'dragging the draft closes the keyboard');
+    assert.equal((await reading()).on, false, 'and restores the bars');
   });
 });
