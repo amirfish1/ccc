@@ -1,0 +1,1 @@
+- Searching sessions for a common word now finds the ones from the last two days, instead of losing them behind older matches.

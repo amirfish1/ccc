@@ -19,6 +19,7 @@ already used by tests/test_gemini_listing_meta_memo.py and
 tests/test_cursor_antigravity_tail_incremental.py.
 """
 import json
+import os
 import time
 from pathlib import Path
 
@@ -406,6 +407,29 @@ def test_search_sessions_enriched_since_ts_excludes_old_sessions(fts_env):
         "zzzfoo stale marker", limit=10, since_ts=time.time() - 86400,
     )
     assert not any(h["session_id"] == sid for h in hits_recent)
+
+
+@pytest.mark.parametrize("query", ["zzzcommon", "zzzcommon OR zzzabsent"])
+def test_search_sessions_enriched_since_ts_survives_many_better_old_matches(fts_env, query):
+    """Old sessions that match a common word better must not use up the
+    candidate slots before the date window is applied."""
+    old_ts = time.time() - 30 * 86400
+    for i in range(130):
+        wire = _write_kimi_session(
+            fts_env["kimi"], f"wd_old{i}", f"session_aaaaaaaa-0000-0000-0000-{i:012d}",
+            "/Users/x/dev/oldproj", [_kimi_prompt_event("zzzcommon")],
+        )
+        os.utime(wire, (old_ts, old_ts))
+    recent = "bbbbbbbb-0000-0000-0000-000000000001"
+    _write_kimi_session(
+        fts_env["kimi"], "wd_new", f"session_{recent}", "/Users/x/dev/newproj",
+        [_kimi_prompt_event("unrelated filler words " * 60 + "zzzcommon")],
+    )
+
+    # A sync this large is normally handed to a background thread.
+    assert len(session_fts.search_sessions("zzzcommon", limit=200, force_refresh=True)) == 131
+    hits = session_fts.search_sessions_enriched(query, limit=10, since_ts=time.time() - 86400)
+    assert [h["session_id"] for h in hits] == [recent]
 
 
 def _write_agy_session(agy_dir: Path, sid: str, steps: list[dict], name="transcript_full.jsonl"):

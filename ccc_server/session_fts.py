@@ -1750,15 +1750,34 @@ def warm_start() -> None:
     _run_embedding_backfill()
 
 
-def _section_scores(conn: sqlite3.Connection, match: str, n: int) -> dict[str, float]:
+def _recent_rows_sql(map_table: str, since_ts: float | None) -> tuple[str, tuple]:
+    """(SQL, params) limiting an FTS query to sessions active since `since_ts`.
+
+    This has to be part of the ranked query. Ranking the whole index, taking
+    LIMIT rows and dropping old sessions afterwards loses most recent matches
+    of a common word: older sessions fill every slot first. The unary `+`
+    keeps SQLite driving from MATCH instead of probing it once per rowid."""
+    if since_ts is None:
+        return "", ()
+    return (
+        f" AND +rowid IN (SELECT rid FROM {map_table} WHERE sid IN "
+        "(SELECT sid FROM file_cache WHERE indexed = 1 AND mtime >= ?))",
+        (since_ts,),
+    )
+
+
+def _section_scores(
+    conn: sqlite3.Connection, match: str, n: int, since_ts: float | None = None,
+) -> dict[str, float]:
     """Best (lowest) bm25 per session over its ssec sections for `match`.
     The ORDER BY/LIMIT bounds work by hit count, never by corpus size."""
+    recent_sql, recent_params = _recent_rows_sql("ssec_map", since_ts)
     best: dict[str, float] = {}
     try:
         cur = conn.execute(
-            f"SELECT sid, bm25(ssec, {SSEC_WEIGHTS_STR}) FROM ssec WHERE ssec MATCH ? "
+            f"SELECT sid, bm25(ssec, {SSEC_WEIGHTS_STR}) FROM ssec WHERE ssec MATCH ?{recent_sql} "
             f"ORDER BY bm25(ssec, {SSEC_WEIGHTS_STR}) LIMIT ?",
-            (match, n),
+            (match, *recent_params, n),
         )
     except sqlite3.OperationalError:
         return best
@@ -1931,10 +1950,15 @@ def _rank_topic_parents(conn: sqlite3.Connection, sids: list[str]) -> list[str]:
     return sorted(ranks, key=lambda sid: -ranks[sid])
 
 
-def search_sessions(query: str, limit: int = 20, force_refresh: bool = False) -> list[dict]:
+def search_sessions(
+    query: str, limit: int = 20, force_refresh: bool = False, since_ts: float | None = None,
+) -> list[dict]:
     """Search indexed sessions with BM25.
 
-    Returns a list of dicts with 'session_id', ranked best first.
+    Returns a list of dicts with 'session_id', ranked best first. `since_ts`
+    limits the BM25 candidates to recently active sessions; the vector and
+    Hermes channels can still add older ones, so a caller that needs a strict
+    window filters the result too (see search_sessions_enriched).
     """
     q = _literal_phrase_query((query or "").strip())
     if not q:
@@ -1942,17 +1966,18 @@ def search_sessions(query: str, limit: int = 20, force_refresh: bool = False) ->
 
     conn = _get_connection()
     _sync_index(conn, force=force_refresh)
+    recent_sql, recent_params = _recent_rows_sql("sdoc_map", since_ts)
 
     if _is_explicit_history_fts_query(q):
         try:
             cur = conn.execute(
-                f"SELECT sid, bm25(sdoc, {BM25_WEIGHTS_STR}) FROM sdoc WHERE sdoc MATCH ? ORDER BY bm25(sdoc, {BM25_WEIGHTS_STR}) LIMIT ?",
-                (q, limit),
+                f"SELECT sid, bm25(sdoc, {BM25_WEIGHTS_STR}) FROM sdoc WHERE sdoc MATCH ?{recent_sql} ORDER BY bm25(sdoc, {BM25_WEIGHTS_STR}) LIMIT ?",
+                (q, *recent_params, limit),
             )
             explicit = {r[0]: r[1] for r in cur.fetchall()}
         except sqlite3.OperationalError:
             return []
-        for sid, score in _section_scores(conn, q, max(limit * 4, 100)).items():
+        for sid, score in _section_scores(conn, q, max(limit * 4, 100), since_ts).items():
             explicit[sid] = min(explicit.get(sid, 0.0), score)
         explicit_ranked = sorted(explicit, key=lambda s: explicit[s])
         hermes_sids = _hermes_channel_sids(q, limit)
@@ -1969,8 +1994,8 @@ def search_sessions(query: str, limit: int = 20, force_refresh: bool = False) ->
     scores: dict[str, float] = {}
     try:
         cur = conn.execute(
-            f"SELECT sid, bm25(sdoc, {BM25_WEIGHTS_STR}) FROM sdoc WHERE sdoc MATCH ? ORDER BY bm25(sdoc, {BM25_WEIGHTS_STR}) LIMIT ?",
-            (or_q, max(limit * 2, 50)),
+            f"SELECT sid, bm25(sdoc, {BM25_WEIGHTS_STR}) FROM sdoc WHERE sdoc MATCH ?{recent_sql} ORDER BY bm25(sdoc, {BM25_WEIGHTS_STR}) LIMIT ?",
+            (or_q, *recent_params, max(limit * 2, 50)),
         )
         for sid, score in cur.fetchall():
             scores[sid] = score
@@ -1980,8 +2005,8 @@ def search_sessions(query: str, limit: int = 20, force_refresh: bool = False) ->
     if and_q and and_q != or_q and len(terms) > 1:
         try:
             cur = conn.execute(
-                f"SELECT sid, bm25(sdoc, {BM25_WEIGHTS_STR}) FROM sdoc WHERE sdoc MATCH ? ORDER BY bm25(sdoc, {BM25_WEIGHTS_STR}) LIMIT ?",
-                (and_q, max(limit * 2, 50)),
+                f"SELECT sid, bm25(sdoc, {BM25_WEIGHTS_STR}) FROM sdoc WHERE sdoc MATCH ?{recent_sql} ORDER BY bm25(sdoc, {BM25_WEIGHTS_STR}) LIMIT ?",
+                (and_q, *recent_params, max(limit * 2, 50)),
             )
             for sid, score in cur.fetchall():
                 if sid in scores:
@@ -1998,7 +2023,7 @@ def search_sessions(query: str, limit: int = 20, force_refresh: bool = False) ->
     # Multi-term queries only take sections that match every term: a section
     # is a slice of one session, and OR-matching common words there is both
     # noisy and the slow half of the query.
-    _fuse_sections(scores, _section_scores(conn, and_q, max(limit * 4, 100)))
+    _fuse_sections(scores, _section_scores(conn, and_q, max(limit * 4, 100), since_ts))
 
     fts_sids = sorted(scores, key=lambda s: scores[s])
 
@@ -2167,11 +2192,10 @@ def search_sessions_enriched(
     and ccc_server/ask.py merge_ask_hits): uuid, session_id, type, cwd,
     git_branch, timestamp, ts_unix, snippet, score, _source, transcript_path.
 
-    `since_ts`/`cwd_like` are a post-filter over a generously-oversized
-    candidate set (cheap: an indexed BM25/RRF query, not a corpus scan) rather
-    than a SQL-level filter, since neither is exercised by a real caller
-    today (recall-sessions and the sidebar's search-history call never send
-    `cwd`) -- see the MEMO-FIX-19 ticket notes for the tradeoff.
+    `since_ts` limits the BM25 candidates themselves (_recent_rows_sql) and is
+    checked again below for the other channels. `cwd_like` is only a
+    post-filter over an oversized candidate set: no real caller sends it --
+    see the MEMO-FIX-19 ticket notes for the tradeoff.
     """
     q = (query or "").strip()
     if not q:
@@ -2181,7 +2205,7 @@ def search_sessions_enriched(
     except (TypeError, ValueError):
         limit = 20
 
-    hits = search_sessions(q, limit=max(limit * 5, 100))
+    hits = search_sessions(q, limit=max(limit * 5, 100), since_ts=since_ts)
     if not hits:
         return []
 
