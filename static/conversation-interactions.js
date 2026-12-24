@@ -967,24 +967,48 @@ document.addEventListener('click', (ev) => {
     menu.style.setProperty('--ca-right', right + 'px');
   }
 
+  // An open menu holds list repaints, so one that was walked away from closes
+  // itself; the list must not stay stale behind it.
+  let rowActionsIdleTimer = 0;
+  function armRowActionsIdleClose(row) {
+    clearTimeout(rowActionsIdleTimer);
+    rowActionsIdleTimer = setTimeout(() => {
+      if (!row.isConnected || !row.classList.contains('is-actions-open')) return;
+      if (row.matches(':hover')) armRowActionsIdleClose(row);
+      else closeRowActions(row);
+    }, 60000);
+  }
+
   function closeRowActions(row, returnFocus = false) {
+    clearTimeout(rowActionsIdleTimer);
     row.classList.remove('is-actions-open');
+    delete row.dataset.menuUsed;
     const trigger = row.querySelector('.conv-kebab-btn');
     trigger.setAttribute('aria-expanded', 'false');
     const more = row.querySelector('.conv-row-more-actions');
     if (more) more.open = false;
     if (returnFocus) trigger.focus({ preventScroll: true });
+    // Paint whatever arrived while the menu held the list.
+    if (sharedState._sidebarRenderPendingWhilePaused) {
+      (0, sharedState._scheduleSidebarRender)({ lifecycle: true });
+    }
   }
 
   function installConversationInteraction28() {
+    // Capture: a handler that stops the click must not leave the menu open.
     document.addEventListener('click', (ev) => {
-      const trigger = ev.target.closest('#convList .conv-kebab-btn');
-      const row = trigger?.closest('.conv-item');
+      const row = ev.target.closest('#convList .conv-kebab-btn')?.closest('.conv-item');
       document.querySelectorAll('.conv-item.is-actions-open').forEach(openRow => {
-        if (openRow !== row && !openRow.querySelector('.conv-row-actions').contains(ev.target)) {
+        if (openRow.querySelector('.conv-row-actions').contains(ev.target)) {
+          if (ev.target.closest('button, a')) openRow.dataset.menuUsed = '1';
+        } else if (openRow !== row) {
           closeRowActions(openRow);
         }
       });
+    }, true);
+    document.addEventListener('click', (ev) => {
+      const trigger = ev.target.closest('#convList .conv-kebab-btn');
+      const row = trigger?.closest('.conv-item');
       if (!row || !row.querySelector('.conv-row-actions')?.firstElementChild) return;
       if (row.classList.contains('is-actions-open')) {
         closeRowActions(row, true);
@@ -995,6 +1019,7 @@ document.addEventListener('click', (ev) => {
       row.querySelector('.conv-row-actions > button, .conv-row-more-actions > summary')
         .focus({ preventScroll: true });
       positionRowActions(row);
+      armRowActionsIdleClose(row);
     });
     document.addEventListener('toggle', (ev) => {
       const row = ev.target.matches('.conv-row-more-actions')
@@ -1015,8 +1040,9 @@ document.addEventListener('click', (ev) => {
   function installConversationInteraction30() {
     document.addEventListener('scroll', (ev) => {
       document.querySelectorAll('.conv-item.is-actions-open').forEach(row => {
-        // A short viewport can require scrolling inside the dropdown.
-        if (!row.querySelector('.conv-row-actions').contains(ev.target)) closeRowActions(row);
+        // Only a scroll that moves the row detaches the menu. The transcript
+        // scrolls by itself while an agent writes, and must not close it.
+        if (ev.target.contains(row)) closeRowActions(row);
       });
     }, { capture: true, passive: true });
     window.addEventListener('resize', () => {

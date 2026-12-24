@@ -1,0 +1,1 @@
+- The menu on a session row now stays open until you use it or click away. Live status updates and a scrolling transcript no longer close it.

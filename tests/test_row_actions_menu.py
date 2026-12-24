@@ -32,7 +32,7 @@ class RowActionsMenuTest(unittest.TestCase):
         self.assertIn("setProperty('--ca-top'", js)
         self.assertIn("setProperty('--ca-right'", js)
         self.assertIn("if (row) positionRowActions(row);", js)
-        self.assertIn("if (!row.querySelector('.conv-row-actions').contains(ev.target)) closeRowActions(row);", js)
+        self.assertIn("if (ev.target.contains(row)) closeRowActions(row);", js)
 
     def test_archive_pin_and_copy_are_available_before_more_actions(self):
         js = (STATIC / "app.js").read_text(encoding="utf-8")
