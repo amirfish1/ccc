@@ -76,3 +76,46 @@ test('desktop child decisions escape the compact summary column', async () => {
     }
   } finally { await browser.close(); }
 });
+
+test('a lone child row keeps its reply button and parent link whole on one line', async () => {
+  const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    for (const width of [320, 408, 640]) for (const theme of ['dark', 'light']) {
+      await page.setContent(`<html data-theme="${theme}"><style>${fs.readFileSync('static/app.css', 'utf8')}
+        body { display:block; } #convList { width:${width}px; }
+        </style><div id="convList"><div class="conv-item is-current-child-row"><div class="conv-main-row has-inline-step">
+        <span class="conv-title">Diagnose, improve, and verify the example report</span>
+        <div class="conv-outcome is-inline is-next is-next-step">
+          <span class="conv-outcome-step" data-label="Plan">Carry out the pending work once the earlier step has finished.</span>
+          <span class="conv-quick-action-slot"><button class="conv-quick-action">Continue work</button></span>
+          <button class="conv-row-popout" aria-label="Pop out session">↗</button>
+        </div><span class="conv-meta-col"><button type="button" class="conv-family-link" data-parent-sid="origin" title="Open the session that spawned this lane">Open parent</button></span>
+        <span class="conv-row-end"><span class="conv-rel">8m</span><span class="conv-row-hover-slot"><button class="conv-kebab-btn"></button></span></span></div></div></div></html>`);
+      const before = await page.$eval('.conv-family-link', el => el.getBoundingClientRect().left);
+      await page.focus('.conv-family-link');
+      assert.equal(await page.$eval('.conv-family-link', el => el.getBoundingClientRect().left), before,
+        `pressing the parent link must not move it at ${width}px (${theme})`);
+      const layout = await page.evaluate(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+        const hit = selector => {
+          const r = rect(selector);
+          return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(selector);
+        };
+        const pill = document.querySelector('.conv-quick-action');
+        return { row: rect('.conv-item'), title: rect('.conv-title'), outcome: rect('.conv-outcome'), pill: rect('.conv-quick-action'),
+          pillText: [pill.scrollWidth, pill.clientWidth], meta: rect('.conv-meta-col'), parent: rect('.conv-family-link'),
+          parentHit: hit('.conv-family-link'), pillHit: hit('.conv-quick-action') };
+      });
+      const at = ` at ${width}px (${theme})`;
+      assert.ok(layout.row.height <= 32, `the row is ${layout.row.height}px, not one line` + at);
+      assert.ok(layout.pill.right <= layout.outcome.right + 1 && layout.pillText[0] <= layout.pillText[1] + 1, 'the reply label is cut off' + at);
+      assert.ok(layout.parent.right <= layout.meta.right + 1 && layout.parent.height <= 24, 'the parent link is cut off' + at);
+      assert.ok(layout.title.width >= (width === 320 ? 50 : 120), 'the title keeps readable room' + at);
+      assert.ok(layout.parentHit && layout.pillHit, 'both controls stay clickable' + at);
+    }
+    const node = await (await page.$('.conv-family-link')).evaluate(el => el.textContent);
+    assert.equal(node, 'Open parent', 'the icon keeps its words for screen readers');
+  } finally { await browser.close(); }
+});

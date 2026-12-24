@@ -9047,7 +9047,9 @@
      the row end grows and pushes the chip left instead of sitting on it. */
   @media (hover: none) {
     .conv-item.active .conv-row-hover-slot,
-    .conv-item:focus-within .conv-row-hover-slot {
+    /* Pressing the parent arrow focuses it; growing the row end then would
+       move the arrow out from under the finger and open this row instead. */
+    .conv-item:focus-within:not(:has(.conv-meta-col > .conv-family-link:focus)) .conv-row-hover-slot {
       position: static;
       transform: none;
     }
@@ -32851,6 +32853,17 @@ body.mobile-ask-open .mobile-bottom-nav { z-index: 950; }
 .conv-family-link { text-align: start; white-space: normal; padding: 5px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text); cursor: pointer; font: inherit; }
 .conv-family-link:hover { border-color: var(--accent); }
 .conv-family-panel .conv-family-link:disabled { cursor: default; color: var(--text-muted); }
+/* Beside a row's title there is room for a mark, not a padded two-word
+   button: it wrapped, was cut off and doubled the row height (CCC-1029). The
+   words stay as the accessible name; the phone footer still shows them. */
+.conv-meta-col > .conv-family-link {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 22px; width: 22px; height: 22px; padding: 0;
+  border-color: transparent; background: transparent; color: var(--text-muted);
+  font-size: 0; white-space: nowrap;
+}
+.conv-meta-col > .conv-family-link::before { content: "\21B0"; font-size: 14px; line-height: 1; }
+.conv-meta-col > .conv-family-link:is(:hover, :focus-visible) { color: var(--accent); border-color: var(--accent); }
 .conv-family-link-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .conv-family-earlier { margin: 2px 0; }
 .conv-family-earlier > summary { cursor: pointer; color: var(--text-muted); padding: 2px 0; list-style-position: inside; }
@@ -35728,6 +35741,20 @@ html.ccc-mobile-list-view .sh-more-filters > * { max-width: 100%; }
     font-size: 12px;
     line-height: 16px;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A quick reply keeps its whole label: its column grows to the button and
+     the title gives up the space. The status text and the pop-out had no
+     visible room beside it, so neither may widen the column (CCC-1029). */
+  #convList#convList .conv-item.is-current-child-row .conv-main-row.has-inline-step:has(> .conv-outcome :is(.conv-quick-action, .conv-quick-action-status)):not(:has(.conv-quick-action-slot.is-decision)) {
+    grid-template-columns: minmax(0, 1fr) minmax(max-content, 24%) fit-content(12%) auto;
+  }
+  #convList#convList .conv-item.is-current-child-row .conv-main-row.has-inline-step > .conv-outcome.is-inline:has(.conv-quick-action, .conv-quick-action-status):not(:has(.conv-quick-action-slot.is-decision)) { gap: 0; }
+  #convList#convList .conv-item.is-current-child-row .conv-main-row.has-inline-step > .conv-outcome.is-inline:has(.conv-quick-action, .conv-quick-action-status):not(:has(.conv-quick-action-slot.is-decision)) .conv-outcome-step { contain: inline-size; }
+  #convList#convList .conv-item.is-current-child-row .conv-main-row.has-inline-step > .conv-outcome.is-inline:has(.conv-quick-action, .conv-quick-action-status):not(:has(.conv-quick-action-slot.is-decision)) .conv-row-popout { display: none; }
+  #convList#convList .conv-item.is-current-child-row .conv-main-row.has-inline-step .conv-quick-action-slot:not(.is-decision) .conv-quick-action {
+    max-width: 150px;
     overflow: hidden;
     text-overflow: ellipsis;
   }

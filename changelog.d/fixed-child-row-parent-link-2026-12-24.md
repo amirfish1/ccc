@@ -1,0 +1,1 @@
+- A session shown without its parent in the sidebar no longer shows a cut-off "Open parent" box and a clipped reply button. The parent link is now a small arrow, the reply button shows its whole label, and the row is back to one line.
