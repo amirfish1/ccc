@@ -317,3 +317,55 @@ test('a tab booted in the background loads the whole list without waiting for a 
     assert.equal(f.context.window.__cccArchiveProgress.complete, true);
   }
 });
+
+function retryHarness(state = {}) {
+  const timers = [], refreshes = [];
+  const context = {
+    sharedState: { activeTab: 'sessions', ARCHIVE_STALE_RETRY_MS: 30000, _archiveStaleRetryId: null, ...state },
+    document: { hidden: false }, hostServices: { renderArchiveList() {} }, _archiveQuery: () => '',
+    refreshArchiveData: async opts => { refreshes.push(opts); },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms, live: true }); return timers.length; },
+    clearTimeout: id => { timers[id - 1].live = false; },
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSource('_scheduleArchiveStaleRetry'), context);
+  return { context, timers, refreshes, retry: context._scheduleArchiveStaleRetry };
+}
+
+test('an unconfirmed saved list retries quickly and backs off to 30 s (CCC-1020)', () => {
+  const f = retryHarness();
+  for (let i = 0; i < 7; i++) { f.retry(true); f.timers.at(-1).fn(); }
+  assert.deepEqual(f.timers.map(t => t.ms), [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  assert.equal(f.refreshes.length, 7);
+  f.context.sharedState._archiveFastRetryCount = 0;
+  f.retry();
+  assert.equal(f.timers.at(-1).ms, 30000, 'a complete list keeps the slow cadence');
+  f.retry(true);
+  assert.equal(f.timers.at(-2).live, false, 'the fast retry replaces the slow one');
+  assert.equal(f.timers.at(-1).ms, 1000);
+});
+
+test('a retry due while a chat opens is postponed, not dropped (CCC-1020)', () => {
+  const f = retryHarness({ conversationPaneLoading: true });
+  f.retry(true);
+  f.timers[0].fn();
+  assert.equal(f.refreshes.length, 0);
+  assert.equal(f.timers.length, 2);
+  f.context.sharedState.conversationPaneLoading = false;
+  f.timers[1].fn();
+  assert.equal(f.refreshes.length, 1);
+});
+
+test('a failed first read asks for a fast retry, and the retry knows saved rows are showing (CCC-1020)', async () => {
+  const f = setup({ initial: null });
+  const asked = [];
+  f.context._scheduleArchiveStaleRetry = incomplete => asked.push(incomplete);
+  f.state.archiveData = [{ session_id: 'saved' }];
+  f.state.archiveDataWindow = '7d';
+  f.state.archiveLoaded = true;
+  f.context.window.__cccArchiveSnapshotPaint = { window: '7d', rows: 1 };
+  f.resolveFull(null);
+  await f.context.refreshArchiveData();
+  assert.deepEqual(asked, [true]);
+  assert.ok(f.calls.length === 2 && f.calls.every(call => call.fill?.painted === true));
+});

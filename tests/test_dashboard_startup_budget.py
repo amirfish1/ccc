@@ -292,7 +292,7 @@ def test_boot_skips_the_second_full_render_when_recovery_already_painted_the_row
     mode = _function("async function setArchiveMode()", "(function wireArchiveMode()")
     assert "_archiveRecoveryRenderCovers(" in mode
     assert mode.index("_archiveRecoveryRenderCovers(") < mode.rindex("renderArchiveList(")
-    recovery = _function("function _recoverArchiveRenderIfStuck()", "function _scheduleArchiveStaleRetry()")
+    recovery = _function("function _recoverArchiveRenderIfStuck()", "function _scheduleArchiveStaleRetry(")
     forced = "renderArchiveList(_archiveQuery(), { force: true });"
     stamp = "_archiveRecoveryRendered = "
     assert recovery.count(forced) == 2
@@ -309,7 +309,7 @@ def test_stuck_recovery_waits_for_an_inflight_fetch_instead_of_demoting_to_7d():
     # 4k-row 'all' payload is still parsing. Recovery demoted the saved window
     # to 7d and fired a second list request + full re-render on every 'all'
     # boot. It must wait on the in-flight fetch for the current window first.
-    recovery = _function("function _recoverArchiveRenderIfStuck()", "function _scheduleArchiveStaleRetry()")
+    recovery = _function("function _recoverArchiveRenderIfStuck()", "function _scheduleArchiveStaleRetry(")
     assert recovery.index("_archiveListFetchInflight(currentWin)") < recovery.index("localStorage.setItem(ARCHIVE_WINDOW_KEY, '7d')")
     helper = _function("function _archiveListFetchInflight(", "function _recoverArchiveRenderIfStuck()")
     assert "_archiveBootstrapFetchPromise" in helper

@@ -5055,11 +5055,22 @@
     // (its ?since= varies) for the Resource Timing split (CCC-229).
     let _perfServer = null;
     let _perfFetchUrl = url;
+    // When a held boot preview really asked the server; null for other reads.
+    let _perfPreviewSentAt = null;
     // Reader read timeline from __cccListFetch (CCC-694), when it went direct.
     let _perfDirectLeg = null;
     const _perfListLog = function (bytes, status, extra) {
       try {
         if (typeof window.__cccPerfRow !== 'function') return;
+        // Behind saved rows, boot holds the preview back until it is needed.
+        // Nobody waits for it, so the time before it was sent is not list
+        // time, and a preview never sent has nothing to time (CCC-1020). The
+        // full read beside it still records a dead connection.
+        if (_perfPreviewSentAt && opts.fill?.painted) {
+          const sentAt = _perfPreviewSentAt();
+          if (!Number.isFinite(sentAt)) return;
+          _perfT0 = Math.max(_perfT0, sentAt);
+        }
         // Subtract hidden/suspended time like conv_open/archive_load: a
         // background tab's throttled fetch otherwise reads as a multi-minute
         // "slow list" (CCC-142). Wall time still ships as detail.wall_ms.
@@ -5170,6 +5181,7 @@
               // A validated persisted base can hold the boot preview. Ask
               // for it as soon as the active view has no saved rows to show.
               if (!opts.useSavedPreview) snapshot.startRecent?.();
+              _perfPreviewSentAt = () => snapshot.recentStart;
               if (Number.isFinite(snapshot.recentStart)) _perfT0 = Math.min(_perfT0, snapshot.recentStart);
               if (controller.signal.aborted) snapshot.cancelRecent();
               else controller.signal.addEventListener('abort', () => snapshot.cancelRecent(), {once:true});
@@ -5191,6 +5203,10 @@
           if (!r && opts.initial && window.__cccArchiveSnapshot?.skippedRecent
               && url === sharedState._archiveBootstrapUrl) return null;
           if (!r) {
+            if (_perfPreviewSentAt && !Number.isFinite(_perfPreviewSentAt())) {
+              const sentAt = performance.now();
+              _perfPreviewSentAt = () => sentAt;
+            }
             _perfFetchUrl = requestUrl;
             if (!opts.initial && requestUrl !== url) {
               _perfFetchUrl += '&history_layer=1' + (window.CCCArchiveWire?.wideOrderSpanQuery || '');
@@ -5559,15 +5575,32 @@
     return sharedState._archiveStuckRenderRecoveryPromise;
   }
 
-  function _scheduleArchiveStaleRetry() {
-    if (sharedState._archiveStaleRetryId) return;
+  // `incomplete`: the rows on screen are a saved or partial copy the server has
+  // not confirmed. A phone's link can come back right after a read gives up, so
+  // try again after 1 s and back off to the normal cadence (CCC-1020).
+  function _scheduleArchiveStaleRetry(incomplete = false) {
+    if (sharedState._archiveStaleRetryId) {
+      if (!incomplete) return;
+      clearTimeout(sharedState._archiveStaleRetryId);
+    }
+    let delay = sharedState.ARCHIVE_STALE_RETRY_MS;
+    if (incomplete) {
+      const tries = sharedState._archiveFastRetryCount || 0;
+      sharedState._archiveFastRetryCount = tries + 1;
+      delay = Math.min(delay, 1000 * 2 ** Math.min(tries, 10));
+    }
     sharedState._archiveStaleRetryId = setTimeout(() => {
       sharedState._archiveStaleRetryId = null;
-      if (document.hidden || sharedState.activeTab !== 'sessions' || sharedState.conversationPaneLoading) return;
+      if (document.hidden || sharedState.activeTab !== 'sessions') return;
+      if (sharedState.conversationPaneLoading) {
+        // An opening chat goes first. Wait for it instead of dropping the retry.
+        _scheduleArchiveStaleRetry(incomplete);
+        return;
+      }
       refreshArchiveData({ staleOk: true })
         .then(() => (0, hostServices.renderArchiveList)(_archiveQuery()))
         .catch(() => {});
-    }, sharedState.ARCHIVE_STALE_RETRY_MS);
+    }, delay);
   }
 
   function _hydrateArchiveSideData(force = false) {
@@ -5702,12 +5735,15 @@
         const initialController = new AbortController();
         const useSavedPreview = sharedState._archiveFromLocalCache && requestedWindow === _archiveWindow()
           && !_archiveQuery().trim() && opts.staleOk !== false && !opts.force;
+        // A retry after a failed read still has the saved rows on screen.
+        const fill = { painted: sharedState.archiveLoaded === true
+          && sharedState.archiveDataWindow === requestedWindow
+          && window.__cccArchiveSnapshotPaint?.window === requestedWindow };
         const initialRead = loadArchiveAll({ staleOk: true, window: requestedWindow,
-          initial: true, controller: initialController, useSavedPreview });
+          initial: true, controller: initialController, useSavedPreview, fill });
         // Start the full download while the recent-row request is pending.
         // Ordinary response parsing waits for recent rows to paint; the early
         // conditional response can already be parsed while the app loads.
-        const fill = { painted: false };
         const paintSavedSnapshot = (rows) => {
           if (!isCurrentWindow() || !Array.isArray(rows) || !rows.length) return;
           if (sharedState.archiveLoaded && sharedState.archiveDataWindow === requestedWindow
@@ -5763,10 +5799,11 @@
       if (!Array.isArray(convs)) {
         // A failed refresh leaves the last complete coverage available.
         const progress = window.__cccArchiveProgress;
-        if (progress?.window !== requestedWindow || !progress.complete) {
+        const incomplete = progress?.window !== requestedWindow || !progress.complete;
+        if (incomplete) {
           _setArchiveCompleteness(requestedWindow, false, sharedState.archiveData.length, true);
         }
-        _scheduleArchiveStaleRetry();
+        _scheduleArchiveStaleRetry(incomplete);
         _clientLog('[ARCHIVE-DIAG] refreshArchiveData keeping previous rows='
           + (Array.isArray(sharedState.archiveData) ? sharedState.archiveData.length : -1)
           + ' (fetch failed)');
@@ -5780,6 +5817,7 @@
         }
       }
       sharedState._archiveFromLocalCache = false;
+      sharedState._archiveFastRetryCount = 0;
       _setArchiveCompleteness(requestedWindow, true, convs.length);
       sharedState.archiveData = _applyPendingDashboardConversationPatches(
         _mergeArchivePrSnapshot(convs, sharedState.archiveData)

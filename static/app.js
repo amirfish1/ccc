@@ -881,6 +881,8 @@
       set archiveDataWindow(value) { archiveDataWindow = value; },
       get _archiveStaleRetryId() { return _archiveStaleRetryId; },
       set _archiveStaleRetryId(value) { _archiveStaleRetryId = value; },
+      get _archiveFastRetryCount() { return _archiveFastRetryCount; },
+      set _archiveFastRetryCount(value) { _archiveFastRetryCount = value; },
       get conversationPaneLoading() { return conversationPaneLoading; },
       get ARCHIVE_STALE_RETRY_MS() { return ARCHIVE_STALE_RETRY_MS; },
       get _archiveSideDataPromise() { return _archiveSideDataPromise; },
@@ -45031,6 +45033,7 @@
   let _archiveSideDataPromise = conversationInitializers._archiveSideDataPromise();
   let _archivePrHydratePromise = null;
   let _archiveStaleRetryId = conversationInitializers._archiveStaleRetryId();
+  let _archiveFastRetryCount = 0;
   let _archiveSideDataHydratedAt = conversationInitializers._archiveSideDataHydratedAt();
   let _archivePrHydratedAt = 0;
   const ARCHIVE_REFRESH_INTERVAL_MS = 60 * 1000;

@@ -1,0 +1,1 @@
+- After a phone loses its connection while the saved session list is showing, the list now retries within a second instead of waiting up to 30 seconds. The slow-list alert no longer counts time before a request was sent.

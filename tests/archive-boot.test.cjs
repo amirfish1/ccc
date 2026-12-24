@@ -803,3 +803,35 @@ test('dash_boot sets aside time an app covered the dashboard (CCC-751)',async()=
     assert.equal(boot.detail.app_open,appOpen);
   }
 });
+
+// CCC-1020: a phone opened the page with no working connection. The saved rows
+// were on screen, but the held-back preview was timed as a slow list read.
+async function previewBeacons({painted, sentAt}) {
+  const events=[]; let now=1000, abort;
+  const url='/api/conversations/list?window=7d&stale_ok=1';
+  const controller=new AbortController();
+  const snapshot={url,recentStart:undefined,startRecent(){},cancelRecent(){}};
+  const state={_archiveAllInflight:new Map(),_archiveAllEtag:new Map(),_archiveAllData:new Map(),
+    _archiveAllDelta:new Map(),_archiveBootstrapConsumed:false,_archiveBootstrapUrl:url+'&initial=1',
+    _archiveBootstrapFetchPromise:new Promise(resolve=>{abort=()=>{controller.abort();resolve(null);};}),
+    ARCHIVE_ALL_FETCH_TIMEOUT_MS:45000};
+  const context={sharedState:state,window:{__cccPerfRow(){},__cccArchiveSnapshot:snapshot},
+    performance:{now:()=>now},URLSearchParams,AbortController,setTimeout:()=>0,clearTimeout(){},
+    _archiveWindow:()=>'7d',_clientLog(){},_perfActiveElapsed:(a,b)=>b-a,_perfLongTaskMs:()=>0,
+    _convResourceTiming:()=>null,_perfEvent:(kind,ms)=>events.push({kind,ms}),
+    backgroundApiFetch:()=>{throw Error('unexpected request');}};
+  vm.createContext(context); vm.runInContext(archiveLoader,context);
+  const fill={painted:false};
+  const read=context.loadArchiveAll({initial:true,controller,fill});
+  fill.painted=painted;
+  if (sentAt) snapshot.recentStart=sentAt;
+  now=46000; abort();
+  assert.equal(await read,null);
+  return events.filter(e=>e.kind==='list_read'||e.kind==='list_fill');
+}
+test('a preview held back behind saved rows is timed only from its real request (CCC-1020)',async()=>{
+  assert.deepEqual(await previewBeacons({painted:true}),[],'never sent: nothing to time');
+  assert.deepEqual(await previewBeacons({painted:true,sentAt:45500}),[{kind:'list_fill',ms:500}]);
+  assert.deepEqual(await previewBeacons({painted:false}),[{kind:'list_read',ms:45000}],
+    'without saved rows the user really waited');
+});
