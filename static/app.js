@@ -3425,6 +3425,22 @@
     // cover that path too.
     document.addEventListener('freeze', _perfMarkHidden);
     document.addEventListener('resume', _perfMarkVisible);
+    // Hidden time from before this script ran, recorded by the document's
+    // first script (CCC-1026: iOS loaded the page in the background, suspended
+    // the app mid-parse and showed it 91 s later, so document.hidden was
+    // already false here). WebKit has no visibility-state timeline to ask.
+    const bootVis = typeof window !== 'undefined' && window.__cccBootVis;
+    if (Array.isArray(bootVis)) {
+      document.removeEventListener('visibilitychange', bootVis.on);
+      for (const [at, hidden] of bootVis) {
+        if (hidden) { if (_perfHiddenSince === null) _perfHiddenSince = at; }
+        else if (_perfHiddenSince !== null) {
+          _perfHiddenSegs.push([_perfHiddenSince, at]);
+          _perfHiddenSince = null;
+        }
+      }
+      if (!document.hidden) _perfMarkVisible();
+    }
     // A page that loads already hidden (a background window restored at
     // launch) gets no visibilitychange until it is shown, so without this
     // seed its throttled hidden stretch counted as load time (CCC-1201: an

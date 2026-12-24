@@ -1,0 +1,1 @@
+Startup timing no longer counts time a page spent in the background before its main script ran, so a phone that suspends CCC mid-load is not reported as a slow start. Pauses while the page is on screen still count.

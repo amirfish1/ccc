@@ -27,6 +27,7 @@ function loadPerf(opts) {
   const document = {
     hidden: !!(opts && opts.startHidden),
     addEventListener: (ev, fn) => { handlers[ev] = fn; },
+    removeEventListener: () => {},
   };
   const performance = { now: () => now };
   if (opts && opts.visibilityStates) {
@@ -36,9 +37,9 @@ function loadPerf(opts) {
   // Shadow setInterval so the heartbeat registers without keeping a real
   // 2s timer alive past the test run; _perfBeatCheck is driven manually.
   const setInterval = () => 0;
-  const out = new Function('document', 'performance', 'setInterval',
+  const out = new Function('document', 'performance', 'setInterval', 'window',
     body + '; return { active: _perfActiveElapsed, beat: _perfBeatCheck };')(
-    document, performance, setInterval);
+    document, performance, setInterval, { __cccBootVis: opts && opts.bootVis });
   return {
     active: out.active,
     beat: out.beat,
@@ -164,6 +165,33 @@ test('a page hidden since navigation start counts none of its startup', () => {
   const q = loadPerf({ startHidden: true, loadAt: 2000, visibilityStates: ['visible', 'hidden'] });
   q.setNow(5000);
   assert.equal(q.active(0, 5000), 2000);
+});
+
+test('hidden time before the app script ran is not startup time', () => {
+  // CCC-1026, replayed from iOS WebKit: loaded in the background, suspended
+  // mid-parse, shown 5 ms before app.js ran and saw a visible page.
+  const p = loadPerf({ loadAt: 8325, bootVis: [[16, true], [8320, false]] });
+  assert.equal(p.active(0, 9000), 9000 - 8304);
+  // A stall in a page that was visible throughout is a real wait.
+  const q = loadPerf({ loadAt: 10521, bootVis: [[21, false]] });
+  assert.equal(q.active(0, 11000), 11000);
+  // Still hidden when the app script runs: counts until it is shown.
+  const r = loadPerf({ startHidden: true, loadAt: 500, bootVis: [[20, true]] });
+  r.setNow(5000); r.show();
+  assert.equal(r.active(0, 5600), 620);
+});
+
+test('the document records visibility before any other script', () => {
+  const html = fs.readFileSync(require('node:path').join(__dirname, '../static/index.html'), 'utf8');
+  const first = html.slice(html.indexOf('<script'), html.indexOf('</script>'));
+  let hidden = true, now = 16;
+  const on = {};
+  const window = {};
+  const document = { get hidden() { return hidden; }, addEventListener: (ev, fn) => { on[ev] = fn; } };
+  new Function('window', 'document', 'performance', first.slice(first.indexOf('>') + 1))(
+    window, document, { now: () => now, mark() {} });
+  hidden = false; now = 8320; on.visibilitychange();
+  assert.deepEqual(Array.from(window.__cccBootVis), [[16, true], [8320, false]]);
 });
 
 test('reader-only popouts never start the archive_load clock', () => {

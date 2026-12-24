@@ -4,7 +4,9 @@
 <head>
 <meta charset="utf-8">
 <meta id="cccArchivePaging" name="ccc-archive-paging" content="1">
-<script>performance.mark?.('ccc-document-parser-start');</script>
+<script>performance.mark?.('ccc-document-parser-start');
+/* Visibility from the first script on: app.js adopts it (CCC-1026). */
+(function(d,p){var v=window.__cccBootVis=[[p.now(),d.hidden]];v.on=function(){v.push([p.now(),d.hidden])};d.addEventListener('visibilitychange',v.on)})(document,performance);</script>
 <style>
   :root {
     --ccc-app-chrome-height: 44px;

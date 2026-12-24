@@ -4909,6 +4909,12 @@
         detail.storage_start_ms = Math.round(readStart.startTime);
         detail.storage_read_ms = Math.round(readEnd.startTime - readStart.startTime);
       }
+      // CCC-1026: a pause with the page visible throughout is a real wait. A
+      // hidden+shown pair right after it means the app was suspended.
+      const vis = window.__cccBootVis;
+      if (Array.isArray(vis) && (vis.length > 1 || vis[0][1])) {
+        detail.boot_vis = vis.slice(0, 8).map(([at, hidden]) => [Math.round(at), hidden ? 'hidden' : 'visible']);
+      }
 
       if (popout) detail.popout = popout.slice(0, 40);
       try {
