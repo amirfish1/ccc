@@ -38,10 +38,10 @@ from pathlib import Path
 _SYNC_MIN_INTERVAL_S = 10.0
 _CHUNK_CHARS = 1100
 _MAX_FILE_BYTES = 2_000_000
-_SCHEMA_VERSION = "3"
+_SCHEMA_VERSION = "4"
 _CLOSE_MATCH = 0.75  # share of the file's best score a newer passage needs to lead it
 
-_DAILY_MATCH = 0.5  # share of the best note's score a day summary needs to be added
+_DAILY_MATCH = 0.5  # share of the query's words a day summary must mention to be added
 
 _lock = threading.Lock()
 _last_sync: dict[str, float] = {}
@@ -305,6 +305,12 @@ def _connect() -> sqlite3.Connection:
             title, body, path UNINDEXED, kind UNINDEXED, date UNINDEXED,
             tokenize='porter unicode61'
         );
+        -- Apart, because word rarity is counted per table: day summaries in
+        -- `note` would shift the ranking of every other note.
+        CREATE VIRTUAL TABLE IF NOT EXISTS day USING fts5(
+            title, body, path UNINDEXED, kind UNINDEXED, date UNINDEXED,
+            tokenize='porter unicode61'
+        );
         CREATE TABLE IF NOT EXISTS src (
             path TEXT PRIMARY KEY, mtime REAL, size INTEGER, first INTEGER, last INTEGER
         );
@@ -334,7 +340,8 @@ def sync(conn: sqlite3.Connection, *, force: bool = False) -> int:
         for p in [*gone, *changed]:
             row = conn.execute("SELECT first, last FROM src WHERE path=?", (p,)).fetchone()
             if row and row[0] is not None:
-                conn.execute("DELETE FROM note WHERE rowid BETWEEN ? AND ?", row)
+                for table in ("note", "day"):
+                    conn.execute(f"DELETE FROM {table} WHERE rowid BETWEEN ? AND ?", row)
             conn.execute("DELETE FROM src WHERE path=?", (p,))
         nxt = (conn.execute("SELECT max(last) FROM src").fetchone()[0] or 0) + 1
         for p in changed:
@@ -344,7 +351,7 @@ def sync(conn: sqlite3.Connection, *, force: bool = False) -> int:
             except (OSError, ValueError):
                 chunks = []  # unreadable now; retried when the file changes again
             conn.executemany(
-                "INSERT INTO note (rowid, title, body, path, kind, date) VALUES (?,?,?,?,?,?)",
+                f"INSERT INTO {'day' if kind == 'daily' else 'note'} (rowid, title, body, path, kind, date) VALUES (?,?,?,?,?,?)",
                 [(nxt + i, t, b, p, kind, d) for i, (t, b, d) in enumerate(chunks)])
             span = (nxt, nxt + len(chunks) - 1) if chunks else (None, None)
             conn.execute("INSERT INTO src VALUES (?,?,?,?,?)", (p, mtime, size, *span))
@@ -439,20 +446,19 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
         aliases = _aliases()
         words = [[t, *aliases.get(t, [])] for t in terms]
         match = " OR ".join(f'"{w}"' for group in words for w in group)
-        columns = "SELECT title, body, path, kind, date, bm25(note, 3.0, 1.0) FROM note WHERE note MATCH ? AND "
-        where, params = "kind != 'daily'", [match]
-        if kinds:
-            where = f"kind IN ({','.join('?' * len(kinds))})"
-            params += kinds
-        rows = conn.execute(f"{columns}{where} ORDER BY 6 LIMIT 80", params).fetchall()
-        daily = [] if kinds else conn.execute(f"{columns}kind = 'daily' ORDER BY 6 LIMIT 20", [match]).fetchall()
+        def fetch(table, where, params, most):
+            return conn.execute(
+                f"SELECT title, body, path, kind, date, bm25({table}, 3.0, 1.0) FROM {table} "
+                f"WHERE {table} MATCH ? {where} ORDER BY 6 LIMIT {most}", [match, *params]).fetchall()
+        rows = fetch("note", f"AND kind IN ({','.join('?' * len(kinds))})" if kinds else "", kinds or (), 80)
+        daily = [] if kinds else fetch("day", "", (), 20)
     except sqlite3.Error:
         return []
     finally:
         conn.close()
     stems = [[_stem(w) for w in group] for group in words]
     now = time.time()
-    scored = []
+    scored, days = [], []
     for title, body, path, kind, date, rank in [*rows, *daily]:
         low = f"{title} {body}".lower()
         covered = sum(any(re.search(r"\b" + re.escape(s), low) for s in group)
@@ -461,12 +467,13 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
         # document mentions everything, so a note written to state a fact leads it.
         fresh = 1 + 0.3 * 0.5 ** (_age_days(date, now) / 30)
         weight = fresh * (0.8 if kind == "doc" else 1.0)
-        scored.append((-rank * (0.4 + covered) * weight, date or "", title, body, path, kind))
+        row = (-rank * (0.4 + covered) * weight, date or "", title, body, path, kind)
+        if kind != "daily":
+            scored.append(row)
+        elif covered >= _DAILY_MATCH:
+            days.append(row)
     scored.sort(key=lambda r: (r[0], r[1]), reverse=True)
-    picked = _newer_first([r for r in scored if r[5] != "daily"])[:limit]
-    extra = next((r for r in scored if r[5] == "daily"), None)
-    if extra and (not picked or extra[0] >= _DAILY_MATCH * picked[0][0]):
-        picked.append(extra)
+    picked = _newer_first(scored)[:limit] + sorted(days, reverse=True)[:1]
     out = []
     for score, date, title, body, path, kind in picked:
         out.append({"title": title, "text": _excerpt(body, terms, excerpt_chars * (2 if len(out) < 2 else 1)), "path": path,

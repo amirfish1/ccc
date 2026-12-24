@@ -157,6 +157,10 @@ def test_day_summary_is_added_and_never_takes_a_notes_place(notes_env):
         write(notes_env / f"docs/daily/2026-03-{d:02}.md", f"## Decisions\nWidget refund window. Widget refund window, day {d}.\n")
     hits = nf.search("widget refund window", limit=3)
     assert [h["kind"] for h in hits] == ["memory", "memory", "memory", "daily"]
+    (notes_env / "sources.json").write_text("{}")
+    without = nf.search("widget refund window", limit=3)
+    assert without == hits[:3]  # same order and scores as with no summaries at all
+    (notes_env / "sources.json").write_text(json.dumps({"daily": [str(notes_env / "docs/daily/*.md")]}))
     assert [h["kind"] for h in nf.search("widget refund window", limit=3, kinds=("memory",))] == ["memory"] * 3
     write(notes_env / "docs/daily/2026-04-01.md", "The gizmo is blue.\n")
     assert [h["kind"] for h in nf.search("gizmo blue")] == ["daily"]
