@@ -798,7 +798,10 @@
     return null;
   }
 
+  let nativeSttStarting = false;
   async function toggleNativeSpeechRecognition(paneId) {
+    // A second tap while the first start is still in flight must not start twice.
+    if (nativeSttStarting) return;
     const SR = nativeSpeechPlugin();
     if (sharedState._sttRecording) { (0, sharedState.stopSpeechRecognition)(); return; }
     let textarea = null;
@@ -806,6 +809,7 @@
     else if (paneId === 'simple-home') textarea = document.getElementById('simpleComposerInput');
     else textarea = (0, sharedState.composerInputForPane)(paneId) || sharedState.$convInput;
     if (!textarea) { (0, sharedState.showOpToast)('Input target not found.', 'error'); return; }
+    nativeSttStarting = true;
     try {
       const avail = await SR.available();
       if (!avail || !avail.available) { (0, sharedState.showOpToast)('Speech recognition unavailable on this device.', 'error'); return; }
@@ -829,15 +833,25 @@
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
         setTimeout(() => { sharedState._sttUpdatingText = false; }, 0);
       });
-      sharedState._nativeSttListener = { remove: () => listener.remove(), stop: () => SR.stop() };
+      const own = sharedState._nativeSttListener = { remove: () => listener.remove(), stop: () => SR.stop() };
+      // syncActivePaneChrome stops a recording whose conversation is not the
+      // open one, so record the owner before it starts.
+      sharedState._sttActivePaneId = paneId;
+      sharedState._sttActiveConvId = sharedState.currentConversation;
       await SR.start({ language: 'en-US', maxResults: 1, partialResults: true, popup: false });
       sharedState._sttRecording = true;
-      sharedState._sttActivePaneId = paneId;
+      // The phone can end a recording itself; keep the button truthful.
+      const ended = await SR.addListener('listeningState', (data) => {
+        if (data?.status === 'stopped' && sharedState._nativeSttListener === own) (0, sharedState.stopSpeechRecognition)();
+      });
+      own.remove = () => { listener.remove(); ended.remove(); };
       (0, sharedState.updateMicButtonsState)();
     } catch (err) {
       (0, sharedState.showOpToast)('Speech recognition failed: ' + (err && err.message || err), 'error');
       sharedState._sttRecording = false;
       (0, sharedState.updateMicButtonsState)();
+    } finally {
+      nativeSttStarting = false;
     }
   }
 

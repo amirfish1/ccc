@@ -24,3 +24,36 @@ test('a blocked mic in the iPhone app does not mention a browser URL bar', () =>
   assert.match(first, /iPhone Settings/);
   assert.doesNotMatch(first, /URL bar/);
 });
+
+test('one tap starts one recording owned by the open conversation; the next tap stops it', async () => {
+  const from = source.indexOf('  function nativeSpeechPlugin() {');
+  const code = source.slice(from, source.indexOf('  function toggleSpeechRecognition(', from));
+  const calls = [], listeners = {};
+  const SR = {
+    available: async () => ({ available: true }),
+    requestPermissions: async () => ({ speechRecognition: 'granted' }),
+    addListener: async (name, fn) => { listeners[name] = fn; return { remove() { delete listeners[name]; } }; },
+    start: async () => { calls.push('start'); },
+    stop: async () => { calls.push('stop'); },
+  };
+  const input = { value: 'Hi', selectionStart: 2, selectionEnd: 2, dispatchEvent() {} };
+  const state = {
+    currentConversation: 'conv-a', _sttRecording: false, _sttActiveConvId: null,
+    composerInputForPane: () => input, showOpToast: m => assert.fail(m), updateMicButtonsState() {},
+    stopSpeechRecognition() { state._nativeSttListener.stop(); state._nativeSttListener.remove(); state._nativeSttListener = null; state._sttRecording = false; },
+  };
+  const toggle = new Function('window', 'navigator', 'sharedState', `${code}; return toggleNativeSpeechRecognition;`)(
+    { Capacitor: { Plugins: { SpeechRecognition: SR } } }, { userAgent: 'CCC-iOS' }, state);
+  await Promise.all([toggle('p1'), toggle('p1')]);
+  assert.deepEqual(calls, ['start']);
+  assert.equal(state._sttActiveConvId, 'conv-a');
+  listeners.partialResults({ matches: ['there'] });
+  assert.equal(input.value, 'Hi there');
+  await toggle('p1');
+  assert.deepEqual(calls, ['start', 'stop']);
+  assert.equal(state._sttRecording, false);
+  assert.deepEqual(Object.keys(listeners), []);
+  await toggle('p1');
+  listeners.listeningState({ status: 'stopped' });
+  assert.equal(state._sttRecording, false, 'the phone ending it updates the button');
+});
