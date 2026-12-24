@@ -92,6 +92,10 @@ def _get_claude_credentials():
             if val.startswith("{"):
                 try:
                     data = json.loads(val)
+                    # Claude Code nests the login under "claudeAiOauth" here too.
+                    nested = data.get("claudeAiOauth")
+                    if isinstance(nested, dict):
+                        data = {**data, **nested}
                     token = data.get("accessToken") or data.get("oauthToken") or data.get("token")
                     if token:
                         return {"oauth_token": token}
