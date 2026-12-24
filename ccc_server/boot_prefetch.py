@@ -13,6 +13,10 @@ that ahead of the loads brought the cold total from 30.5 s to 4.9 s.
 
 A residency probe (``preadv2`` with ``RWF_NOWAIT`` on a few random pages)
 skips files that are already cached, so a warm restart does no extra work.
+One missing page is enough to read the file. A store with 6 of 64 probed pages
+missing used to count as cached; loading it then took 5 s instead of 1, one
+scattered read at a time on a busy disk (CCC-1024). Cached chunks cost almost
+nothing to skip, so there is no share too small to be worth reading.
 """
 
 import errno
@@ -23,8 +27,8 @@ import threading
 import time
 
 PROBE_PAGES = 64
-# Prefetch when at least this share of the probed pages is not cached.
-COLD_SHARE = 0.125
+# Times warm() goes over the stores, the first included.
+WARM_PASSES = 3
 CHUNK = 1 << 20
 _PAGE = 4096
 
@@ -139,6 +143,7 @@ def read_sequential(path):
     total = offset = 0
     fd = os.open(path, os.O_RDONLY)
     try:
+        size = os.fstat(fd).st_size
         try:
             os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_SEQUENTIAL)
         except (AttributeError, OSError):
@@ -151,8 +156,8 @@ def read_sequential(path):
                     got = nowait_read(fd, buf, offset)
                     if got is None:
                         nowait = False
-                    elif got == CHUNK:
-                        offset += CHUNK
+                    elif got == CHUNK or (got and offset + got >= size):
+                        offset += got
                         continue
                 except BlockingIOError:
                     pass
@@ -171,7 +176,7 @@ def _prefetch_one(path, log):
     share = cold_share(path)
     entry = {"path": str(path), "cold_share": share, "bytes": 0, "seconds": 0.0}
     name = os.path.basename(str(path))
-    if share is None or share < COLD_SHARE:
+    if not share:
         entry["skipped"] = True
         if share is not None:
             log(f"  [boot-prefetch] {name}: {round(share * PROBE_PAGES)}/{PROBE_PAGES} pages cold, skipped")
@@ -217,25 +222,36 @@ def warm(paths, *, timeout, log=print):
     The outgoing dashboard calls this while it still serves requests, so the
     disk read (640 MB, 2-6 s depending on what else uses the disk) no longer
     happens inside the outage. No residency threshold: cached chunks cost
-    almost nothing to skip. Returns False when ``timeout`` ran out first; the
+    almost nothing to skip. A busy host drops some of these pages again while the
+    rest is still being read, so further passes read those back (CCC-1024).
+    Returns False when ``timeout`` ran out first; the
     read then carries on behind the caller and boot prefetches what is left.
     """
     if os.environ.get("CCC_BOOT_PREFETCH", "1") == "0":
         return True
     t0 = time.perf_counter()
-    done = [0]
+    done = [0] * WARM_PASSES
 
     def run():
-        for path in paths:
-            try:
-                done[0] += read_sequential(path)
-            except (OSError, AttributeError):
-                continue  # Missing WAL or unreadable store: boot copes.
+        todo, seen = paths, []
+        for i in range(WARM_PASSES):
+            for path in todo:
+                if not i:
+                    seen.append(path)  # ``paths`` may be a generator.
+                try:
+                    done[i] += read_sequential(path)
+                except (OSError, AttributeError):
+                    continue  # Missing WAL or unreadable store: boot copes.
+            if not done[i]:
+                return
+            todo = seen
 
     thread = threading.Thread(target=run, name="ccc-restart-warm", daemon=True)
     thread.start()
     thread.join(timeout)
     finished = not thread.is_alive()
+    again = sum(done[1:])
     log(f"  [restart-warm] boot stores {'cached' if finished else 'still reading'}, "
-        f"{done[0] / 1e6:.0f} MB from disk in {time.perf_counter() - t0:.2f}s")
+        f"{done[0] / 1e6:.0f} MB from disk in {time.perf_counter() - t0:.2f}s"
+        + (f", {again / 1e6:.0f} MB read again" if again else ""))
     return finished

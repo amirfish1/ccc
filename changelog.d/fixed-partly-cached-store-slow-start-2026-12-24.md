@@ -1,0 +1,1 @@
+- Dashboard starts faster on a busy machine. A session store with only a few pages missing from memory was treated as fully cached and then loaded one slow read at a time; it is now read ahead in one go, and a restart re-reads anything the system dropped while it was warming up.

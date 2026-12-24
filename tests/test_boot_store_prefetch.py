@@ -50,7 +50,7 @@ def _check_cold_then_warm(path):
     _evict(path)
     # Probe once only: a miss starts kernel readahead, so a second probe reads warmer.
     result = boot_prefetch.prefetch([path], log=lambda _m: None)[0]
-    assert result["cold_share"] >= boot_prefetch.COLD_SHARE
+    assert result["cold_share"] > 0
     assert result["bytes"] > 0 and not result.get("skipped")
     assert boot_prefetch.cold_share(path) == 0.0
     again = boot_prefetch.prefetch([path], log=lambda _m: None)[0]
@@ -83,6 +83,54 @@ def test_restart_warm_caches_stores_without_a_threshold(tmp_path, monkeypatch):
         assert len(logs) == 1 and "[restart-warm]" in logs[0] and "[boot-prefetch]" not in logs[0]
     finally:
         shutil.rmtree(path.parent, ignore_errors=True)
+
+
+def test_one_missing_page_is_enough_to_read_a_store(monkeypatch):
+    # CCC-1024: 6 of 64 pages missing was skipped as cached; the load took 5 s.
+    shares = {"meta": 1 / 64, "archive": 0.0, "wal": None}
+    monkeypatch.setattr(boot_prefetch, "cold_share", shares.get)
+    reads = []
+    monkeypatch.setattr(boot_prefetch, "read_sequential", lambda p: reads.append(p) or 1)
+    results = boot_prefetch.prefetch(["meta", "archive", "wal"], log=lambda _m: None)
+    assert reads == ["meta"]
+    assert [bool(r.get("skipped")) for r in results] == [False, True, True]
+
+
+def test_cached_file_reads_nothing_from_disk(tmp_path):
+    # Not a whole number of chunks: the short tail counted as a disk read.
+    path = _disk_file(tmp_path, (2 << 20) + 5000)
+    if path is None:
+        pytest.skip("no filesystem with non-blocking reads")
+    try:
+        _evict(path)
+        assert boot_prefetch.read_sequential(path) > 0
+        assert boot_prefetch.read_sequential(path) == 0
+    finally:
+        shutil.rmtree(path.parent, ignore_errors=True)
+
+
+def test_restart_warm_reads_back_what_was_dropped_meanwhile(monkeypatch):
+    monkeypatch.delenv("CCC_BOOT_PREFETCH", raising=False)
+    cold = {"meta": [8_000_000, 3_000_000], "archive": [9_000_000]}
+    reads = []
+
+    def read(path):
+        reads.append(path)
+        return cold[path].pop(0) if cold[path] else 0
+
+    monkeypatch.setattr(boot_prefetch, "read_sequential", read)
+    logs = []
+    assert boot_prefetch.warm(iter(["meta", "archive"]), timeout=30, log=logs.append)
+    assert reads == ["meta", "archive"] * 3  # The last pass finds nothing missing.
+    assert "17 MB from disk" in logs[0] and "3 MB read again" in logs[0]
+
+
+def test_restart_warm_stops_when_pages_keep_disappearing(monkeypatch):
+    monkeypatch.delenv("CCC_BOOT_PREFETCH", raising=False)
+    reads = []
+    monkeypatch.setattr(boot_prefetch, "read_sequential", lambda p: reads.append(p) or 1)
+    assert boot_prefetch.warm(["a"], timeout=30, log=lambda _m: None)
+    assert len(reads) == boot_prefetch.WARM_PASSES
 
 
 def test_restart_warm_gives_up_on_a_stalled_disk(monkeypatch):
