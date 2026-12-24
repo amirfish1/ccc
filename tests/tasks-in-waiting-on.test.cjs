@@ -1,5 +1,6 @@
 // CCC-955: the session task list joins the "Waiting on" block's head line
-// while the transcript shows one, and returns above the composer otherwise.
+// while the transcript shows one, and returns above the composer otherwise:
+// outside the composer's own box (CCC-1034).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -60,7 +61,7 @@ test('Tasks ride in the Waiting on head and move back to the composer', async ()
         return {
           count: all.length,
           host: !el ? null : el.parentElement.classList.contains('clls-head') ? 'waiting-on'
-            : el.parentElement.classList.contains('conv-input-bar') ? 'composer' : 'other',
+            : el.parentElement === paneEl && el.compareDocumentPosition(paneEl.querySelector('.conv-input-bar')) & 4 ? 'above-composer' : 'other',
           afterLabel: !!el && !!el.previousElementSibling
             && el.previousElementSibling.classList.contains('clls-label'),
           summary: el ? el.querySelector('summary').textContent : '',
@@ -109,10 +110,10 @@ test('Tasks ride in the Waiting on head and move back to the composer', async ()
       return { alone, merged, redrawn, back, stripHeight, done, retired, reads, readsAfterReply };
     });
     const summary = 'Tasks 1 of 2 · next: Second';
-    assert.deepEqual(result.alone, { count: 1, host: 'composer', afterLabel: false, summary, open: false });
+    assert.deepEqual(result.alone, { count: 1, host: 'above-composer', afterLabel: false, summary, open: false });
     assert.deepEqual(result.merged, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: false });
     assert.deepEqual(result.redrawn, { count: 1, host: 'waiting-on', afterLabel: true, summary, open: true });
-    assert.deepEqual(result.back, { count: 1, host: 'composer', afterLabel: false, summary, open: true });
+    assert.deepEqual(result.back, { count: 1, host: 'above-composer', afterLabel: false, summary, open: true });
     assert.equal(result.done.summary, 'Tasks 1 of 1 · all done');
     assert.equal(result.readsAfterReply, 0);
     assert.equal(result.reads, 1);

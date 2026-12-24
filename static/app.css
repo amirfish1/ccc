@@ -33697,6 +33697,16 @@ body.mobile-ask-open .mobile-bottom-nav { z-index: 950; }
 .session-tasks-mark { flex: none; width: 1em; text-align: center; }
 .session-tasks-mark + .session-tasks-num { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .session-tasks > ol > li.session-tasks-more { color: var(--text-muted); padding-left: 1.6em; }
+/* CCC-1034: just above the composer box, not inside it. The model row of the
+   pane grid is free here: only a new session shows the model picker. */
+.conv-pane > .session-tasks { grid-area: model; order: 3; flex: 0 0 auto; min-width: 0; margin: 6px 14px 0; }
+.conv-pane:has(> .conv-input-context.is-new-session) > .session-tasks,
+.conv-pane.is-cwd-editing > .session-tasks,
+.conv-pane > .session-tasks:not(:has(~ .conv-input-bar.visible)),
+body.subagent-readonly .conv-pane > .session-tasks { display: none; }
+@media (pointer: coarse), (max-width: 700px) {
+  .conv-pane > .session-tasks { margin: 4px 8px 0; }
+}
 /* CCC-955: while the transcript shows "Waiting on", the list rides in that
    block's head line instead of taking its own box above the composer. */
 .clls-head > .session-tasks.is-in-lane {

@@ -538,7 +538,7 @@
     if (!paneEl) return;
     // The model picker strip is a singleton wired by id: a clone is dead UI
     // (it showed up when splitting from the New session view, CCC-875).
-    paneEl.querySelectorAll('.status-rail, .status-rail-restore, .conv-model-picker-strip').forEach(el => el.remove());
+    paneEl.querySelectorAll('.status-rail, .status-rail-restore, .conv-model-picker-strip, .session-tasks').forEach(el => el.remove());
     (0, sharedState.syncPaneHasFlags)(paneEl);
   }
 

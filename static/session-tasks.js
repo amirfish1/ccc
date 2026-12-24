@@ -38,14 +38,14 @@
   }
 
   // Where the strip goes: the head line of this session's "Waiting on" block
-  // when the transcript shows one, else the top of the composer bar.
+  // when the transcript shows one, else just above the composer box (CCC-1034).
   function hostFor(paneEl, sid) {
     const lanes = paneEl.querySelectorAll('.conv-live-lane-strip');
     const lane = lanes.length ? lanes[lanes.length - 1] : null;
     const head = lane && lane.dataset.sid === sid ? lane.querySelector(':scope > .clls-head') : null;
     if (head) return { el: head, after: head.querySelector(':scope > .clls-label'), inLane: true };
     const bar = paneEl.querySelector('.conv-input-bar');
-    return bar ? { el: bar, after: null, inLane: false } : null;
+    return bar ? { el: bar.parentElement, before: bar, inLane: false } : null;
   }
 
   function summaryHtml(view) {
@@ -90,9 +90,9 @@
       });
       paneStrip.set(paneEl, strip);
     }
-    // `after` is the node the strip follows (null: first child).
-    if (strip.parentNode !== host.el || strip.previousSibling !== host.after) {
-      host.el.insertBefore(strip, host.after ? host.after.nextSibling : host.el.firstChild);
+    // Above the composer, other strips may sit between; only the parent counts.
+    if (strip.parentNode !== host.el || (host.inLane && strip.previousSibling !== host.after)) {
+      host.el.insertBefore(strip, host.inLane ? (host.after ? host.after.nextSibling : host.el.firstChild) : host.before);
     }
     strip.classList.toggle('is-in-lane', host.inLane);
     // Same session: the element's own state is current (its toggle event,
