@@ -25,6 +25,19 @@ test('a changed ask draws only that ask', () => {
   assert.doesNotMatch(html, /UNCHANGED/);
 });
 
+test('a footer that shares a line with its tags still draws a card', () => {
+  const assessment = 'COMPLETION: {"version":1,"scope":{"goal":"Ship the example"}}';
+  for (const text of [`Done.\n\n<session-state>UNCHANGED\n${assessment}\n</session-state>`,
+    `Done.\n\n<session-state>\nUNCHANGED\n${assessment}</session-state>`,
+    `Done.\n\n<session-state>DID: Shipped it\n${assessment}\n</session-state>`]) {
+    const html = render(text + '\n\nAfter.');
+    assert.match(html, /session-state-block/);
+    assert.doesNotMatch(html, /&lt;\/?session-state|UNCHANGED|"version"/);
+    assert.match(html, /After\./, 'text after the footer still shows');
+  }
+  assert.match(render('<session-state> is the tag agents end with.'), /is the tag agents end with/);
+});
+
 test('the live row keeps its last state', () => {
   const src = fs.readFileSync(require.resolve('../static/conversation-core.js'), 'utf8');
   const start = src.indexOf('  function _ultraFreshCarryState');

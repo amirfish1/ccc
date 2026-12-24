@@ -809,17 +809,18 @@
       // Render as a styled card instead of raw <session-state> tags + KEY:
       // pairs in the prose. Detect first so the block doesn't get partially
       // gobbled by the table or list logic below.
-      if (/^\s*(?:<!--\s*)?<session-state>\s*UNCHANGED[.\s]*<\/session-state>(?:\s*-->)?\s*$/i.test(line)) {
-        i++;
-        continue;
-      }
-      if (/^\s*(?:<!--\s*)?<session-state>\s*$/.test(line)) {
-        i++;
-        const start = i;
-        while (i < lines.length && !/^\s*<\/session-state>(?:\s*-->)?\s*$/.test(lines[i])) i++;
-        const body = lines.slice(start, i).join('\n');
-        if (i < lines.length) i++;  // skip closing tag
-        out.push(renderSessionStateBlock(body));
+      // Agents also write the first field on the opening tag's line, or close
+      // the block at the end of the last field's line (CCC-1032).
+      const footerOpen = /^\s*(?:<!--\s*)?<session-state>\s*(?=$|UNCHANGED\b|(?:<!--\s*)?[A-Z_]+:)(.*)$/i.exec(line);
+      if (footerOpen) {
+        const footerClose = /\s*<\/session-state>(?:\s*-->)?\s*$/i;
+        const body = [];
+        for (let text = footerOpen[1]; ; text = lines[i]) {
+          i++;
+          body.push(text.replace(footerClose, ''));
+          if (footerClose.test(text) || i >= lines.length) break;
+        }
+        out.push(renderSessionStateBlock(body.join('\n')));
         continue;
       }
       // CCC-874: Devin CLI sometimes wraps a whole reply body in a bare
