@@ -2024,6 +2024,21 @@
             if (group) _kimiUpdateToolGroupHead(group);
           }
         }
+        // Claude panes: show the returned image under its tool call. It comes
+        // from the transcript, so it replaces the path render, which vanishes
+        // once a temp file is cleaned up (CCC-1046).
+        if (!_kimiPane && Array.isArray(ev.images) && ev.images.length && ev.tool_use_id) {
+          const escId = (window.CSS && CSS.escape) ? CSS.escape(String(ev.tool_use_id)) : String(ev.tool_use_id);
+          const row = $view.querySelector('.tool-call[data-tool-use-id="' + escId + '"]')
+            || (state._currentToolGroup && toolCallForResult(state._currentToolGroup, ev.tool_use_id));
+          const shown = $view.querySelector('.tool-result-images[data-tool-use-id="' + escId + '"]');
+          const cardHtml = row && !shown ? _toolResultImagesCardHtml(ev, renderedConversationId) : '';
+          if (cardHtml) {
+            const pathImage = row.nextElementSibling;
+            if (pathImage && pathImage.classList.contains('tool-inline-image')) pathImage.remove();
+            row.insertAdjacentHTML('afterend', cardHtml);
+          }
+        }
         if (_kimiPane) {
           // Webui panes: fold the result into the matching `.kimi-tool` row
           // (codex emits tool_result as a separate event keyed by call_id;

@@ -1,0 +1,1 @@
+- Pictures a Claude session opens or screenshots now show under the tool call, even after the temporary file is gone.

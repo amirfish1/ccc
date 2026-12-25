@@ -36336,12 +36336,21 @@ def _parse_conversation_event_unattributed(ev, line_num):
                     # Truncate aggressively — the UI is for glancing, not deep inspection.
                     if len(result_text) > 800:
                         result_text = result_text[:800] + "\n…"
-                    return {
+                    result_ev = {
                         "line": line_num, "ts": ts, "type": "tool_result",
                         "text": result_text,
                         "tool_use_id": item.get("tool_use_id", ""),
                         "is_error": bool(item.get("is_error")),
                     }
+                    # Read / screenshot tools return the picture itself. Ref it
+                    # from the transcript so it outlives a temp file (CCC-1046).
+                    result_images = [
+                        im for im in _extract_images_from_content(result_content, line=line_num)
+                        if im.get("kind") == "base64"
+                    ] if isinstance(result_content, list) else []
+                    if result_images:
+                        result_ev["images"] = result_images
+                    return result_ev
         return None
 
     if ev_type == "assistant":
@@ -40823,6 +40832,14 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             content = msg.get("content", "") if isinstance(msg, dict) else ""
             imgs = [im for im in _extract_images_from_content(content)
                     if im.get("kind") == "base64"]
+            if not imgs and isinstance(content, list):
+                # Claude tool_result images are nested one level down; the
+                # parser refs the first tool_result on the line.
+                nested = next((item.get("content") for item in content
+                               if isinstance(item, dict) and item.get("type") == "tool_result"), None)
+                if isinstance(nested, list):
+                    imgs = [im for im in _extract_images_from_content(nested)
+                            if im.get("kind") == "base64"]
             if not imgs:
                 # Codex: function_call_output.payload.output is a list that may
                 # carry input_image data URLs. The codex parser emits (line, idx)
