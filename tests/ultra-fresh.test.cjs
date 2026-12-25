@@ -55,6 +55,31 @@ test('a submitted turn survives delivery acknowledgment over an old finished sna
   assert.equal(context._applyLiveOverlayToRow(resumed).state, 'waiting', 'genuinely newer activity still wins');
 });
 
+test('a watched row agrees with its list row once the list has seen the prompt', () => {
+  // CCC-1042: a wake-up read as owner input only while the row was watched, so
+  // the row changed section, left the screen, was unwatched and came back.
+  const entry = {at: 1000, userAt: 5000, text: '', sessionState: null};
+  const context = { _ultraFresh: {entries: new Map(), recent: new Map([['s', entry]])},
+    sessionIsOptimisticallySending: () => false, preSendPreviewFor: () => null };
+  vm.createContext(context);
+  for (const name of ['_ultraFreshTime', '_ultraFreshWaitingAt', '_ultraFreshSendBarrier', '_ultraFreshCurrent']) {
+    const start = app.indexOf('  function ' + name + '(');
+    vm.runInContext(app.slice(start, app.indexOf('\n  }\n', start) + 4), context);
+  }
+  // List times are seconds, stream times milliseconds past the 1e12 boundary.
+  entry.at = 1.7e12; entry.userAt = 1.7e12 + 5000;
+  const current = modified => context._ultraFreshCurrent({session_id:'s', modified, session_state:{did:'listed'}});
+  const seen = {session_id:'s', modified:1.7e9 + 10, session_state:{did:'listed'}};
+  assert.equal(context._ultraFreshCurrent(seen), seen, 'the list attributes a prompt it has already read');
+  assert.equal(current(1.7e9 + 1)._ownerInputAt, entry.userAt, 'an unread prompt still counts at once');
+  entry.text = 'A reply.'; entry.at = 1.7e12 + 6000;
+  assert.equal(current(1.7e9 + 10)._ownerInputAt, 0);
+  assert.equal(current(1.7e9 + 10)._promptAt, entry.userAt, 'an older overlay is still rejected');
+  assert.equal(current(1.7e9 + 10).session_state.did, 'listed', 'a reply without a footer keeps the listed status');
+  const twice = context._ultraFreshCurrent(current(1.7e9 + 1));
+  assert.equal(twice._ownerInputAt, entry.userAt, 're-reading a freshened row does not change its verdict');
+});
+
 test('spawn text deltas expose authored choices when the complete footer arrives', () => {
   const frames = [];
   const context = { _ultraFresh: { entries: new Map([['s0', {}]]) },
@@ -387,7 +412,7 @@ test('ultra-fresh patches only top-four message slots, rotates on scroll/filter,
     assert.equal(retained.text, 'Fresh filtered message');
     assert.equal(retained.restored, 'Fresh filtered message');
     assert.equal(retained.watched, 0);
-    assert.ok(retained.cached <= 4);
+    assert.ok(retained.cached > 4 && retained.cached <= 64, 'off-screen snapshots are not forgotten');
     if(process.env.ULTRA_FRESH_SCREENSHOT) await page.screenshot({path:process.env.ULTRA_FRESH_SCREENSHOT});
     await page.setViewport({width:390,height:844});
     await page.evaluate(() => {document.querySelector('#convList').style.width='390px';});

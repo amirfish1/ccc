@@ -873,13 +873,22 @@
     const entry = sharedState._ultraFresh.entries.get(sid) || sharedState._ultraFresh.recent?.get(sid);
     if (!entry) return c;
     _ultraFreshSendBarrier(entry, c.session_id || c.id);
-    const ownerInputAt = Math.max(entry.userAt || 0, entry.sendAt || 0);
-    const waiting = ownerInputAt && _ultraFreshWaitingAt(c) <= ownerInputAt
+    // The stream cannot say who wrote a prompt, and it watches only rows on
+    // screen. Once the list row is as new as an event, the list's attribution
+    // and state stand: otherwise a wake-up reads as owner input only while the
+    // row is visible, so it changes section, leaves the screen and comes back
+    // (CCC-1042). A send from this browser is the owner's by definition.
+    const listAt = c._listModified ?? _ultraFreshTime(c.modified || c.mtime);
+    const userSeen = listAt >= entry.userAt;
+    // Any new prompt, whoever wrote it, answers older waits and older overlays.
+    const promptAt = Math.max(entry.userAt || 0, entry.sendAt || 0);
+    const ownerInputAt = userSeen ? entry.sendAt || 0 : promptAt;
+    const waiting = promptAt && _ultraFreshWaitingAt(c) <= promptAt
       ? { needs_approval: false, question_waiting: false } : {};
-    if (entry.userAt > entry.at || (entry.sendAt && entry.userAt === entry.at && !entry.text
+    if ((!userSeen && entry.userAt > entry.at) || (entry.sendAt && entry.userAt === entry.at && !entry.text
         && Date.now() - entry.sendAt < sharedState._SENDING_TIMEOUT_MS)) return Object.assign({}, c, waiting,
-      { last_event_type: 'user', state: 'working', _ownerInputAt: ownerInputAt,
-        session_state: null, last_assistant_text: '', last_assistant_preview: '' });
+      { last_event_type: 'user', state: 'working', _ownerInputAt: ownerInputAt, _promptAt: promptAt,
+        session_state: null, last_assistant_text: '', last_assistant_preview: '', _listModified: listAt });
     if (!entry.text) return c;
     if (sessionIsOptimisticallySending(c.session_id || c.id) && entry.at <= entry.sendAt) return c;
     // A newer user event from the ordinary list also invalidates a live reply.
@@ -892,10 +901,10 @@
       ? { _turnCompleteAt: completeAt, state: c.is_live ? 'idle' : 'ended', sidecar_status: 'idle',
           sidecar_in_flight: false, sidecar_tool: null, pending_tool: null, sidecar_ts: completeAt / 1000 }
       : {};
-    return Object.assign({}, c, waiting, settled, { last_assistant_text: entry.text, last_assistant_preview: entry.text,
-      _ownerInputAt: ownerInputAt,
+    return Object.assign({}, c, waiting, settled, { _listModified: listAt, last_assistant_text: entry.text, last_assistant_preview: entry.text,
+      _ownerInputAt: ownerInputAt, _promptAt: promptAt,
       archived: reopened && !(c.explicitly_archived ?? c.idea_ticket?.explicitly_archived) ? false : c.archived,
-      session_state: entry.sessionState || (entry.text === c.last_assistant_text ? c.session_state : null), last_event_type: 'assistant',
+      session_state: entry.sessionState || (listAt >= entry.at || entry.text === c.last_assistant_text ? c.session_state : null), last_event_type: 'assistant',
       modified: Math.max(Number(c.modified) || 0, entry.at / 1000) });
   }
 
@@ -1258,9 +1267,9 @@
       sharedState._ultraFresh.generation++;
       if (sharedState._ultraFresh.source) sharedState._ultraFresh.source.close();
       sharedState._ultraFresh.source = null;
-      // Resizing can briefly move a row outside the visible set. Retain four
-      // recent snapshots so a list refresh cannot restore older text while
-      // the stream reconnects; only the four visible sessions are watched.
+      // Scrolling, resizing and section changes move rows outside the visible
+      // set. Retain their snapshots so a repaint cannot restore older text or
+      // an older section (CCC-1042); only the four visible sessions are watched.
       for (const sid of sharedState._ultraFresh.entries.keys()) if (!ids.includes(sid)) {
         sharedState._ultraFresh.recent.delete(sid);
         sharedState._ultraFresh.recent.set(sid, sharedState._ultraFresh.entries.get(sid));
@@ -1271,7 +1280,7 @@
           || { at: 0, userAt: 0, text: '', sessionState: null, sendAt: 0, preSend: null });
         sharedState._ultraFresh.recent.delete(sid);
       }
-      while (sharedState._ultraFresh.recent.size > 4) sharedState._ultraFresh.recent.delete(sharedState._ultraFresh.recent.keys().next().value);
+      while (sharedState._ultraFresh.recent.size > 64) sharedState._ultraFresh.recent.delete(sharedState._ultraFresh.recent.keys().next().value);
       clearTimeout(sharedState._ultraFresh.connectTimer);
       sharedState._ultraFresh.connectTimer = null;
       if (key && typeof EventSource === 'function') {
@@ -2558,7 +2567,8 @@
     if (!ov || (!ov.is_live && !ov.codex_state)) return c;
     // An owner event supersedes the entire older activity snapshot, not
     // just its waiting flags: its idle state would erase Working as well.
-    if (c._ownerInputAt && _ultraFreshWaitingAt(ov) <= c._ownerInputAt) return c;
+    const promptAt = c._promptAt || c._ownerInputAt;
+    if (promptAt && _ultraFreshWaitingAt(ov) <= promptAt) return c;
     if (c._turnCompleteAt && _ultraFreshWaitingAt(ov) <= c._turnCompleteAt
         && ov.last_event_type === 'assistant' && !ov.pending_tool
         && !ov.needs_approval && !ov.question_waiting) return c;
