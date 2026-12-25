@@ -151,3 +151,23 @@ test('section rules and labelled lines render with room (CCC-940)', () => {
   // A whole-line bold title stays a pseudo-header, not a labelled line.
   assert.match(r.renderMarkdown('**Queue health**'), /md-h-pseudo/);
 });
+
+test('a bare image name is clickable and gets a thumbnail under the reply (CCC-1049)', () => {
+  const renderer = createRenderer({ activeSessionId: () => 'sid-1' });
+  const reply = 'It is in Downloads as `save-18-percent.png`, data in `prospects.csv`.';
+  const html = renderer.renderMarkdown(reply);
+  assert.match(html, /class="path-link" data-path="save-18-percent\.png"/);
+  assert.doesNotMatch(html, /data-path="prospects\.csv"/);
+  const gallery = renderer.replyImagesHtml(reply);
+  assert.match(gallery, /src="\/api\/media\?path=save-18-percent\.png&amp;session_id=sid-1&amp;preview=1"/);
+  assert.equal((gallery.match(/<figure>/g) || []).length, 1);
+});
+
+test('reply thumbnails skip code blocks, remote and rendered images, and merge one name', () => {
+  const renderer = createRenderer({ activeSessionId: () => '' });
+  assert.equal(renderer.replyImagesHtml('```\ncp a.png b.png\n```\n![x](/tmp/c.png) https://x.test/d.png `*.png`'), '');
+  const gallery = renderer.replyImagesHtml('Saved /tmp/out/shot.png. See `shot.png`.', 'other');
+  assert.equal((gallery.match(/<figure>/g) || []).length, 1);
+  assert.match(gallery, /path=%2Ftmp%2Fout%2Fshot\.png&amp;session_id=other/);
+  assert.match(renderer.renderInline('Saved /tmp/out/shot.png.'), /data-path="\/tmp\/out\/shot\.png"/);
+});

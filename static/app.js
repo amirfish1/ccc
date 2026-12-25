@@ -2579,7 +2579,8 @@
     linkifySessionRefs,
     WATCHTOWER_TICKET_REF_RE,
     linkifyWatchtowerTicketRefs,
-    linkifyPath } = window.CCCConversationText.createRenderer({
+    linkifyPath,
+    replyImagesHtml } = window.CCCConversationText.createRenderer({
     cleanIssuePrompt: (...args) => cleanIssuePrompt(...args),
     sidebarRowDisplayTitle: (...args) => sidebarRowDisplayTitle(...args),
     shortSessionId: (...args) => shortSessionId(...args),
@@ -2967,6 +2968,7 @@
       renderMarkdown,
       renderDevinSummaryBlock,
       _linkifyEscapedUrls,
+      replyImagesHtml,
     },
     helpers: {
       activePaneId,

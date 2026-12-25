@@ -1104,6 +1104,43 @@
 
   const INLINE_CODE_PATH_RE = /^(https?:\/\/\S+|~\/[\w./@#:\-+]*|\/[\w./@#:\-+]*|[\w./@#:\-+]+\.(md|ts|tsx|js|jsx|py|json|yaml|yml|css|html|sql|prisma|sh|png|jpe?g|gif|webp|svg|bmp|pdf|txt|csv|log|toml|xml|swift|rb|go|rs|java|c|h|cpp|mp4|mov|webm))$/;
 
+  const IMAGE_PATH_RE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+  const BARE_IMAGE_NAME_RE = /^[\w.@-]+\.(?:png|jpe?g|gif|webp|svg)$/i;
+
+  // CCC-1049: thumbnails for the local image files a reply names (inline code,
+  // Markdown links or plain paths), shown under the reply. A name the server
+  // cannot resolve removes its own tile.
+  function replyImagesHtml(text, sid) {
+    const prose = String(text || '').replace(/^\s*(```|~~~)[\s\S]*?^\s*\1[^\n]*$/gm, '');
+    if (!/\.(?:png|jpe?g|gif|webp|svg)/i.test(prose)) return '';
+    const found = new Map();
+    const re = /`([^`\n]+)`|(!?)\[[^\]\n]*\]\(([^)\n]+)\)|(?:^|[\s(])((?:~\/|\/|(?:[\w.-]+\/)+)[\w.\/@-]+\.(?:png|jpe?g|gif|webp|svg))(?![\w\/-])/gim;
+    let m;
+    while ((m = re.exec(prose))) {
+      if (m[2]) continue; // ![…](…) already renders as an image
+      const path = normalizeMarkdownLinkTarget(m[1] || m[3] || m[4]);
+      if (!IMAGE_PATH_RE.test(path) || /^[a-z][a-z0-9+.-]*:/i.test(path)) continue;
+      if (_isPlaceholderPathToken(path) || _isInternalApiPathToken(path) || /[*?<>{}]/.test(path)) continue;
+      // Uploads already render inline from their path.
+      if (/\/\.claude\/(?:command-center\/)?(?:pasted-images|annotation-screenshots)\//.test(path)) continue;
+      if (m[1] && !_shouldLinkifyInlineCodePath(path)) continue;
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      // One tile per file name; a fuller path beats a bare mention.
+      if (!found.has(name) || path.length > found.get(name).length) found.set(name, path);
+    }
+    if (!found.size) return '';
+    const session = sid || adapters.activeSessionId() || '';
+    const items = Array.from(found).slice(0, 4).map(([name, path]) => {
+      const src = '/api/media?path=' + encodeURIComponent(path)
+        + (session ? '&session_id=' + encodeURIComponent(session) : '');
+      return '<figure><img class="msg-image" src="' + escapeAttr(src + '&preview=1')
+        + '" data-full-src="' + escapeAttr(src) + '" alt="' + escapeAttr(name)
+        + '" loading="lazy" onerror="this.closest(\'figure\').hidden=true">'
+        + '<figcaption>' + linkifyPath(path, name) + '</figcaption></figure>';
+    }).join('');
+    return '<div class="peer-image-gallery reply-image-gallery">' + items + '</div>';
+  }
+
   function _isPlaceholderPathToken(token) {
     return String(token || '').indexOf('...') !== -1;
   }
@@ -1130,6 +1167,10 @@
     if (!INLINE_CODE_PATH_RE.test(target)) return false;
     if (_isPlaceholderPathToken(target)) return false;
     if (_isInternalApiPathToken(target)) return false;
+    // CCC-1049: a bare image name is the exception. The reply usually names a
+    // file the session just wrote or read, and the server resolves it from
+    // those tool paths.
+    if (BARE_IMAGE_NAME_RE.test(target)) return true;
     // Don't linkify a bare filename with no directory separator (e.g.
     // `prospects-austin.csv`): it can't be resolved reliably — the name may be
     // mentioned in prose while the real file lives in another repo this session
@@ -1280,7 +1321,7 @@
     s = s.replace(/<a\b[^>]*>[\s\S]*?<\/a>|(^|[\s(]|<span class="md-bold-gap">(?:&nbsp;)+<\/span>)(https?:\/\/[^\s<>"')]+)|<[^>]+>/g,
       (m, pre, url) => url ? pre + '<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>' : m);
     // Bare file paths (relative like docs/foo/bar.md, absolute /Users/..., or ~/...)
-    s = s.replace(/(^|[\s(])((?:~\/|\/|(?:[\w.\-]+\/)+)[\w.\-/]+\.(?:md|ts|tsx|js|jsx|py|json|yaml|yml|css|html|sql|prisma|sh))\b/g,
+    s = s.replace(/(^|[\s(])((?:~\/|\/|(?:[\w.\-]+\/)+)[\w.\-/]+\.(?:md|ts|tsx|js|jsx|py|json|yaml|yml|css|html|sql|prisma|sh|png|jpe?g|gif|webp|svg))\b/g,
       (m, pre, p) => pre + '<a role="button" tabindex="0" class="path-link" data-path="' + p + '">' + p + '</a>');
     return linkifySessionRefs(linkifyWatchtowerTicketRefs(linkifyCodexInlineVisuals(s)));
   }
@@ -1388,7 +1429,8 @@
     linkifySessionRefs,
     WATCHTOWER_TICKET_REF_RE,
     linkifyWatchtowerTicketRefs,
-    linkifyPath };
+    linkifyPath,
+    replyImagesHtml };
   }
   root.CCCConversationText = Object.freeze({ createRenderer });
 })(typeof window === 'undefined' ? globalThis : window);
