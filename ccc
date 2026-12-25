@@ -1277,7 +1277,25 @@ def cmd_brief(args):
         print("  last asks:")
         for a in asks:
             print(f"    - {a}")
-    open_items = payload.get("open_items") or []
+    if payload.get("branch"):
+        print(f"  branch: {payload['branch']}")
+    next_step = payload.get("next_step")
+    if next_step:
+        print(f"  next step (for the user): {next_step}")
+    questions = payload.get("open_questions") or []
+    if questions:
+        print("  open questions:")
+        for q in questions:
+            ticket = f" ({q['ticket']})" if q.get("ticket") else ""
+            text = q.get("question") or q["tag"]
+            print(f"    - {text if q['tag'] in text else q['tag'] + ' ' + text}{ticket}")
+    limits = payload.get("owner_limits") or []
+    if limits:
+        print("  possible limits (the user's words, matched by phrase):")
+        for line in limits:
+            print(f"    - {line}")
+    open_items = [i for i in payload.get("open_items") or []
+                  if not (next_step and i.startswith("user: "))]
     if open_items:
         print("  open items (from the last reply's footer):")
         for item in open_items:

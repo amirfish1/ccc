@@ -1,0 +1,1 @@
+- `ccc brief` now shows the session's open `[Q]` questions, limits you set, branch and next step, with no AI call.

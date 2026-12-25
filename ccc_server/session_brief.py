@@ -33,13 +33,15 @@ import federation
 
 from ccc_server import core as _core
 from ccc_server import lineage as _lineage
+from ccc_server import question_tags as _qtags
+from ccc_server import session_footer as _footer
 from ccc_server import session_fts as _sfts
 from ccc_server import ship_graph as _sg
 
 _HOOKS_DIR = str(Path(__file__).resolve().parent.parent / "hooks")
 if _HOOKS_DIR not in sys.path:
     sys.path.insert(0, _HOOKS_DIR)
-from _reorient_shared import INJECTED_PREFIXES, truncate as _truncate  # noqa: E402
+from _reorient_shared import INJECTED_PREFIXES, read_chunk, truncate as _truncate  # noqa: E402
 
 LAST_REPLY_CHARS = 1500
 ASK_CHARS = 400
@@ -257,6 +259,90 @@ def _open_items(report_text: str) -> list[str]:
             if isinstance(text, str) and text.strip():
                 items.append(_truncate(text.strip(), ASK_CHARS))
     return items[:OPEN_ITEMS_CAP]
+
+
+def _next_step(report_text: str, sid: str) -> str:
+    """NEXT_STEP_USER from the newest footer. A reply that only says the
+    footer is UNCHANGED carries the earlier one forward."""
+    parts = [p.strip() for p in (report_text or "").split("\n---\n") if p.strip()]
+    for i in range(len(parts) - 1, -1, -1):
+        text = parts[i]
+        if _footer.is_unchanged(text):
+            earlier = next((f for p in reversed(parts[:i]) if (f := _footer.full_footer(p))), "")
+            text = _footer.carry(text, earlier) if earlier else _footer.resolve(text, sid)
+        m = _NEXT_STEP_RE.search(text)
+        if m:
+            return _truncate(m.group(1).strip(), ASK_CHARS)
+        if "<session-state>" in text:
+            break
+    return ""
+
+
+# Phrases that usually carry a standing limit, approval condition or refusal.
+_LIMIT_RE = re.compile(
+    # "I don't understand" / "why don't we" are talk, not limits.
+    r"(?<!\bI )(?<!\bI just )(?<!\bwhy )(?<!\bwe )(?<!\byou )(?<!\bthey )"
+    r"\b(do not|don['’]t|never|must not|not until|without (asking|my)|only (if|after|when)"
+    r"|hold off|ask (me )?(first|before)|leave \S+( \S+)? alone)\b", re.I)
+_PASTED_RE = re.compile(r"<pasted_content\b.*?</pasted_content[^>]*>", re.S)
+
+
+def _owner_limits(prompts_text: str) -> list[str]:
+    """Sentences the user typed that read like a limit, in their own words,
+    newest last. A phrase match, not a judgement: no AI call."""
+    found: list[str] = []
+    for prompt in reversed((prompts_text or "").split("\n---\n")):
+        ask = _PASTED_RE.sub(" ", _real_ask(prompt.strip())).strip()
+        # A queue worker's dispatch prompt is tooling text, not the user.
+        if not ask or "wt claim" in ask or ask.startswith(INJECTED_PREFIXES) or ask.startswith(
+                ("<", "This session is being continued")):
+            continue
+        for sentence in reversed(re.split(r"(?<=[.!?])\s+|\n+", ask)):
+            line = re.sub(r"\s+", " ", sentence).strip(" -*")
+            if _LIMIT_RE.search(line):
+                line = _truncate(line, ASK_CHARS)
+                if line not in found:
+                    found.append(line)
+            if len(found) >= OPEN_ITEMS_CAP:
+                return found[::-1]
+    return found[::-1]
+
+
+def _open_questions(sids: set[str]) -> list[dict]:
+    """Unanswered `[Q<n>:<slug>]` questions these sessions asked, from the
+    question-tag index the dashboard already keeps."""
+    try:
+        tickets = getattr(_core, "_wt_list_items_for_requests", lambda: [])()
+        questions = _qtags.payload(tickets)["questions"]
+    except Exception:
+        return []
+    out = []
+    for q in questions:
+        asked_by = {q["first"].get("sid"), (q.get("ticket") or {}).get("session_id")}
+        if q.get("answered") or not sids & asked_by:
+            continue
+        line = next((l for l in (q["first"].get("text") or "").splitlines() if q["tag"] in l), "")
+        out.append({
+            "tag": q["tag"],
+            "question": _truncate(line.replace("**", "").strip(" #*->"), ASK_CHARS),
+            "ticket": (q.get("ticket") or {}).get("ref", ""),
+        })
+    return out[-_BRIEF_LIST_CAP:]
+
+
+def _branch(path: str, commits: dict) -> str:
+    """The git branch the session last worked on: the newest `gitBranch` in
+    the transcript's tail, else the branch of a commit it made."""
+    if path:
+        try:
+            found = re.findall(r'"gitBranch"\s*:\s*"([^"\\]+)"', read_chunk(path, 200_000, from_end=True))
+        except OSError:
+            found = []
+        found = [b for b in found if b != "HEAD"]  # detached checkout
+        if found:
+            return found[-1]
+    branches = [c.get("branch") for c in (commits or {}).values() if isinstance(c, dict)]
+    return next((b for b in reversed(branches) if b), "")
 
 
 def _ticket_info(conn, refs: list[str]) -> list[dict]:
@@ -478,9 +564,10 @@ def brief(query: str) -> dict:
     meta = _session_meta_row(conn, sid)
     if _core._is_devin_cli_session(sid):
         meta.update(repo=resolved["repo"], cwd=resolved["cwd"])
-        engine = "devin"
+        engine, path = "devin", ""
     else:
-        engine = _engine_of_path(_transcript_path(conn, sid))
+        path = _transcript_path(conn, sid)
+        engine = _engine_of_path(path)
     sdoc = _sdoc_row(sid)
 
     # Discovery resolves every configured/local clone. The background sync
@@ -512,6 +599,10 @@ def brief(query: str) -> dict:
         "last_assistant_reply": _last_reply(sdoc.get("report", "")),
         "first_user_ask": _first_user_ask(sdoc.get("prompts", "")),
         "open_items": _open_items(sdoc.get("report", "")),
+        "next_step": _next_step(sdoc.get("report", ""), sid),
+        "open_questions": _open_questions({sid, *lineage["continuation_ancestors"]}),
+        "owner_limits": _owner_limits(sdoc.get("prompts", "")),
+        "branch": _branch(path, meta.get("commits") or {}),
         "files_touched": (meta.get("files") or [])[:_BRIEF_LIST_CAP],
         "commits": _commits_with_origin(repo_root, meta.get("commits") or {}),
         "artifacts_outside_repos": _artifacts_outside_repos(

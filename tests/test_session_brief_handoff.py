@@ -66,3 +66,42 @@ def test_continuation_boilerplate_is_reduced_to_the_users_request():
 def test_first_ask_skips_injected_messages():
     prompts = SEP.join(["[watchtower] BECKY-1:run queued", "build the analytics page"])
     assert session_brief._first_user_ask(prompts) == "build the analytics page"
+
+
+def test_next_step_survives_an_unchanged_footer():
+    report = SEP.join([_reply_with_footer("Asked.", next_step="Answer [Q7:colour]."),
+                       "Noted. <session-state>UNCHANGED</session-state>"])
+    assert session_brief._next_step(report, "sid") == "Answer [Q7:colour]."
+    assert session_brief._next_step("plain reply", "sid") == ""
+
+
+def test_owner_limits_keeps_the_users_own_sentences():
+    prompts = SEP.join([
+        "Build the page. Don't send anything to customers.",
+        "[watchtower] never mind this injected line",
+        "looks good <pasted_content id=1>never from a paste</pasted_content id=1>",
+    ])
+    assert session_brief._owner_limits(prompts) == ["Don't send anything to customers."]
+
+
+def test_open_questions_are_the_sessions_own_unanswered_tags(monkeypatch):
+    def q(tag, sid, answered=False):
+        return {"tag": tag, "answered": answered,
+                "first": {"sid": sid, "text": f"intro\n## {tag} Which colour?\nmore"}}
+
+    monkeypatch.setattr(session_brief._qtags, "payload", lambda tickets=None: {"questions": [
+        q("[Q1:a]", "me"), q("[Q2:b]", "me", answered=True), q("[Q3:c]", "other")]})
+    assert session_brief._open_questions({"me"}) == [
+        {"tag": "[Q1:a]", "question": "[Q1:a] Which colour?", "ticket": ""}]
+
+
+def test_branch_prefers_the_transcript_tail(tmp_path):
+    path = tmp_path / "s.jsonl"
+    path.write_text('{"gitBranch":"old"}\n{"gitBranch":"feat/x"}\n')
+    assert session_brief._branch(str(path), {}) == "feat/x"
+    assert session_brief._branch("", {"abc": {"branch": "main"}}) == "main"
+
+
+def test_owner_limits_skips_talk_and_worker_dispatch_prompts():
+    prompts = SEP.join(["Run `wt claim -q X`. Never force push.", "I don't understand. Why don't we do this?"])
+    assert session_brief._owner_limits(prompts) == []
