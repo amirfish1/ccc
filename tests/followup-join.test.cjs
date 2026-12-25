@@ -72,6 +72,9 @@ test('later updates fold and their reply joins the report above', async () => {
           out.gaps = [gap(report, row), gap(row, reply)].map(Math.round);
           out.rowHeight = Math.round(row.getBoundingClientRect().height);
           row.click();
+          // One click shows the work, not a second closed fold (CCC-1052).
+          const revealed = [...view.querySelectorAll('.activity-run.followup-open')];
+          out.runsOpen = revealed.length > 0 && revealed.every(el => el.classList.contains('is-expanded'));
           out.opened = { notice: seen('Removed the class'), reply: seen('is confirmed'), expanded: row.getAttribute('aria-expanded') };
           row.click();
           out.closedAgain = seen('Removed the class');
@@ -138,6 +141,7 @@ test('later updates fold and their reply joins the report above', async () => {
       assert.ok(got.rowHeight <= 45, label);
       assert.deepEqual(got.opened, { notice: true, reply: true, expanded: 'true' }, label);
       assert.equal(got.closedAgain, false, label);
+      assert.equal(got.runsOpen, true, label);
       assert.deepEqual(got.chain.lines.slice(1), ['other-session: First ping (+1 more)2 actions'], label);
       const bot = n => 'chat-activity: [Bot] FYI only. New activity ' + n + '.';
       assert.deepEqual(got.midWorking, { lines: [bot(1) + ' (+1 more)'], notice: false, hooks: [false, false], activity: true }, label);

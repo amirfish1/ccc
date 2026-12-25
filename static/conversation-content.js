@@ -2284,7 +2284,15 @@
       line.addEventListener('click', () => {
         line.setAttribute('aria-expanded', String(line.getAttribute('aria-expanded') !== 'true'));
         const view = line.closest('.conversations-view');
-        if (view) _syncFollowUps(view);
+        if (!view) return;
+        const shown = () => view.querySelectorAll('.activity-run.followup-open');
+        const before = new Set(shown());
+        _syncFollowUps(view);
+        // One click shows the work: open the action lists this line reveals,
+        // instead of leaving a second fold inside it (CCC-1052).
+        for (const run of shown()) {
+          if (!before.has(run) && !run.classList.contains('is-expanded')) run.querySelector('.activity-run-toggle')?.click();
+        }
       });
     }
     staleLines.delete(line);
