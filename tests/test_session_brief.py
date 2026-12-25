@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 import federation
+import server  # noqa: F401  ccc_server.core resolves through it
 import ccc_server.lineage as lineage
 import ccc_server.report_routes as report_routes
 import ccc_server.session_brief as session_brief
