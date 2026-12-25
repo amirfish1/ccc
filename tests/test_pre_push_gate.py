@@ -88,3 +88,28 @@ def test_push_gate_checks_the_plugin_bundle_in_the_pushed_commit(tmp_path):
     result = push(commit())
     assert result.returncode == 1
     assert "plugin/ does not match skills/" in result.stdout
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="POSIX push hook")
+@pytest.mark.parametrize("path, text, blocked", [
+    ("ccc_server/addons.py", ("token-optimizer", "@x"), False),
+    ("tests/test_addons.py", ("alexgreensh-", "token-optimizer"), False),
+    ("server.py", ("token-optimizer", "@x"), True),
+    ("static/addons.js", ("alexgreensh-", "token-optimizer"), True),
+    ("other/ccc_server/addons.py", ("token-optimizer", "@x"), True),
+    ("ccc_server/addons.py", ("total-", "recall/state"), True),
+])
+def test_only_the_addons_catalog_may_name_the_token_optimizer_plugin(tmp_path, path, text, blocked):
+    # Text comes in halves so this file doesn't trip the check itself.
+    source = Path(__file__).resolve().parents[1] / "scripts" / "pre-push.sh"
+    (tmp_path / "scripts").mkdir()
+    shutil.copyfile(source, tmp_path / "scripts" / "pre-push.sh")
+    target = tmp_path / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("".join(text) + "\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    for args in (["init", "-q"], ["add", "."]):
+        subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True, timeout=30)
+    result = subprocess.run(["bash", "scripts/pre-push.sh"], cwd=tmp_path, env=env, input="",
+                            capture_output=True, text=True, timeout=30)
+    assert ("reintroduced" in result.stdout + result.stderr) == blocked

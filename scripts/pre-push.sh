@@ -36,6 +36,9 @@ fi
 # not mere prose mentions of the tools -- docs/skills-ecosystem* and the
 # /api/skills catalog in server.py are allowed to still name them as
 # third-party packs in the ecosystem.
+# The Add-ons catalog may install Token Optimizer for a user who asks for it
+# (owner decision, 2026-12-24): only its plugin id, only in the two files
+# below. CCC itself still must not depend on it, and Total Recall stays out.
 tr_to_hits="$(git grep -n -I -E 'total-recall/|brain\.dist|/api/brain/|alexgreensh-token-optimizer|token-optimizer@' \
   -- . \
   ':(exclude)CHANGELOG.md' \
@@ -43,7 +46,8 @@ tr_to_hits="$(git grep -n -I -E 'total-recall/|brain\.dist|/api/brain/|alexgreen
   ':(exclude)docs/release-notes/**' \
   ':(exclude)docs/product-story/**' \
   ':(exclude)scripts/pre-push.sh' \
-  2>/dev/null | grep -v -E 'assertNotIn|assertFalse' || true)"
+  2>/dev/null | grep -v -E 'assertNotIn|assertFalse' \
+  | grep -v -E '^(ccc_server/addons|tests/test_addons)\.py:[0-9]+:.*(alexgreensh-token-optimizer|token-optimizer@)' || true)"
 if [ -n "$tr_to_hits" ]; then
   echo "pre-push: reintroduced Total Recall / Token Optimizer wiring:"
   echo "$tr_to_hits"

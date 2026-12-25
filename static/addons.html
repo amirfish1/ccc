@@ -82,6 +82,13 @@
   .status.good { color: var(--good); }
   .empty { color: var(--muted); padding: 20px 0; }
   @media (pointer: coarse) { .btn { padding: 11px 15px; } .agents button, .agents span { padding: 9px 13px; } summary { padding: 6px 0; } }
+  #viewer { display: none; flex-direction: column; height: 100vh; height: 100dvh; }
+  body.viewing { overflow: hidden; }
+  body.viewing #viewer { display: flex; }
+  body.viewing main { display: none; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .bar b { margin-right: auto; }
+  #viewer iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 </style>
 </head>
 <body>
@@ -90,6 +97,14 @@
   <p class="lead">Popular skills and plugins for your coding agents. Each comes from its own author through your agent's installer. CCC doesn't review their code.</p>
   <div id="list"><div class="empty">Loading…</div></div>
 </main>
+<div id="viewer">
+  <div class="bar">
+    <button class="btn" type="button" id="back">Back</button>
+    <b id="viewerTitle"></b>
+    <a class="btn quiet" id="viewerTab" target="_blank" rel="noopener">New tab</a>
+  </div>
+  <iframe id="frame" title="Add-on dashboard" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>
+</div>
 <script src="/static/app-kit.js" data-app="addons" data-layout="drawer" defer></script>
 </body>
 </html>

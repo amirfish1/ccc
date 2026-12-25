@@ -35,6 +35,7 @@ LABELS = dict(AGENTS)
 INSTALL_TIMEOUT_S = 300
 # Fewer days than this and "not used" says more about the calendar.
 MIN_DAYS_TO_JUDGE = 14
+MAX_DASHBOARD_BYTES = 30 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9][\w.-]{0,100}(?:@[A-Za-z0-9][\w.-]{0,100})?$")
 
 
@@ -56,6 +57,20 @@ def _agy(url):
 # measured with `stars` in December 2026. `automatic` marks tools that work
 # from hooks or the status line, where a use count says nothing.
 CATALOG = (
+    {
+        "id": "token-optimizer", "name": "Token Optimizer", "plugin": "token-optimizer",
+        "repo": "alexgreensh/token-optimizer", "stars": 3400,
+        "license": "PolyForm Noncommercial", "tokens": 401, "automatic": True, "hooks": True,
+        "what": "Shows where your tokens go and trims the waste.",
+        "notes": ["Free for noncommercial use and very small businesses. Source available, not open source."],
+        "after": {"codex": {"text": "Codex needs one more command to turn on its automatic part.",
+                            "url": "https://github.com/alexgreensh/token-optimizer/blob/main/docs/codex.md"}},
+        "dashboard": {"kind": "file"},
+        "install": {
+            "claude": _claude("token-optimizer@alexgreensh-token-optimizer", "alexgreensh/token-optimizer"),
+            "codex": _codex("token-optimizer@alexgreensh-token-optimizer", "alexgreensh/token-optimizer"),
+        },
+    },
     {
         "id": "claude-mem", "name": "claude-mem", "plugin": "claude-mem",
         "repo": "thedotmack/claude-mem", "stars": 124000, "license": "Apache-2.0",
@@ -377,6 +392,26 @@ def verdict(uses: dict, automatic: bool, now: float) -> str:
 # --------------------------------------------------------------- dashboards
 
 
+def dashboard_file(tool_id: str) -> Path | None:
+    """The page an add-on writes to disk. Fixed locations inside the agents'
+    own folders; the newest one wins."""
+    if (_BY_ID.get(tool_id) or {}).get("dashboard", {}).get("kind") != "file":
+        return None
+    plugin = _BY_ID[tool_id]["plugin"]
+    found = []
+    for agent in ("claude", "codex"):
+        home = _home(agent)
+        for path in [home / "_backups" / plugin / "dashboard.html",
+                     *home.glob(f"plugins/data/{plugin}-*/data/dashboard.html")]:
+            try:
+                real = path.resolve(strict=True)
+                if home.resolve() in real.parents and real.is_file():
+                    found.append((real.stat().st_mtime, real))
+            except OSError:
+                continue
+    return max(found)[1] if found else None
+
+
 def _claude_mem_port() -> int:
     # Same order as claude-mem: its setting, else 37700 plus the user id.
     settings = _read_json(Path.home() / ".claude-mem" / "settings.json")
@@ -403,8 +438,20 @@ def _dashboard(tool: dict) -> dict | None:
         return None
     if spec["kind"] == "web":
         return {"kind": "web", "url": spec["url"], "ready": True}
-    port = _claude_mem_port()
-    return {"kind": "local", "url": f"http://localhost:{port}/viewer", "ready": _listening(port)}
+    if spec["kind"] == "local":
+        port = _claude_mem_port()
+        return {"kind": "local", "url": f"http://localhost:{port}/viewer", "ready": _listening(port)}
+    path = dashboard_file(tool["id"])
+    return {"kind": "file", "url": f"/api/addons/dashboard?id={tool['id']}", "ready": path is not None,
+            "updated_at": _mtime(path) if path else None}
+
+
+# Third-party page: its own origin, no network, no access to CCC's API.
+DASHBOARD_CSP = ("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; "
+                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                 "img-src data:; font-src data:; base-uri 'none'; form-action 'none'; "
+                 "frame-ancestors 'self'")
+
 
 # ---------------------------------------------------------------- payload
 
@@ -578,13 +625,33 @@ def remove(data: dict, binaries: dict[str, str]) -> str:
 # ------------------------------------------------------------------- http
 
 
-def handle_get(handler, resolvers) -> None:
-    from ccc_server import session_fts
-    # Same kick a search gives the index; it runs in the helper process.
-    session_fts._start_background_sync()
-    body = payload(set(_binaries(resolvers)))
-    body["counting"] = session_fts.is_indexing()
-    handler.send_json(body)
+def handle_get(handler, parsed, resolvers) -> None:
+    from urllib.parse import parse_qs
+    if parsed.path.rstrip("/") == "/api/addons":
+        from ccc_server import session_fts
+        # Same kick a search gives the index; it runs in the helper process.
+        session_fts._start_background_sync()
+        body = payload(set(_binaries(resolvers)))
+        body["counting"] = session_fts.is_indexing()
+        handler.send_json(body)
+        return
+    path = dashboard_file((parse_qs(parsed.query).get("id") or [""])[0])
+    try:
+        body = path.read_bytes() if path and path.stat().st_size <= MAX_DASHBOARD_BYTES else None
+    except OSError:
+        body = None
+    if body is None:
+        handler.send_json({"ok": False, "error": "This add-on has no dashboard yet"}, 404)
+        return
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/html; charset=utf-8")
+    handler.send_header("Content-Security-Policy", DASHBOARD_CSP)
+    handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
 
 
 def _binaries(resolvers) -> dict[str, str]:

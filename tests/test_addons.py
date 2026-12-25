@@ -8,6 +8,8 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlparse
 
 import pytest
 
@@ -299,6 +301,46 @@ def test_a_silent_installer_still_times_out():
     assert time.monotonic() - started < 8
 
 
+# --------------------------------------------------------------- dashboards
+
+
+class Handler:
+    def __init__(self):
+        self.headers_out, self.status, self.json = {}, None, None
+        self.wfile = SimpleNamespace(write=lambda b: setattr(self, "body", b))
+
+    def send_response(self, status): self.status = status
+    def send_header(self, k, v): self.headers_out[k] = v
+    def end_headers(self): pass
+    def send_json(self, data, status=200): self.json, self.status = data, status
+
+
+def get_dashboard(tool_id):
+    handler = Handler()
+    addons.handle_get(handler, urlparse("/api/addons/dashboard?id=" + tool_id), {})
+    return handler
+
+
+def test_dashboard_is_served_without_access_to_ccc(home):
+    write(home / ".claude/_backups/token-optimizer/dashboard.html", "old")
+    os.utime(home / ".claude/_backups/token-optimizer/dashboard.html", (1, 1))
+    write(home / ".claude/plugins/data/token-optimizer-alexgreensh-token-optimizer/data/dashboard.html", "<h1>new</h1>")
+    out = get_dashboard("token-optimizer")
+    assert out.status == 200 and out.body == b"<h1>new</h1>"
+    policy = out.headers_out["Content-Security-Policy"]
+    assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
+    assert "default-src 'none'" in policy and "connect-src" not in policy
+
+
+def test_dashboard_never_leaves_the_agents_folder(home, tmp_path):
+    secret = write(tmp_path / "secret.html", "private")
+    link = home / ".claude/_backups/token-optimizer/dashboard.html"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(secret)
+    for tool_id in ("token-optimizer", "claude-mem", "../../secret", ""):
+        assert get_dashboard(tool_id).status == 404
+
+
 def test_catalog_entries_are_complete():
     for item in addons.CATALOG:
         assert item["what"] and item["license"] and item["tokens"] >= 0 and item["install"]
@@ -311,3 +353,4 @@ def test_page_and_app_are_wired():
     src = (root / "server.py").read_text()
     assert '"id": "addons"' in src and 'path in ("/addons", "/addons.html")' in src
     assert 'path in ("/api/addons/install", "/api/addons/remove")' in src
+    assert 'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"' in (root / "static/addons.html").read_text()

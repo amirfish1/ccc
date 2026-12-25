@@ -55,6 +55,8 @@ days. The card shows the date counting starts from.
 
 ## Dashboards
 
+- **Token Optimizer** writes a page to disk after a session ends. CCC shows it
+  in a sandbox: it can't call CCC, read your CCC data or use the network.
 - **claude-mem** runs its own local server. The link works in a browser on the
   same computer. From anywhere else, the card names the computer and address.
 - **Context7** opens on its website.
@@ -67,6 +69,7 @@ days. The card shows the date counting starts from.
   `GET /api/setup/jobs/<job_id>`.
 - `POST /api/addons/remove` with an `id` from the list, or `{"plugin":
   "name@marketplace"}` for another installed plugin.
+- `GET /api/addons/dashboard?id=token-optimizer`: the sandboxed page.
 
 A request can only name an add-on from the list. It can't pass a repository or
 a command. The list is `CATALOG` in `ccc_server/addons.py`.

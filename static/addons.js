@@ -43,18 +43,20 @@
   function dashboardHref(item) {
     var d = item.dashboard;
     if (!d || !d.ready || !item.installed || (d.kind === 'local' && !LOCAL)) return null;
-    return d.url;
+    return d.kind === 'file' ? '/addons?open=' + encodeURIComponent(item.id) : d.url;
   }
 
   function dashboardLink(item, text, cls) {
     var href = dashboardHref(item);
-    return '<a class="' + cls + '" href="' + esc(href) + '" target="_blank" rel="noopener">' + text + '</a>';
+    return '<a class="' + cls + '" href="' + esc(href) + '"' +
+      (item.dashboard.kind === 'file' ? ' data-open="' + esc(item.id) + '"' : ' target="_blank" rel="noopener"') + '>' + text + '</a>';
   }
 
   function dashboardFact(item) {
     var d = item.dashboard;
     if (!d) return '';
     if (!item.installed) return 'Has its own dashboard.';
+    if (d.kind === 'file' && !d.ready) return 'Its dashboard appears after your next session ends.';
     if (d.kind === 'local' && !d.ready) return 'Its dashboard opens once a session has started it.';
     if (d.kind === 'local' && !LOCAL) return 'Its dashboard opens only on ' + esc(data.host) + ': ' + esc(d.url);
     return '';
@@ -193,9 +195,30 @@
     });
   }
 
+  function openDashboard(id, push) {
+    var tool = data && data.tools.filter(function (t) { return t.id === id; })[0];
+    if (!tool || !tool.dashboard || tool.dashboard.kind !== 'file' || !tool.dashboard.ready) return;
+    $('viewerTitle').textContent = tool.name;
+    $('viewerTab').href = tool.dashboard.url;
+    $('frame').src = tool.dashboard.url;
+    document.body.classList.add('viewing');
+    if (push) history.pushState({}, '', '/addons?open=' + encodeURIComponent(id));
+    $('back').focus();
+  }
+
+  function route() {
+    var id = new URLSearchParams(location.search).get('open');
+    document.body.classList.remove('viewing');
+    if (id) openDashboard(id, false);
+    if (!document.body.classList.contains('viewing')) $('frame').removeAttribute('src');
+  }
+
   document.addEventListener('click', function (e) {
+    var link = e.target.closest('a[data-open]');
+    if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); openDashboard(link.dataset.open, true); return; }
     var b = e.target.closest('button');
     if (!b) return;
+    if (b.id === 'back') { history.pushState({}, '', '/addons'); route(); return; }
     if (b.dataset.cancel && job && job.id) { getJson('/api/setup/jobs/' + job.id + '/cancel', {}).catch(function () {}); return; }
     if (b.dataset.install) {
       var body = { id: b.dataset.install };
@@ -206,7 +229,8 @@
       start('/api/addons/remove', item.id ? { id: item.id } : { plugin: item.plugin, agents: Object.keys(item.agents) }, b.dataset.remove, 'remove');
     }
   });
+  window.addEventListener('popstate', route);
   // Coming back from a session: installed state and counts may have moved.
   document.addEventListener('visibilitychange', function () { if (!document.hidden && !(job && job.status === 'running')) load(); });
-  load();
+  load().then(route);
 })();

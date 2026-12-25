@@ -39793,9 +39793,9 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             )
             self.send_json(payload, status)
             return
-        elif path == "/api/addons":
+        elif path in ("/api/addons", "/api/addons/dashboard"):
             from ccc_server import addons
-            addons.handle_get(self, _addon_agent_resolvers())
+            addons.handle_get(self, parsed, _addon_agent_resolvers())
             return
         elif path == "/api/metrics/tickets":
             # CCC-970: hourly/daily ticket, Needs-you and Decision Desk history
