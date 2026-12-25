@@ -113,6 +113,20 @@ those binding/revision fields, and supply `text` and the actual transcript
 does not deliver an answer to an engine. Local answer text is limited to 24,000
 characters; source message IDs must be nonempty text of at most 200 characters.
 
+## Answers typed in the originating chat
+
+Once a minute the dashboard reads new lines of each open question's origin
+transcript (Claude or Codex) and records `answer_local` when the owner typed a
+reply that opens with the question's tag and states a verdict, for example
+`[Q42:choice] Yes, ship it`. Nothing is sent to the session. A tag in the middle
+of a sentence, a question back, "not sure", "wait" or "hold" leaves the row open,
+and the latest turn naming the tag decides. Agent and system messages do not
+count. Messages typed while the session was mid-turn do.
+
+The automatic pass only trusts answers typed after it first ran. For older
+rows, `python3 -m ccc_server.decision_chat_answers` lists what it found without
+changing anything; `--apply REQUEST_ID ...` settles reviewed rows.
+
 ## Receiving and consuming an accepted remote answer
 
 `GET /api/decision-inbox/session-questions?session_id=UUID`, exposed by

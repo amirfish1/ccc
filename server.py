@@ -57060,6 +57060,11 @@ def main():
     # the config file's `enabled` flag is re-read every wake.
     if not os.environ.get("CCC_EPHEMERAL") and not os.environ.get("CCC_DECISION_EXTRACTION_DISABLED"):
         threading.Thread(target=decision_extraction_loop, daemon=True, name="ccc-decision-extraction").start()
+    # A tagged answer typed in a question's own session settles that question
+    # (ccc_server/decision_chat_answers.py). Records only; sends nothing.
+    if not os.environ.get("CCC_EPHEMERAL"):
+        from ccc_server import decision_chat_answers
+        threading.Thread(target=decision_chat_answers.loop, daemon=True, name="ccc-decision-chat-answers").start()
     # Hourly incremental usage-DB ingest (ccc_server/usage_db/autoingest.py),
     # only when the DB already exists; the digest and savings lines read it.
     # Off for ephemeral processes and via CCC_USAGE_INGEST_DISABLED=1.
