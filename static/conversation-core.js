@@ -23343,9 +23343,20 @@
     return order.find(id => !used.has(id));
   }
 
+  function nsAdvisorModelText(engine, model) {
+    const p = nsAdvisorModelParts(engine, model, '');
+    return p.name + (p.effort ? ' ' + p.effort : '');
+  }
+
+  // Size a select to its chosen label, not its widest option. The hidden
+  // label sets the width; every change repaints or reverts, so it stays true.
+  function nsAdvisorFitSelect(kind, label, selectHtml) {
+    return '<span class="ns-rank-fit is-' + kind + '" data-fit="' + sharedState.escapeAttr(label) + '">' + selectHtml + '</span>';
+  }
+
   function nsAdvisorModelOptionsHtml(groups, row) {
     const esc = sharedState.escapeHtml, attr = sharedState.escapeAttr;
-    const text = (engine, model) => { const p = nsAdvisorModelParts(engine, model, ''); return p.name + (p.effort ? ' ' + p.effort : ''); };
+    const text = nsAdvisorModelText;
     const option = (engine, model) => '<option value="' + attr(JSON.stringify([engine, model])) + '"'
       + (row && row.engine === engine && row.model === model ? ' selected' : '') + '>' + esc(text(engine, model)) + '</option>';
     const listed = !row || groups.some(g => g.engine === row.engine && g.models.some(m => m.id === row.model));
@@ -23375,10 +23386,10 @@
       const efforts = nsAdvisorEffortIds(row.engine, row.model);
       return (i === cut ? line : '') + '<li class="ns-rank-row' + (i >= cut ? ' is-fallback' : '') + (c.unavailable ? ' is-unavailable' : '') + '" draggable="true" tabindex="0" data-rank-i="' + i + '"'
         + (c.unavailable ? ' title="' + esc(c.unavailable) + '"' : '') + '><span class="ns-rank-grip" aria-hidden="true">⋮⋮</span><span class="ns-rank-num">' + (i + 1) + '</span>'
-        + '<span class="ns-rank-name"><select data-rank-model aria-label="Model ' + (i + 1) + '">' + nsAdvisorModelOptionsHtml(groups, row) + '</select>'
-        + (efforts.length || row.effort ? '<select data-rank-effort aria-label="Thinking for ' + attr(parts.name) + '">'
+        + '<span class="ns-rank-name">' + nsAdvisorFitSelect('model', nsAdvisorModelText(row.engine, row.model), '<select data-rank-model aria-label="Model ' + (i + 1) + '">' + nsAdvisorModelOptionsHtml(groups, row) + '</select>')
+        + (efforts.length || row.effort ? nsAdvisorFitSelect('effort', row.effort ? sharedState.REASONING_LEVEL_LABELS[row.effort] || row.effort : 'Default', '<select data-rank-effort aria-label="Thinking for ' + attr(parts.name) + '">'
           + (row.effort && !efforts.includes(row.effort) ? [row.effort] : []).concat('', efforts).map(id => '<option value="' + attr(id) + '"' + (id === (row.effort || '') ? ' selected' : '') + '>'
-            + esc(id ? sharedState.REASONING_LEVEL_LABELS[id] || id : 'Default') + '</option>').join('') + '</select>' : '')
+            + esc(id ? sharedState.REASONING_LEVEL_LABELS[id] || id : 'Default') + '</option>').join('') + '</select>') : '')
         + ' <small>' + esc(row.engine === 'antigravity' ? 'Gemini' : spawnEngineLabel(row.engine)) + '</small></span>'
         + '<span class="ns-pace-verdict ' + tone + '">' + esc(c.unavailable ? 'unavailable' : pace) + '</span>'
         + '<button type="button" class="ns-rank-remove" data-rank-remove aria-label="Remove ' + attr(parts.name) + '" title="Remove">&times;</button></li>';
@@ -23387,7 +23398,7 @@
       + ['deep', 'routine'].map(d => '<button type="button" data-rank-depth="' + d + '" aria-pressed="' + (d === depth) + '">' + (d === 'deep' ? 'Deep' : 'Routine') + '</button>').join('')
       + '</div></div><p class="ns-rank-hint">Drag to reorder. Drag the line to set "good enough": above it, the allowance closest to expiring wins; below it, used only as a fallback.</p>'
       + '<ol class="ns-rank-list" data-rank-list="' + depth + '">' + items + '</ol>'
-      + '<select class="ns-rank-add" data-rank-add aria-label="Add a model"><option value="">+ Add model</option>' + nsAdvisorModelOptionsHtml(groups, null) + '</select>'
+      + nsAdvisorFitSelect('add', '+ Add model', '<select class="ns-rank-add" data-rank-add aria-label="Add a model"><option value="">+ Add model</option>' + nsAdvisorModelOptionsHtml(groups, null) + '</select>')
       + '<p class="ns-advisor-error" role="status">' + esc(sharedState.nsAdvisor.rankError || '') + '</p>';
   }
 

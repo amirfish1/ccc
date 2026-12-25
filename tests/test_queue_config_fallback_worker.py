@@ -106,7 +106,18 @@ def test_null_clears_override_and_preserves_queue_pin(api):
 
 
 def test_both_settings_uis_expose_inheritance():
-    for filename in ("q2.js", "app.js"):
+    # Q2 names the inherited choice; the queue dialog's switch shows the machine
+    # value until the queue overrides it (behavior: queue-policy.test.cjs).
+    markers = {
+        "q2.js": ["Use machine default"],
+        "app.js": [
+            "fallback: 'fallback_to_default_worker'",
+            "const policyOn = (name, value) => value ? value === 'on' : machine[policyKeys[name]] === true;",
+            "machine[policyKeys[name]] === want ? '' : want ? 'on' : 'off'",
+        ],
+    }
+    for filename, expected in markers.items():
         text = (ROOT / "static" / filename).read_text(encoding="utf-8")
-        assert "Use machine default" in text
         assert "fallback_to_default_worker" in text
+        for marker in expected:
+            assert marker in text, (filename, marker)
