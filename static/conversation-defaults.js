@@ -2304,10 +2304,6 @@
         const _staleBubbleClearTimer = null;
         return _staleBubbleClearTimer;
       },
-      SUBAGENT_TAB_AUTOCLOSE_MS() {
-        const SUBAGENT_TAB_AUTOCLOSE_MS = 30 * 1000;
-        return SUBAGENT_TAB_AUTOCLOSE_MS;
-      },
       STALE_BUBBLE_CLEAR_MS() {
         const STALE_BUBBLE_CLEAR_MS = 8000;
         return STALE_BUBBLE_CLEAR_MS;

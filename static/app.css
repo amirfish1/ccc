@@ -5087,13 +5087,6 @@
     margin-left: 6px;
   }
   .tn-view-transcript:hover { background: rgba(88,166,255,0.12); }
-  /* Subagent lane (CCC-112): an embedded conversation popout inside the
-     per-Task tab — fills the pane below the tab strip. */
-  .conv-subagent-lane { height: 100%; min-height: 400px; }
-  .conv-subagent-frame {
-    width: 100%; height: 100%; min-height: 400px;
-    border: none; background: var(--bg);
-  }
   /* The first user message is pinned in the sticky header as "Original ask".
      Hide its in-conversation chat bubble so the same text isn't shown twice
      (sticky + bubble) when no scrolling has occurred yet. */
@@ -6520,37 +6513,6 @@
     opacity: 0.8;
     transition: opacity 0.4s ease-out;
   }
-  /* Subagent (Task tool) variant. Visually nested under the parent's
-   * stream — different border tint (purple), left indent, smaller
-   * footprint — so the user can tell at a glance "this is a subagent
-   * doing work" vs the parent agent's main turn. Without this they all
-   * look identical and the conv reads as one frantic stream-of-
-   * consciousness. */
-  .stream-bubble-subagent {
-    margin-left: 16px;
-    margin-right: -13px;
-    background: rgba(165,127,238,0.05);
-    border-color: rgba(165,127,238,0.35);
-    border-left-width: 3px;
-    border-left-style: solid;
-  }
-  .stream-bubble-subagent .stream-bubble-header {
-    color: var(--purple, #a57fee);
-  }
-  .stream-bubble-subagent .live-badge-dot {
-    background: var(--purple, #a57fee);
-  }
-  /* Per-Task subagent tab strip. Lives above .conversations-view inside
-   * each .conv-pane. Only shown when at least one subagent tab exists.
-   * Master tab is always present once the strip appears. */
-  .conv-tab-strip {
-    display: flex; flex-direction: row; flex-wrap: wrap;
-    gap: 4px; padding: 6px 12px 0; margin: 0;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-secondary, transparent);
-    font-size: 12px;
-  }
-  .conv-tab-strip[hidden] { display: none; }
   .conv-tab {
     display: inline-flex; align-items: center; gap: 4px;
     padding: 4px 10px;
@@ -6574,29 +6536,6 @@
     border-bottom-color: var(--bg, #0d1117);
     margin-bottom: -1px;
   }
-  .conv-tab[data-tab^="task-"].is-active {
-    border-color: var(--purple, #a57fee);
-    color: var(--purple, #a57fee);
-  }
-  .conv-tab.is-completed .conv-tab-label::after {
-    content: ' ✓';
-    color: var(--green, #3fb950);
-    opacity: 0.8;
-  }
-  .conv-tab-label {
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    max-width: 160px;
-  }
-  .conv-tab-close {
-    display: inline-block;
-    margin-left: 2px;
-    padding: 0 4px;
-    opacity: 0.4;
-    border-radius: 3px;
-    cursor: pointer;
-  }
-  .conv-tab[data-tab="master"] .conv-tab-close { display: none; }
-  .conv-tab-close:hover { opacity: 1; background: rgba(255,255,255,0.1); }
   /* Live dot — sits to the left of the per-row timestamp on .conv-item
    * rows whose session is currently live (sidecar marker exists). Distinct
    * from the live-tool pill in the title row; this just signals "this row
@@ -10571,17 +10510,6 @@
   /* Mobile space reclaim in the conversation header (CCC mobile screenshot).
      The conv view wasted ~half the viewport on header chrome. */
   @media (max-width: 1200px) and (pointer: coarse), (max-width: 700px) {
-    /* #3 — agent/subagent tabs scroll on ONE horizontal line instead of
-       stacking into a tall vertical pile (each tab was claiming its own row). */
-    .conv-tab-strip {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      overflow-y: hidden;
-      -webkit-overflow-scrolling: touch;
-      scrollbar-width: none;
-    }
-    .conv-tab-strip::-webkit-scrollbar { display: none; }
-    .conv-tab { flex: 0 0 auto; }
     /* #1 — the toolbar wrapped into ~4 rows (title / meta chips / status pills
        / Back+Today). Tighten the 16px gap + padding, and keep the engine/status
        detail on one scrollable line instead of letting it claim a full row. */
@@ -11068,20 +10996,6 @@
   @media (max-width: 1200px) and (pointer: coarse), (max-width: 700px) {
     .conv-sticky-header {
       background: var(--bg, #0d1117) !important;
-    }
-  }
-
-  /* ── Mobile: larger tap target on subagent tab × ─────────────────────────
-     The close × on a background-task tab is ~12px × 20px — too small on a
-     phone. Expand to a comfortable 28px square without changing the glyph. */
-  @media (max-width: 1200px) and (pointer: coarse), (max-width: 700px) {
-    .conv-tab-close {
-      min-width: 28px;
-      min-height: 28px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0;
     }
   }
 
@@ -21195,7 +21109,6 @@ body.status-pos-right .conv-pane.has-status-rail.has-new-session-context {
 }
 body.status-pos-right .conv-pane.has-status-rail > .conv-pane-header   { grid-area: header;  min-width: 0; }
 /* Task tabs belong above the transcript, rather than an implicit final row. */
-body.status-pos-right .conv-pane.has-status-rail > .conv-tab-strip { grid-area: tabs; min-width: 0; }
 body.status-pos-right .conv-pane.has-status-rail > .conversations-view { grid-area: conv;    min-width: 0; min-height: 0; }
 body.status-pos-right .conv-pane.has-status-rail > .conv-transcript-nav { grid-area: nav; min-width: 0; }
 body.status-pos-right .conv-pane.has-status-rail > .conv-goal-strip    { grid-area: goal;    min-width: 0; }

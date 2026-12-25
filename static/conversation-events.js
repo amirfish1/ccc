@@ -282,7 +282,7 @@
 
   function createRenderer({ state, text, helpers }) {
     const { escapeAttr, escapeHtml, linkifyPastedImages, truncate, parseTaskNotificationBlock, renderTaskNotificationBlock, renderMarkdown, renderDevinSummaryBlock, _linkifyEscapedUrls, replyImagesHtml } = text;
-    const { activePaneId, paneByPaneId, _ultraFreshFeed, getConvViewForPane, _refreshTokenEconomizerAnnotation, _viewIsWebUiPane, isConversationAtBottom, resetTtsOnNewTurn, formatModelEffort, rowReasoningEffort, _freeServedText, _kimiRegroupTools, isRoutineCodexCoordination, _confirmedResultForTurn, _removeStaleProvisionalsForTurn, queuedRowDeliveryId, _turnOrdinalBefore, eventStamp, nowStamp, _isOriginalAskText, convRowForPane, cleanIssuePrompt, originalAskTextForEvent, syncMobileOriginalAsk, _uxFixesHandledTicketsForRow, _uxFixesQueueProgressForRow, splitFirstSentence, renderImageDescriptors, breadcrumbSpawnedByChipHtml, pastedImageThumbsHtml, _applyStatusRailLayout, _dynAskSchedule, _updateStickyAskSlots, renderSessionTimelineIntoSticky, renderSessionWorkspaceIntoSticky, renderIssueInConvPane, repoPathForIssueNumber, tsSpan, _formatCompactDuration, _formatTokens, _compactEngineLabel, clearSessionSending, syncPendingSendsMapForConv, _stripKimiControlXml, syncPaneLastUserMessage, renderCompactResumeCard, completeCompactRun, _compactRunAnchorTo, userMessageSteerHtml, renderSkillLoadedCard, renderDevinHandoffCard, renderCodexUserText, formatPeerMessageHtml, debugModeEnabled, _convPaneSeedTaskInfo, _kimiToolRowHtml, _kimiThinkingHtml, renderCodexSkillLoadedCard, _planEntriesHtml, _turnDiffBlockHtml, _imageGenerationBlockHtml, assistantMessageActionsHtml, _formatAntigravityTokenChips, _cacheAdjustedInlineHtml, _kimiAppendAssistantEvent, attachPresentationArtifactToAssistant, toolDisplayName, toolBlockSource, formatToolCallDetail, renderToolInputDisclosure, renderToolCommandDisclosure, renderEditDisclosure, _ccOrchScan, isFileToolName, inlineToolImageHtml, _compactRunAdoptDevinSummary, _cacheMissCallout, _recordCacheMissLog, _isNoopAckText, loadToolInputDisclosure, _resultOutcomeInfo, _convPaneMarkTaskCompleted, eventTextString, _ccOrchResultLabels, _kimiUpdateToolGroupHead, _loadCompleteToolOutput, _kimiToolPeekHtml, _toolResultImageKey, _toolResultImagesCardHtml, toolCallForResult, isSuccessfulCommandToolResult, isRoutineSuccessfulToolResult, stampCurrentToolGroup, updateToolGroupLabel, renderToolCodePreview, toolResultOutputLabel, _codexRequestCardHtml, convVerboseOn, _lastRealTranscriptChild, toolGroupCarriesConversationContext, toolCallLooksLikeCodeRead, _upsertProvisionalNode, _findMatchingProvisionalNode, _convLiveRevealNewText, _kimiFlushRegroups, _convPaneSyncJsonlTaskTabs, updateLiveToolStrip, updateCodexStateBadge, clearOptimisticAgentIndicator, clearLiveGeneratingIndicator, fetchSessionUsage, _compactRunClaimSummary, _compactRunMount, _compactRunAdoptBoundary, _foldCompactRecords, _reanchorToTailUnlessOnlyTransientBetween, syncQueuedSteerTray, takeQueuedSendAcknowledgement, _anchorWakeBreakdown, updateSessionOutcomeBanner, _syncThinkingRuns, _ccMarkRuns, anchorCodexStateBadge, updateConversationEndAffordance, scrollConversationToEnd, ffcRefreshForCurrent, _firePhoneModeReadIfDone, _ensureFirstUserPinned, _syncLiveQuestionDuplicateHide, syncUserMessageSteerButtons, _convReplaySweepNewItems, refreshPresentationForPane, _reconcileAnnotationsForPane, markSpawnAssistantPaint, convPaneElById } = helpers;
+    const { activePaneId, paneByPaneId, _ultraFreshFeed, getConvViewForPane, _refreshTokenEconomizerAnnotation, _viewIsWebUiPane, isConversationAtBottom, resetTtsOnNewTurn, formatModelEffort, rowReasoningEffort, _freeServedText, _kimiRegroupTools, isRoutineCodexCoordination, _confirmedResultForTurn, _removeStaleProvisionalsForTurn, queuedRowDeliveryId, _turnOrdinalBefore, eventStamp, nowStamp, _isOriginalAskText, convRowForPane, cleanIssuePrompt, originalAskTextForEvent, syncMobileOriginalAsk, _uxFixesHandledTicketsForRow, _uxFixesQueueProgressForRow, splitFirstSentence, renderImageDescriptors, breadcrumbSpawnedByChipHtml, pastedImageThumbsHtml, _applyStatusRailLayout, _dynAskSchedule, _updateStickyAskSlots, renderSessionTimelineIntoSticky, renderSessionWorkspaceIntoSticky, renderIssueInConvPane, repoPathForIssueNumber, tsSpan, _formatCompactDuration, _formatTokens, _compactEngineLabel, clearSessionSending, syncPendingSendsMapForConv, _stripKimiControlXml, syncPaneLastUserMessage, renderCompactResumeCard, completeCompactRun, _compactRunAnchorTo, userMessageSteerHtml, renderSkillLoadedCard, renderDevinHandoffCard, renderCodexUserText, formatPeerMessageHtml, debugModeEnabled, _kimiToolRowHtml, _kimiThinkingHtml, renderCodexSkillLoadedCard, _planEntriesHtml, _turnDiffBlockHtml, _imageGenerationBlockHtml, assistantMessageActionsHtml, _formatAntigravityTokenChips, _cacheAdjustedInlineHtml, _kimiAppendAssistantEvent, attachPresentationArtifactToAssistant, toolDisplayName, toolBlockSource, formatToolCallDetail, renderToolInputDisclosure, renderToolCommandDisclosure, renderEditDisclosure, _ccOrchScan, isFileToolName, inlineToolImageHtml, _compactRunAdoptDevinSummary, _cacheMissCallout, _recordCacheMissLog, _isNoopAckText, loadToolInputDisclosure, _resultOutcomeInfo, eventTextString, _ccOrchResultLabels, _kimiUpdateToolGroupHead, _loadCompleteToolOutput, _kimiToolPeekHtml, _toolResultImageKey, _toolResultImagesCardHtml, toolCallForResult, isSuccessfulCommandToolResult, isRoutineSuccessfulToolResult, stampCurrentToolGroup, updateToolGroupLabel, renderToolCodePreview, toolResultOutputLabel, _codexRequestCardHtml, convVerboseOn, _lastRealTranscriptChild, toolGroupCarriesConversationContext, toolCallLooksLikeCodeRead, _upsertProvisionalNode, _findMatchingProvisionalNode, _convLiveRevealNewText, _kimiFlushRegroups, updateLiveToolStrip, updateCodexStateBadge, clearOptimisticAgentIndicator, clearLiveGeneratingIndicator, fetchSessionUsage, _compactRunClaimSummary, _compactRunMount, _compactRunAdoptBoundary, _foldCompactRecords, _reanchorToTailUnlessOnlyTransientBetween, syncQueuedSteerTray, takeQueuedSendAcknowledgement, _anchorWakeBreakdown, updateSessionOutcomeBanner, _syncThinkingRuns, _ccMarkRuns, anchorCodexStateBadge, updateConversationEndAffordance, scrollConversationToEnd, ffcRefreshForCurrent, _firePhoneModeReadIfDone, _ensureFirstUserPinned, _syncLiveQuestionDuplicateHide, syncUserMessageSteerButtons, _convReplaySweepNewItems, refreshPresentationForPane, _reconcileAnnotationsForPane, markSpawnAssistantPaint, convPaneElById } = helpers;
   let resultOverflowObserver;
   // Gemini/Antigravity thinking opens each step with a `**Step title**` line.
   // Escaped as plain text it showed the literal asterisks; bold the marked
@@ -1544,15 +1544,6 @@
           for (const b of kimiBlocks) {
             if (!b || !b.kind) continue;
             if (b.kind === 'tool_use') {
-              // Seed the subagent-tab label (same as the shared path).
-              if (b.name === 'Task' && b.id && $view) {
-                const _info = (b.detail && (b.detail.description || b.detail.prompt))
-                  || (typeof b.detail === 'string' ? b.detail : '');
-                _convPaneSeedTaskInfo($view, b.id, {
-                  description: typeof _info === 'string' ? _info : (_info && _info.description) || '',
-                  name: 'Task',
-                });
-              }
               _kimiHolder.innerHTML = _kimiToolRowHtml(b);
               if (_kimiHolder.firstElementChild) kimiBlockEls.push(_kimiHolder.firstElementChild);
             } else if (b.kind === 'text') {
@@ -1664,17 +1655,6 @@
           : (String(ev.text || '').trim() ? [{ kind: 'text', text: String(ev.text || '') }] : []);
         for (const b of assistantBlocks) {
           if (b.kind === 'tool_use') {
-            // Seed the subagent-tab label when a Task tool_use lands in
-            // the parent JSONL — gives the tab a real name (description
-            // or subagent_type) instead of the fallback "Task <id>".
-            if (b.name === 'Task' && b.id && $view) {
-              const _info = (b.detail && (b.detail.description || b.detail.prompt))
-                || (typeof b.detail === 'string' ? b.detail : '');
-              _convPaneSeedTaskInfo($view, b.id, {
-                description: typeof _info === 'string' ? _info : (_info && _info.description) || '',
-                name: 'Task',
-              });
-            }
             const baseName = toolDisplayName(b.name);
             const displayName = (baseName === 'AskUserQuestion' || baseName === 'ask_user_question') ? 'Question' : baseName;
             const source = toolBlockSource(b);
@@ -2004,15 +1984,6 @@
             + '<div class="stats">' + statsHtml + '</div>';
         }
       } else if (ev.type === 'tool_result') {
-        // If this result closes out a Task delegate (its tool_use_id matches
-        // an active subagent tab), mark the tab completed so the auto-close
-        // watchdog can fire when the user navigates away.
-        if (ev.tool_use_id && $view) {
-          const _state = $view._tabState;
-          if (_state && _state.tasks && _state.tasks[ev.tool_use_id]) {
-            _convPaneMarkTaskCompleted($view, ev.tool_use_id);
-          }
-        }
         const text = eventTextString(ev.text).trim();
         const _answerConfirm = /^User answered the question/.test(text);
         const _isErr = !!ev.is_error && !_answerConfirm;
@@ -2362,9 +2333,6 @@
         g.classList.toggle('ccc-video-cleared', evs.length > 0 && evs.length === hidden.length);
       });
     }
-    // Surface a tab per task-notification rendered from the JSONL — these
-    // subagents never pass through the spawn stream that normally seeds tabs.
-    try { _convPaneSyncJsonlTaskTabs($view); } catch (_) {}
     // Re-anchor the inline live-tool indicator at the bottom; new events
     // just appended would otherwise push past it.
     if (typeof updateLiveToolStrip === 'function') updateLiveToolStrip();

@@ -508,7 +508,8 @@
     if (n.event) {
       html += '<div class="tn-event">' + renderInline(n.event) + '</div>';
     }
-    if (n.taskId) {
+    // Background commands write no transcript, so there is nothing to open.
+    if (n.taskId && !/^Background command\b/.test(n.summary || '')) {
       // Subagent transcripts live in <parent>/subagents/agent-<taskid>.jsonl;
       // the composite conv id "<parent>:agent-<taskid>" opens one read-only
       // in a popout through the normal conversation pipeline (CCC-112).

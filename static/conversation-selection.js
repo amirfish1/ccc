@@ -245,19 +245,6 @@
       if ($view._streamedAssistantMessageIds) $view._streamedAssistantMessageIds.clear();
     }
     $view.innerHTML = '<div class="empty-state" style="height:auto;padding:40px;">Loading...</div>';
-    // Reset per-Task subagent tabs — they belong to the previous conv.
-    // The strip stays in the DOM (sibling of $view) and updates on next
-    // tab event; clear its state + hide it now to avoid showing stale tabs.
-    if ($view._tabState) {
-      for (const tid of Object.keys($view._tabState.tasks || {})) {
-        const t = $view._tabState.tasks[tid];
-        if (t.closeTimer) clearTimeout(t.closeTimer);
-      }
-      $view._tabState = null;
-    }
-    const _strip = $view.parentNode && $view.parentNode.querySelector('.conv-tab-strip');
-    if (_strip) { _strip.hidden = true; _strip.innerHTML = ''; }
-    $view.dataset.activeTab = 'master';
     const loadToken = ++state.conversationPaneLoadToken;
     state.conversationPaneLoading = true;
     const finishConversationPaneLoad = () => {

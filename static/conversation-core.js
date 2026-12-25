@@ -14217,277 +14217,6 @@
     clearStreamingBubble();
   }
 
-  function _convPaneTabState(view) {
-    if (!view) return null;
-    if (!view._tabState) {
-      view._tabState = {
-        active: 'master',
-        tasks: {},  // taskId -> { label, lastSeen, closeTimer, completed }
-        taskInfo: {},  // tool_use id -> {description, name} from Task tool_use seed
-        scrollByTab: Object.create(null),  // tab key -> {top, atBottom}
-        scrollRestoreVersion: 0,
-        pendingScrollRestore: null,
-      };
-    }
-    return view._tabState;
-  }
-
-  function _convPaneTabStrip(view) {
-    if (!view) return null;
-    const pane = view.closest('.conv-pane');
-    if (!pane) return null;
-    let strip = pane.querySelector('.conv-tab-strip');
-    if (!strip) {
-      strip = document.createElement('div');
-      strip.className = 'conv-tab-strip';
-      strip.hidden = true;
-      view.parentNode.insertBefore(strip, view);
-      strip.addEventListener('click', (ev) => {
-        const closeBtn = ev.target && ev.target.closest && ev.target.closest('.conv-tab-close');
-        if (closeBtn) {
-          ev.stopPropagation();
-          const taskId = closeBtn.dataset.taskId;
-          if (taskId) _convPaneCloseSubagentTab(view, taskId);
-          return;
-        }
-        const tab = ev.target && ev.target.closest && ev.target.closest('.conv-tab');
-        if (tab && tab.dataset.tab) _convPaneActivateTab(view, tab.dataset.tab);
-      });
-    }
-    return strip;
-  }
-
-  function _convPaneRenderTabStrip(view) {
-    const strip = _convPaneTabStrip(view);
-    const state = _convPaneTabState(view);
-    if (!strip || !state) return;
-    const taskIds = Object.keys(state.tasks);
-    if (!taskIds.length) {
-      strip.hidden = true;
-      strip.innerHTML = '';
-      return;
-    }
-    let html = '<button class="conv-tab' + (state.active === 'master' ? ' is-active' : '') + '" data-tab="master">Master</button>';
-    for (const tid of taskIds) {
-      const t = state.tasks[tid];
-      const tabKey = 'task-' + tid;
-      const activeCls = state.active === tabKey ? ' is-active' : '';
-      const completedCls = t.completed ? ' is-completed' : '';
-      html += '<button class="conv-tab' + activeCls + completedCls + '" data-tab="' + (0, sharedState.escapeAttr)(tabKey) + '" title="' + (0, sharedState.escapeAttr)(t.label || 'Task') + '">'
-        + '<span class="conv-tab-label">' + (0, sharedState.escapeHtml)(t.label || 'Task') + '</span>'
-        + '<span class="conv-tab-close" data-task-id="' + (0, sharedState.escapeAttr)(tid) + '" title="Close tab">&times;</span>'
-        + '</button>';
-    }
-    strip.innerHTML = html;
-    strip.hidden = false;
-  }
-
-  function _convPaneApplyActiveTab(view) {
-    const state = _convPaneTabState(view);
-    if (!state) return;
-    view.dataset.activeTab = state.active;
-    const onTask = state.active !== 'master';
-    for (const el of view.children) {
-      const t = el.dataset && el.dataset.tab;
-      if (!t) {
-        // Untagged chrome (sticky header, banners) stays visible. Untagged
-        // CONTENT (JSONL-rendered events/groups) is the master lane — hide
-        // it while a task tab is active so the subagent lane stands alone.
-        if (el.matches && el.matches('.event, .tool-call-group, .stream-bubble, .conv-load-earlier')) {
-          el.style.display = onTask ? 'none' : '';
-        }
-        continue;
-      }
-      el.style.display = (t === state.active) ? '' : 'none';
-    }
-  }
-
-  function _convPaneEnsureJsonlTaskLane(view, taskId) {
-    const key = 'task-' + taskId;
-    for (const el of view.children) {
-      if (el.dataset && el.dataset.tab === key) return;
-    }
-    const sid = (typeof sharedState.currentConversation === 'string' && sharedState.currentConversation) || '';
-    if (!sid) return;
-    const lane = document.createElement('div');
-    lane.dataset.tab = key;
-    lane.className = 'conv-subagent-lane';
-    const conv = sid + ':agent-' + taskId;
-    lane.innerHTML = '<iframe class="conv-subagent-frame" title="Subagent transcript"'
-      + ' src="/?ccc_popout=conversation&conv=' + encodeURIComponent(conv) + '"></iframe>';
-    view.appendChild(lane);
-  }
-
-  function _convPaneSyncJsonlTaskTabs(view) {
-    const state = _convPaneTabState(view);
-    if (!state) return;
-    // CCC-164: every JSONL task-notification (sub-agents AND background
-    // commands) is a COMPLETED task — the card is emitted on completion — and
-    // the in-pane tab is redundant with each card's "view transcript" popout
-    // button. Left unbounded they pile up as dead-agent clutter. Keep only the
-    // most-recent few (DOM order is chronological) and prune the rest; the
-    // popout button still opens any of them on demand.
-    const MAX_JSONL_TABS = 3;
-    const btns = Array.from(view.querySelectorAll('.tn-view-transcript[data-task-id]'));
-    const recent = btns.slice(-MAX_JSONL_TABS);
-    const recentIds = new Set(recent.map(b => b.getAttribute('data-task-id')).filter(Boolean));
-    let added = false;
-    recent.forEach(btn => {
-      const tid = btn.getAttribute('data-task-id');
-      if (!tid || state.tasks[tid]) return;
-      const card = btn.closest('.task-notification-card');
-      const headline = card && card.querySelector('.tn-summary');
-      const label = ((headline && headline.textContent) || ('Task ' + tid.slice(-6))).trim().slice(0, 28);
-      state.tasks[tid] = { label, lastSeen: Date.now(), closeTimer: null, completed: true, jsonl: true };
-      added = true;
-    });
-    // Prune older JSONL tabs that fell out of the recent window — but never
-    // yank a tab the user is actively viewing. Live (non-jsonl) subagent tabs
-    // are untouched.
-    for (const tid of Object.keys(state.tasks)) {
-      const t = state.tasks[tid];
-      if (t && t.jsonl && !recentIds.has(tid) && state.active !== ('task-' + tid)) {
-        _convPaneCloseSubagentTab(view, tid);
-      }
-    }
-    if (added) _convPaneRenderTabStrip(view);
-  }
-
-  function _convPaneRememberTabScroll(view, state) {
-    if (!view || !state || !state.active) return;
-    const pending = state.pendingScrollRestore;
-    if (pending && pending.tabKey === state.active) return;
-    state.scrollByTab[state.active] = {
-      top: view.scrollTop,
-      atBottom: (0, sharedState.isConversationAtBottom)(view),
-    };
-  }
-
-  function _convPaneRestoreTabScroll(view, state, tabKey) {
-    if (!view || !state || !tabKey) return;
-    const restoreVersion = ++state.scrollRestoreVersion;
-    const saved = state.scrollByTab[tabKey];
-    state.pendingScrollRestore = saved ? { tabKey, restoreVersion } : null;
-    if (!saved) {
-      updateConversationEndAffordance(view);
-      return;
-    }
-    // Hiding one lane and showing another changes the shared view's
-    // scrollHeight. Restore after layout settles so a master lane that was
-    // following the tail returns to its true end, while an intentionally
-    // scrolled-up reader keeps the exact position they left.
-    view._pinnedToBottom = !!saved.atBottom;
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (!view.isConnected || view._tabState !== state || state.active !== tabKey
-          || restoreVersion !== state.scrollRestoreVersion) return;
-      state.pendingScrollRestore = null;
-      if (saved.atBottom) {
-        scrollConversationToEnd(view);
-      } else {
-        const max = Math.max(0, view.scrollHeight - view.clientHeight);
-        view.scrollTop = Math.min(saved.top, max);
-        updateConversationEndAffordance(view);
-      }
-    }));
-  }
-
-  function _convPaneActivateTab(view, tabKey) {
-    const state = _convPaneTabState(view);
-    if (!state) return;
-    if (state.active === tabKey) return;
-    _convPaneRememberTabScroll(view, state);
-    state.active = tabKey;
-    if (tabKey.startsWith('task-')) {
-      const t = state.tasks[tabKey.slice(5)];
-      if (t && t.jsonl) _convPaneEnsureJsonlTaskLane(view, tabKey.slice(5));
-    }
-    _convPaneRenderTabStrip(view);
-    _convPaneApplyActiveTab(view);
-    _convPaneRestoreTabScroll(view, state, tabKey);
-    // Switching AWAY from a completed task arms its auto-close. JSONL-fed
-    // tabs are historical reads — they never auto-close.
-    for (const tid of Object.keys(state.tasks)) {
-      const t = state.tasks[tid];
-      if (!t.completed || t.jsonl) continue;
-      const tabKeyT = 'task-' + tid;
-      if (state.active !== tabKeyT && !t.closeTimer) {
-        t.closeTimer = setTimeout(() => _convPaneCloseSubagentTab(view, tid), 5 * 1000);
-      }
-    }
-  }
-
-  function _convPaneEnsureSubagentTab(view, parentToolUseId) {
-    const state = _convPaneTabState(view);
-    if (!state) return null;
-    if (!state.tasks[parentToolUseId]) {
-      const seed = state.taskInfo[parentToolUseId] || {};
-      const label = (seed.description || 'Task ' + String(parentToolUseId).slice(-6)).slice(0, 28);
-      state.tasks[parentToolUseId] = {
-        label,
-        lastSeen: Date.now(),
-        closeTimer: null,
-        completed: false,
-      };
-      _convPaneRenderTabStrip(view);
-    } else {
-      state.tasks[parentToolUseId].lastSeen = Date.now();
-      if (state.tasks[parentToolUseId].closeTimer) {
-        clearTimeout(state.tasks[parentToolUseId].closeTimer);
-        state.tasks[parentToolUseId].closeTimer = null;
-      }
-    }
-    return state.tasks[parentToolUseId];
-  }
-
-  function _convPaneCloseSubagentTab(view, parentToolUseId) {
-    const state = _convPaneTabState(view);
-    if (!state || !state.tasks[parentToolUseId]) return;
-    if (state.tasks[parentToolUseId].closeTimer) {
-      clearTimeout(state.tasks[parentToolUseId].closeTimer);
-    }
-    const closedTabKey = 'task-' + parentToolUseId;
-    const wasActive = state.active === closedTabKey;
-    delete state.tasks[parentToolUseId];
-    delete state.scrollByTab[closedTabKey];
-    // Hide the bubbles for that task — they stay in the DOM but aren't rendered.
-    const escId = (window.CSS && CSS.escape) ? CSS.escape('task-' + parentToolUseId) : 'task-' + parentToolUseId;
-    view.querySelectorAll('[data-tab="' + escId + '"]').forEach(n => { n.style.display = 'none'; });
-    if (wasActive) {
-      state.active = 'master';
-    }
-    _convPaneRenderTabStrip(view);
-    _convPaneApplyActiveTab(view);
-    if (wasActive) {
-      _convPaneRestoreTabScroll(view, state, 'master');
-    }
-  }
-
-  function _convPaneMarkTaskCompleted(view, parentToolUseId) {
-    const state = _convPaneTabState(view);
-    if (!state || !state.tasks[parentToolUseId]) return;
-    state.tasks[parentToolUseId].completed = true;
-    // If user is not viewing this tab, arm auto-close immediately.
-    const tabKey = 'task-' + parentToolUseId;
-    if (state.active !== tabKey && !state.tasks[parentToolUseId].closeTimer) {
-      state.tasks[parentToolUseId].closeTimer = setTimeout(
-        () => _convPaneCloseSubagentTab(view, parentToolUseId),
-        sharedState.SUBAGENT_TAB_AUTOCLOSE_MS,
-      );
-    }
-    _convPaneRenderTabStrip(view);
-  }
-
-  function _convPaneSeedTaskInfo(view, toolUseId, info) {
-    const state = _convPaneTabState(view);
-    if (!state) return;
-    state.taskInfo[toolUseId] = info || {};
-    // If the tab already exists with a placeholder label, upgrade it.
-    if (state.tasks[toolUseId] && info && info.description) {
-      state.tasks[toolUseId].label = info.description.slice(0, 28);
-      _convPaneRenderTabStrip(view);
-    }
-  }
-
   function clearStreamingBubble(opts) {
     flushScheduledStreamTextRenders();
     if (sharedState._streamingBubbleLingerTimer) {
@@ -14574,7 +14303,9 @@
   function ensureStreamingBubble(msgId, paneId, opts) {
     const $view = paneId ? (0, sharedState.getConvViewForPane)(paneId) : (0, sharedState.getConvView)();
     if (!$view) return null;
-    const isSubagent = !!(opts && opts.parentToolUseId);
+    // Sub-agent output is read from its own row in the session list, never
+    // mixed into the parent's pane.
+    if (opts && opts.parentToolUseId) return null;
     // Hand-off short-circuit: if the JSONL renderer already painted this
     // message (formatted, with markdown / tool detail / result output), skip
     // the low-fidelity bubble entirely.
@@ -14617,24 +14348,15 @@
     }
     if (!node) {
       node = document.createElement('div');
-      node.className = 'stream-bubble' + (isSubagent ? ' stream-bubble-subagent' : '');
+      node.className = 'stream-bubble';
       if (msgId) node.dataset.msgId = msgId;
-      if (isSubagent) {
-        node.dataset.parentToolUseId = opts.parentToolUseId;
-        // Route this bubble into its subagent tab. Create the tab if
-        // missing; per-tab visibility is enforced by _convPaneApplyActiveTab.
-        node.dataset.tab = 'task-' + opts.parentToolUseId;
-        _convPaneEnsureSubagentTab($view, opts.parentToolUseId);
-      }
-      const label = isSubagent ? 'subagent' : 'streaming';
       node.innerHTML =
         '<div class="stream-bubble-header">'
         + '<span class="live-badge-dot"></span>'
-        + '<span>' + label + '</span>'
+        + '<span>streaming</span>'
         + '</div>'
         + '<div class="stream-bubble-blocks"></div>';
       $view.appendChild(node);
-      _convPaneApplyActiveTab($view);
     } else if (msgId && !node.dataset.msgId) {
       // First spawn event sometimes lacks a message_id; backfill so the
       // JSONL hand-off can find this bubble when it arrives.
@@ -14656,11 +14378,6 @@
     // (but not just because the live-tool status card reclaimed "last" on
     // its own poll tick — see _reanchorToTailUnlessOnlyTransientBetween).
     (0, sharedState._reanchorToTailUnlessOnlyTransientBetween)($view, node);
-    // Subagent activity bumps the lastSeen timestamp so a flurry of blocks
-    // doesn't trip the auto-close watchdog mid-stream.
-    if (isSubagent) {
-      _convPaneEnsureSubagentTab($view, opts.parentToolUseId);
-    }
     return node.querySelector('.stream-bubble-blocks');
   }
 
@@ -14737,43 +14454,23 @@
           // vanishing the moment the tool-call-group's collapsed summary
           // absorbed it (a completely different DOM shape) read as a
           // flicker. Kimi panes keep their pill — it's styled to match the
-          // finalized ToolRow, no jump. Subagent bubbles keep theirs too —
-          // a subagent's own tool activity has no other live indicator.
-          const isSubagentBlock = !!ev.parent_tool_use_id;
-          if (_kimiStream || isSubagentBlock) {
+          // finalized ToolRow, no jump.
+          if (_kimiStream) {
             const div = document.createElement('div');
             div.dataset.renderTs = (0, sharedState.nowStamp)();
-            if (_kimiStream) {
-              // webui panes: same ToolRow look as the finalized transcript —
-              // per-kind glyph, display name, muted summary, pulsing status dot.
-              div.className = 'stream-block-tool kimi-tool kimi-stream-tool';
-              const summary = b.summary ? String(b.summary) : '';
-              div.innerHTML = '<div class="kimi-tool-head">'
-                + '<span class="kimi-tool-glyph">' + _kimiToolGlyph(b.name) + '</span>'
-                + '<span class="kimi-tool-name">' + (0, sharedState.escapeHtml)(b.name === 'AskUserQuestion' ? 'Question' : _webuiToolDisplayName(b.name || 'tool')) + '</span>'
-                + (summary ? '<span class="kimi-tool-arg" title="' + (0, sharedState.escapeAttr)(summary) + '">' + (0, sharedState.escapeHtml)(summary) + '</span>' : '')
-                + '<span class="kimi-tool-rt"><span class="kimi-tool-status running"><span class="kimi-pulse-dot"></span></span></span>'
-                + '</div>';
-            } else {
-              div.className = 'stream-block-tool';
-              const summary = b.summary ? ' - ' + b.summary : '';
-              const toolName = b.name === 'AskUserQuestion' ? 'Question' : (b.name || 'tool');
-              div.innerHTML = '<span>⚙</span> <span class="stream-tool-name">'
-                + (0, sharedState.escapeHtml)(toolName) + '</span>'
-                + '<span style="opacity:0.8;">' + (0, sharedState.escapeHtml)(summary) + '</span>';
-            }
+            // webui panes: same ToolRow look as the finalized transcript —
+            // per-kind glyph, display name, muted summary, pulsing status dot.
+            div.className = 'stream-block-tool kimi-tool kimi-stream-tool';
+            const summary = b.summary ? String(b.summary) : '';
+            div.innerHTML = '<div class="kimi-tool-head">'
+              + '<span class="kimi-tool-glyph">' + _kimiToolGlyph(b.name) + '</span>'
+              + '<span class="kimi-tool-name">' + (0, sharedState.escapeHtml)(b.name === 'AskUserQuestion' ? 'Question' : _webuiToolDisplayName(b.name || 'tool')) + '</span>'
+              + (summary ? '<span class="kimi-tool-arg" title="' + (0, sharedState.escapeAttr)(summary) + '">' + (0, sharedState.escapeHtml)(summary) + '</span>' : '')
+              + '<span class="kimi-tool-rt"><span class="kimi-tool-status running"><span class="kimi-pulse-dot"></span></span></span>'
+              + '</div>';
             slot.appendChild(div);
           }
           visibleContentAdded = true;
-          // If this is a Task tool_use from the master (no parent_tool_use_id
-          // on the event), seed the subagent tab label so the tab gets a
-          // meaningful name when its first block arrives.
-          if (b.name === 'Task' && b.id && !ev.parent_tool_use_id && $view) {
-            _convPaneSeedTaskInfo($view, b.id, {
-              description: b.summary || 'Task',
-              name: b.name,
-            });
-          }
         } else if (b.type === 'plan') {
           // ACP plan update (kimi TodoList): whole-plan replace — swap any
           // earlier plan element in this bubble instead of appending.
@@ -24402,7 +24099,7 @@
   }
     // static/model-sliders.js draws the engine bar with the same marks.
     window.cccEngineSvg = engine => getEngineSvg(engine);
-    return { ...archiveController, withContinuationRowLookup, refreshArchiveData, loadArchiveAll, stopSpeechRecognition, mountStatusRailForActivePane, saveSplitState, updatePaneHeader, setCopyableSessionId, fetchCodexDiagnostics, _codexDiagHidePanel, updateResumeButton, updateAnnounceButton, updateJumpButton, updateSplitToolbar, resetLocalhostPill, _applyStatusRailLayout, sendEscToTerminal, compactCurrentSession, syncAllPaneHasFlags, convScopeSignal, updateConvOverflowButton, startLiveStatusPolling, rowRepoPath, popoutRepoPath, isImeKey, liveStatusMatchesOpenConv, antigravityCanSend, renderConversationGoalStrip, f2RenderComposer, getSpawnCwd, activeConvRepoPath, spawnCwdLabel, _pathLeaf, getSpawnEngine, antigravityInputPlaceholder, _relayedQuestionInlineEl, devinSteerCapableNow, isCompactionCapableSource, hasPendingSendEchoBeforeCompact, _compactRunBlocksResend, modelOptionsForSpawnEngine, engineSupportsEffort, effortLevelsForEngine, renderEffortOptions, newSessionPaneId, positionConversationEndAffordance, getInputContextSlot, renderSessionWorkspaceIntoSticky, renderSessionUsageIntoStrip, syncInputContextVisibility, composerUploadIsPending, showOpToast, sidebarRowDisplayTitle, shortSessionId, sessionCompletionDetails, fetchSessionUsage, resolvedSpawnConversationId, isSpawnLogPlaceholderSource, loadCodexLog, stopCodexLogPoller, _pollerOff, _pollerTick, renderPendingSpawnConversation, _contEnsureSegments, _contNextParentForPane, convTailLines, convFirstOpenLines, _takePrefetchedConversationTail, _convCacheEligible, _convCacheGet, _fetchConvJsonTimed, _markConvCachePreview, noteAppEmbedDrawn, _perfEvent, _perfActiveElapsed, _flushAfterConvTailAfterPaint, _contSegmentTitle, _contSegmentConfig, _prependConversationEvents, _convCachePutSoon, _renderFirstPromptPin, _convOpenPhases, _convOpenAfterPaint, _insertLoadEarlierBanner, _scheduleConvOpenBackfill, restorePendingSendEchoes, optimisticPromptForSession, spawnStatsMark, markSpawnAssistantPaint, markClaudeFirstVisibleOutput, _closeWtLogPanel, refreshConversationBackgroundForPane, syncPaneLastUserMessage, abortConvScopedRequests, _prefetchConversationTail, stopSpawnStream, startSpawnStream, syncPendingSendsMapForConv, rememberRecentConv, getLastConvKey, _compactRunActive, discardCompactRun, rememberConvScroll, closeStatusRailFileViewer, _updateLastWrittenLine, updateTtsFloatingControl, syncMobileOriginalAsk, _afterConvTail, scheduleSessionMetadataFetches, exitConvReplayMode, stopPkoodTailPoller, loadPkoodTail, _gated, _ultraFreshFeed, resetTtsOnNewTurn, _kimiRegroupTools, _removeStaleProvisionalsForTurn, _isOriginalAskText, convRowForPane, originalAskTextForEvent, renderImageDescriptors, breadcrumbSpawnedByChipHtml, _dynAskSchedule, _updateStickyAskSlots, renderSessionTimelineIntoSticky, repoPathForIssueNumber, clearSessionSending, completeCompactRun, _compactRunAnchorTo, userMessageSteerHtml, formatPeerMessageHtml, _convPaneSeedTaskInfo, _kimiToolRowHtml, _imageGenerationBlockHtml, _kimiAppendAssistantEvent, attachPresentationArtifactToAssistant, _compactRunAdoptDevinSummary, _recordCacheMissLog, _convPaneMarkTaskCompleted, stampCurrentToolGroup, _convLiveRevealNewText, _kimiFlushRegroups, _convPaneSyncJsonlTaskTabs, updateLiveToolStrip, updateCodexStateBadge, clearOptimisticAgentIndicator, _compactRunClaimSummary, _compactRunMount, _compactRunAdoptBoundary, syncQueuedSteerTray, takeQueuedSendAcknowledgement, updateSessionOutcomeBanner, updateConversationEndAffordance, scrollConversationToEnd, _firePhoneModeReadIfDone, _ensureFirstUserPinned, _syncLiveQuestionDuplicateHide, syncUserMessageSteerButtons, _convReplaySweepNewItems, hideSlashCommandMenu, stopTextToSpeech, applyOptimisticConversationGoalAction, beginCompactRun, appendPendingSendEcho, markSessionSending, looksDormantNoProcess, startCodexWakeBreakdown, durableActionId, isClaudeSource, markPendingSendQueued, tapbackTakePending, fetchInjectWithRetry, tapbackRestorePending, _showTerminalSuspectedDialog, removePendingSendEcho, bindPendingSendDeliveryId, renderConvWakeOutcome, markPendingSendDelivered, refreshLiveStatus, scheduleFireAndWatchRefresh, readerPopoutRowRefreshApplies, refreshReaderPopoutRow, applyClearSuccession, beginWtReceiptTracking, compactResponseIsComplete, adoptCompactRunResult, markCompactRunWorking, scheduleCompactUsageRefresh, handleCompactTimeout, formatInjectFailure, _isCompactTimeoutReason, failCompactRun, isCursorUsageLimitFailure, appendSendFailureNotice, renderInlineWakeError, isTouchPrimary, updateMicButtonsState, mountStatusRailForPaneId, getSplitStateKey, paneCategoryForRow, paneTitleForRow, continuationBackstopTitle, rowRawTitle, workerTitleForPane, workerRowFacts, _waAvatarHtml, paneEngineIconHtml, sourceLabelForPane, sessionDriverHtml, sidebarSessionIdChipHtml, workerOriginBadgeHtml, updateConvProcessIndicator, _renderRailSpawnedVia, openActivityLogModal, formatSize, railSessionIdLabel, paneIdForSessionId, _codexDiagStop, _codexDiagPaneIsCodex, _codexDiagMetadataTabActive, renderCodexDiagnostics, cancelCodexDesktopHandover, activeConvSession, jumpButtonsForActiveTab, allJumpButtons, launchButtonsForActiveTab, launchWrapsForActiveTab, allLaunchWraps, allLaunchButtons, renderLaunchChoiceMenu, launchTerminal, lastMessageTtsData, _ttsLog, isMobile, beginCompactProgress, postRunCompactForSession, _compactToastNeeded, compactRequestSuccessMessage, touchSessionOptimistically, offerManualCompact, syncPaneHasFlags, _convOverflowHasActions, _closeConvOverflow, refreshLiveSessionsActivity, refreshMsgTimestamps, _isAbsoluteLocalPath, _openConversationRow, sessionReadyToClose, _applyLiveOverlayToRow, sessionIsOptimisticallySending, syncSessionStateCloseActions, goalStatusUi, conversationGoalActionButtonsHtml, f2RailEl, f2PanelEl, f2InputEl, f2PaneKey, f2ContinuedIntoSessionId, f2ResumeGate, f2ManualGate, f2StateFor, f2ComposerText, f2FmtTokens, f2FmtAge, f2RoutesHtml, f2FitSheet, normalizeSpawnCwdPath, findSpawnCwdRepo, normalizeSpawnDefaultEngine, _compactRunFor, _normalizeModelId, _modelAllowedForEngine, latestModelsOnly, _engineSupportsCustomModel, _speakBtnSavedPos, _syncSpeakerTools, scheduleInputContextFit, claudeModelSupportsOneM, spawnEngineLabel, spawnEngineLabelWithAccount, _getCtxLimitOverride, ff, newUserPreviewOn, _contextRingSvg, cycleAutoHandoverModeForPane, openPlanUsagePopover, openModelPicker, _rowSubscriptionCostUsd, _rowBadgeShowsCost, _formatRowCostUsd, bugErrorAction, stripLeadingPathOrUrl, capitalizeSessionTitleStart, stripSessionIdPrefix, _isComposerFocused, _sessionUsagePaneIsVisible, sessionUsageRefreshDecision, _renderRailTokens, markFireAndWatchSpawnFailed, renderAntigravityLogHtml, renderGeminiLogHtml, renderCursorLogHtml, renderCodexLogHtml, engineModelEffortBits, _retryFailedPendingSpawn, _removePendingSpawnCard, setSpawnCwdInputValue, setSpawnEngine, enterNewSessionMode, _showPendingSpawnRepoPathEditor, showOptimisticAgentIndicator, spawnStatsEnabled, continuationParentIdForSid, _convCacheDb, _convDirectUrl, _convResourceTiming, timeAgo, _clientLog, _flushAfterConvTail, _continuationRowForSid, sessionIconEngine, _placeFirstPromptPin, _perfLongTaskMs, _perfListOverlapMs, _ensureLoadEarlierStyle, _showConvLoading, fmtStatMs, releaseClaudeSpawnPaintGate, conversationPaneForId, conversationBgPrimaryKeyForPane, renderConversationBackgroundPalette, renderTtsVoiceStepper, applyConversationBackgroundToPane, storedConversationBgForPane, setLiveBadgeVisible, clearStreamingBubble, handleSpawnEvents, _stopCompactRunTimer, conversationScrollViews, _lastWrittenAgo, updateTopbarTtsControl, fetchSessionTimeline, fetchSessionWorkspace, _convReplayRevealAllWordsInstantly, _convReplayTextContainer, _convReplayClearWordReveal, _convReplayResetHumanTyping, _orchReplayStep, _scrollConvReplayToBottom, _pollerSkip, _timePoller, _ultraFreshAccept, _kimiTidyToolGroups, openConvRow, continuationParentId, f2LocalParents, f2EffectiveParentSessionId, spawnParentVisibleId, firstSentenceOf, _dynAskUpdate, _railSeedLastAsk, filterConversations, _compactRunPaint, _compactRunPollAfter, _compactRefreshContextPill, codexTurnSteerable, devinTurnSteerable, splitTopLevelCommas, peerReportImagesHtml, _convPaneTabState, _convPaneRenderTabStrip, _kimiToolStatusOf, _webuiToolDisplayName, _kimiToolSummary, _kimiDiffHtml, _kimiNormToolName, _kimiTodoChecklistHtml, _kimiToolGlyph, _kimiNormBlockText, _kimiTurnCoveredBlocks, latestCompletedPresentationAnswer, mode3BootstrapAnswerKey, _compactRunIsForeground, _convPaneCloseSubagentTab, _convShouldLiveRevealNewText, _convLiveRevealContainersForEvent, _wrapReplayWordsInHtml, _convLiveRevealWords, updateLiveStripOffset, setOptimisticAgentThinking, _settleWebuiRunningTools, getSingleLiveToolInline, settleStaleOptimisticAgentIndicator, _codexRequestCardShowing, respondCodexApproval, respondClaudePermission, grabBackCodexSession, codexActiveItemLabel, codexTokenUsageText, _wireLiveInlineExpand, _kimiMoonHtml, cleanLiveActivityDetail, shortenLiveActivityDetail, liveActivityToolLabel, liveActivityTitle, liveQuestionDetailHtml, liveActivityDetailClass, wakeCodexSession, _optimisticAgeLabel, _removePriorWakeStatus, stopCodexWakeBreakdown, _stopOptimisticAgeTicker, _compactRunView, steerIsInFlight, queuedSteerCardCount, queuedSteerSource, sessionSupportsQueuedSteer, queuedSteerBlockedReason, syncQueuedFromLabel, applyQueuedSteerError, syncQueuedSteerAllControl, _conversationIsQuiet, _confirmSessionNotLiveThenRenderOutcomeBanner, _renderOutcomeBanner, attachConversationEndAffordance, _prevUserMessageTarget, _nextUserMessageTarget, _visibleSpeakButton, _syncSpeakFloatPlayback, _batchHasSpeakableReply, _disarmPhoneModeRead, readLastMessageAloud, _convReplayCollectItems, _convReplayTagWithTs, renderConvReplayControls, playNextConvReplayStep, clearTtsHighlight, clearTtsCaption, _ttsShowVoice, _ttsPerfFlush, _ttsEngineCancel, setTtsButtonsBusy, setTtsButtonsState, _setTtsDirectBtnState, _compactContextNow, _tickCompactRun, sessionIsActivelyWorking, injectToSession, beginOptimisticSteerMove, _sessionRowMatches, syncCodexWakeUsage, renderCodexWakeBreakdown, handleCodexWakeOutcome, tapbackLoad, tapbackSave, _cccPlayTurnEnd, _cccGlowCompletedConversation, _cccPlayDone, maybeCatchUpCodexConversationFromAppServer, maybeCatchUpAcpConversationFromWire, _rememberLiveOverlay, _liveOverlayFieldsFromRow, _scheduleSidebarRender, syncRelayedQuestionModal, markStaleStreamingBubbles, updateSilentInvestigateBar, f2RecordContinuationLineage, wtTransportStageLabel, _wtSetEchoNote, _wtFindLivePendingEcho, _wtNativeFallbackResend, micButtons, micButtonPaneId, stripTitle, stripGhIssueProjectTag, isContinuationBoilerplateTitle, continuationFallbackTitle, rowLocalTitle, _workerRoleFromPrompt, _uxFixesWorkerTicketsForRow, workerSelfTicketRef, workerTaskTicketRef, workerQueueOf, workerStateBucket, _ideaAvatarHtml, _repoSessionAvatarHtml, _waCategory, sessionEngineIconHtml, _procCheckedAgoLabel, _procCheckedClock, closeActivityLogModal, _loadActivityLogInto, codexDiagPanelEl, _codexDiagRow, _codexDiagPathHtml, _codexDiagAge, _codexDiagClock, launchTargetsForCurrentSession, actionButtonSnapshot, setActionButtonText, restoreActionButtonText, _ttsSpeakButtonData, isPendingSendEchoElement, buildTtsDataFromElements, _sanitizeTtsText, _ttsIsHebrew, ttsButtons, ttsButtonPaneId, postCompactSession, _applyOptimisticTouchToRow, backgroundApiFetch, _handleKillEvents, _handlePrewarmEvents, _renderInterruptAsks, syncExternalSpawnPlaceholders, _scheduleTurnEndListRefresh, _ultraFreshSchedule, _ultraFreshWaitingAt, conversationGoalSourceKind, f2PaneRoot, _f2ContinuationEdges, _contextFieldsFromRow, f2EngineKey, f2DemoForceMatches, f2LaunchEngines, f2ModelsForEngine, f2EffortsForEngine, f2EffortLabel, f2EngineLabel, f2ModelLabel, f2ConfigHtml, _knownModelForEngine, _modelUnavailableReason, _knownModelForOtherEngine, _fitInputContextStrip, _autoHandoverCurrentState, commitAutoHandoverMode, closePlanUsagePopover, closeModelPicker, _buildClaudeModelMenuHtml, _reasoningSectionHtml, postInjectInput, railQuotaEngine, _monthlyClaudePlanUsd, _monthlyCodexPlanUsd, railQuotaCostPresentation, bugOpenModal, _isComposerElement, railUsageBreakdown, _claudeFriendlyModelName, railCostHeadline, railUsageBreakdownHtml, railQuotaCostHtml, _railTurnGraphHtml, _refreshQuotaCostCalibration, getEngineSvg, isBenignCodexErrorItem, isBenignCodexStderrLine, adoptPendingSpawnPid, _watchCodexSpawnRegistration, _watchPendingSpawnRegistration, chasePendingSpawn, _failPendingSpawnCard, persistSpawnCwdPickerValue, _showSpawnCwdTail, markNsAdvisorManual, syncSpawnEngineDependentUi, recordSpawnChoice, requestClaudePrewarm, syncNsModelOverrideSelects, renderNsAdvisor, resetRepoGuess, refreshJevRepoPromo, abortBackgroundApiReadsForSpawn, populateSpawnCwdPicker, ensureSpawnCwdOptionsLoaded, _wireNewSessionChooser, _renderNsExtensions, loadNsAdvisor, renderNsAdvisorEditor, renderNsModelPickerPills, cancelOptimisticAgentTurn, _startOptimisticAgeTicker, _armOptimisticAgentSafetyTimer, _convDirectProbe, conversationBgKeysForPane, updateConversationBackgroundPaletteState, setConversationPanePaletteVars, conversationPaletteVars, conversationBgPaletteItem, persistConversationBgForPane, readConversationBgPrefs, _effectiveThemeIsLight, flushScheduledStreamTextRenders, _ultraFreshSpawnFeed, ensureStreamingBubble, scheduleStreamTextRender, _replayRevealAllShells, _replayRevealRun, orchPaneVisible, _convReplayViewForPane, _ultraFreshTime, _ultraFreshPaint, _ultraFreshParseState, _ultraFreshRow, _ultraFreshSendBarrier, manualSubsessionParentId, _f2OriginIndex, _continuationSuccessorIndex, _dynAskItems, _dynAskApply, _setEarlierAskLabel, _bridgeSearchNeedle, recencyCutoffSec, _uuidSearchNeedle, _sessionIdSearchRank, rowMatchesEffortQuery, _prioritizeNameMatches, _prioritizeSessionIdMatches, applyConvSort, _decorateWithHistoryMatches, _compactRunResultHtml, _compactRunStepsHtml, _compactUsageShape, _convPaneTabStrip, _convPaneApplyActiveTab, _convPaneRestoreTabScroll, _convShouldLiveRevealStickToBottom, formatCompactCount, liveQuestionDisplayOptions, queuedFromDescription, queuedSteerErrorKey, jumpPresentationToEnd, _jumpToPreviousUserMessage, _scrollToConversationUserMessage, _attachSpeakerTools, _makeSpeakBtnDraggable, _ttsReadSelectionIfAny, _topVisibleAnchor, _observeConvEventSizes, _convReadingTop, _convUserMessageTop, agentAnswerNodeBeforeResult, assistantTextElements, _ttsFreshSelection, _ttsEnginePause, _ttsEngineResume, _primeTtsEngine, selectedConversationTtsData, _ttsStartChunkedSpeech, _isConvReplayMeaningful, stepConvReplayBack, _convReplayResume, _convReplayJumpToLine, _convReplayIsTyped, _convReplayPrepareWordsForItem, _convReplayHumanStep, _convReplayRevealWords, _ttsClientTag, _ttsSetStreaming, _compactRunSettleAcpTurn, showInjectError, _wakeStageQuietLabel, _wakeStageLabel, _codexWakeTransportLabel, _wakeInt, _cccBeep, _cccPaintCompletionGlow, _dashboardCoveredByApp, _pausePeriodicSidebarRender, closeRelayedQuestionInline, showRelayedQuestionInline, _dropStreamBubble, silentNudgeAttempt, nudgeSilentSession, investigateSilentSession, flowNodeKey, isFlowView, isGenericHandoffTitle, _withTicketPrefix, _uxFixesWorkerDisplayTitle, _uxFixesRowIdentityKeys, ideaTicketsOn, sessionIconPresentation, _avatarModelBadgeHtml, _hashHue, sessionRepoAvatarPath, repoAvatarHtml, repoInitials, _waCategoryIn, _renderReadableActivityLog, _codexDiagTilde, _ttsPlaybackElements, assistantNodeTextForCopy, _ttsBlockAncestor, _ttsParagraphBreak, _chunkTtsText, _ttsSetEnabled, _appEmbedSkips, _appEmbedSkippedResponse, _startupCriticalApiRead, _backgroundApiReadSkipsQueue, _startBackgroundApiRead, _drainBackgroundApiReads, _appendActivityLog, resolveInterruptAsk, _interruptAskSessionLabel, _pruneExternalSpawnSeen, _sessionRowExists, spawnSourceForEngine, _scheduleDashboardArchiveRefresh, _ultraFreshSync, f2AllLaunchEngines, f2SelectHtml, f2RefreshLaunchModels, f2QuickPickHtml, _claudeModelMenuOptions, _monthlyPlanUsd, bugResetState, bugApplyMode, bugDiagSetStatus, bugRenderMeta, bugApplyDestinationUI, _refreshArchiveListIfCostMode, _ensureEngineSvgSprite, _engineSvgInline, _engineSvgSymbolId, bindAcceptedCodexSpawn, _pendingSpawnStillWaiting, markPendingSpawnNotAcknowledged, deferSidebarRenderIfDragging, deferSidebarRenderForRowMenu, rebindCurrentSelectionToRealCard, resolvePlaceholderPanes, renderRepoGuessChips, isSpawnCwdMenuOpen, renderSpawnCwdMenu, renderSpawnCwdQuickChips, updateNewSessionCwdNotice, scheduleClaudePrewarm, refreshEngineMissingNotice, renderEngineMissingNotice, spawnSupportsWorktree, spawnModelCostTier, spawnModelCostSummary, formatModelNameForBadge, renderNsModelComparison, fetchModelPickerPicksFromServer, claudePrewarmSpec, nsAdvisorChoices, applyNsAdvisorChoice, getModelPillLabel, currentSpawnChoice, setRepoGuessPickerValue, renderSpawnCwdSummary, _archiveFolderOptions, verifySavedSpawnCwd, loadRepoList, refreshNewSessionCwdUi, _loadNsExtensionTemplates, nsAdvisorLocalTime, getTopSpawnPicks, selectSpawnPick, showNsManualModelCatalog, recentNsModelPicks, nsAdvisorRanksPicker, _tickOptimisticAgeNow, rowForConversationId, _restartTtsAtCurrentPosition, relLuminance, hexToRgb, readableTextRgb, mixRgb, contrastRatio, rgbToHex, conversationBgKeyIsPersistable, writeConversationBgPrefs, _convPaneEnsureSubagentTab, _replayRevealShellsForRun, _ultraFreshCurrent, rowOutcomeView, readyToCloseArchiveHtml, automaticSessionSection, ticketSessionSection, syncRowQuickActions, _workersPaintTicketUpdate, preSendPreviewFor, _manualSubsessionEdges, splitConversationSearch, searchExcludesConversation, _conversationNameMatchesQuery, _pinSortKey, _convTitleForSort, _historySyntheticRow, _prioritizeSearchResultBands, _compactStepIndexFor, _convPaneActivateTab, liveQuestionOptionParts, queuedFromSessionRow, renderPresentationCursor, _stepTtsRate, _ttsJumpToNextSentence, _ttsCycleVoice, _syncTtsRateUi, _ttsSyncEnabledControls, elementForSelectionNode, buildTtsDataFromRange, _cccPlaySpeakerCue, _ttsSpeakNextChunk, _convReplayLooksInjected, _convReplayWrapWordsInHtml, settleCompactRunUnconfirmed, _cccSoundsEnabled, _ensureAudioCtx, _cccGlowTargets, _readAloudThrottlesSidebar, shouldPausePeriodicUiWork, isConversationListScrollActive, _sidebarHasHoveredConvItem, closeRelayedQuestionModal, submitRelayedQuestionAnswers, f2ResolveSpawnCwd, openConversationInPane, workerTicketIssueTitle, _uxFixesIdentityKey, sessionCostTier, _readableLogGroups, _readableLogGroupHtml, _startupApiPath, _startupPathMatches, _railAppsSaved, _bufferBackgroundApiResponse, _scheduleActivityLogRender, _queueDashboardArchiveRender, _workersLatestTicketCard, _ultraFreshPaintBatch, f2TopLaunchPicks, railMonthlyPlanUsd, bugResetMessages, bugClearShot, bugFetchVersion, bugEscape, bugRenderPreview, bugDestination, bugLoadDiagnostics, markSpawnRowPaint, _whenDashboardUncovered, _archiveWindow, _archiveQuery, _mergeIntoMasterRows, isSidebarDragInProgress, setSpawnCwdMenuOpen, spawnCwdQuickChipOptions, chooseSpawnCwdFolder, _emnLabel, installMissingEngine, spawnModelDescription, setSpawnDefaultModel, rankNsAdvisorChoices, _archiveFolderValue, _pathParentLeaf, spawnCwdKnownToExist, forgetMissingSpawnCwd, _isUnnamedSpawnModel, _namedSpawnModelForEngine, _replayRunId, sidebarSessionWorking, sessionAttentionStep, rowActionSelector, loadRowDecisionReply, rowQuickActionSource, checkRowInvestigation, currentRowQuickActionSource, paintRowQuickAction, syncRowPopouts, _uxqItemForRef, _uxqItemRef, _workersTicketContextHtml, _workersTicketState, _workersTicketCategory, _stripHistoryHtml, _historyTsSeconds, _isRecallHistoryMatch, _convPaneRememberTabScroll, _convPaneEnsureJsonlTaskLane, presentationPaneElement, ensurePresentationStage, _refreshTtsRateBtns, _ttsSpeakBrowser, _ttsPerfStart, _ttsSetPlay, highlightTtsWord, updateTtsCaption, _ttsBindChunkCompletion, claudeFastSpawnAwaitingPaint, spawningSelectionStillPending, attachAllPaneDropZones, _readableLogPresentation, _readableLogEpoch, _activityLogTimestampLocal, _readableLogTime, _renderActivityLogPanel, bugBuildReportMarkdown, _archiveRowStableKey, loadCrossRepoIssues, refreshArchivedGroupChats, refreshUxFixesQueueMeta, _renderArchiveIfLoaded, hideLoadingOverlay, _releaseStartupApiReads, spawnCwdOptionForPath, closeSpawnCwdMenu, openWebFolderPicker, useSpawnCwdSelection, webPickerFallbackNote, orchExecutor, orchTester, orchCritics, orchExecLabel, rowHandoff, _attentionActionOwner, rowDecisionReplyText, rowInvestigationTranscriptIdle, _workersTicketContext, _workersTicketChoices, _workersIdeaTicket, _workersIdeaTicketState, _uxqTicketAttention, _workersActiveClaim, stepPresentationSlide, ensurePresentationLiveRegion, _ttsWordAtProgress, attachDropZones, _logSessionName, _readableInjectParts, _dismissActivityLog, bugFullDescription, shouldPauseSidebarRender, _queueListFetch, _setUxFixesQueueMeta, _startupReplaysDirect, closeWebFolderPicker, folderPickerNavigate, _workersMeaningfulUpdate, _uxqProjectKey, attachPresentationLiveResize, syncPresentationLiveResizeAria, forwardPresentationProjectionEvent, dragHasConversationPayload, readConvIdFromDrop, showConvToast, loadAttentionList, bugDiagnosticsMarkdown, _queueListMerge, _uxFixesSeq, _uxFixesPlausibleSessionId, _uxFixesClosedAtMs, _uxFixesClaimedAtMs, folderPickerShowError, presentationLiveHeightPercent, applyPresentationLiveHeight, presentationLiveMinimumPercent, presentationElementPath, presentationResolvePath, readConvIdsFromDrop, _ipNyaDetailsOn, repoUrl };
+    return { ...archiveController, withContinuationRowLookup, refreshArchiveData, loadArchiveAll, stopSpeechRecognition, mountStatusRailForActivePane, saveSplitState, updatePaneHeader, setCopyableSessionId, fetchCodexDiagnostics, _codexDiagHidePanel, updateResumeButton, updateAnnounceButton, updateJumpButton, updateSplitToolbar, resetLocalhostPill, _applyStatusRailLayout, sendEscToTerminal, compactCurrentSession, syncAllPaneHasFlags, convScopeSignal, updateConvOverflowButton, startLiveStatusPolling, rowRepoPath, popoutRepoPath, isImeKey, liveStatusMatchesOpenConv, antigravityCanSend, renderConversationGoalStrip, f2RenderComposer, getSpawnCwd, activeConvRepoPath, spawnCwdLabel, _pathLeaf, getSpawnEngine, antigravityInputPlaceholder, _relayedQuestionInlineEl, devinSteerCapableNow, isCompactionCapableSource, hasPendingSendEchoBeforeCompact, _compactRunBlocksResend, modelOptionsForSpawnEngine, engineSupportsEffort, effortLevelsForEngine, renderEffortOptions, newSessionPaneId, positionConversationEndAffordance, getInputContextSlot, renderSessionWorkspaceIntoSticky, renderSessionUsageIntoStrip, syncInputContextVisibility, composerUploadIsPending, showOpToast, sidebarRowDisplayTitle, shortSessionId, sessionCompletionDetails, fetchSessionUsage, resolvedSpawnConversationId, isSpawnLogPlaceholderSource, loadCodexLog, stopCodexLogPoller, _pollerOff, _pollerTick, renderPendingSpawnConversation, _contEnsureSegments, _contNextParentForPane, convTailLines, convFirstOpenLines, _takePrefetchedConversationTail, _convCacheEligible, _convCacheGet, _fetchConvJsonTimed, _markConvCachePreview, noteAppEmbedDrawn, _perfEvent, _perfActiveElapsed, _flushAfterConvTailAfterPaint, _contSegmentTitle, _contSegmentConfig, _prependConversationEvents, _convCachePutSoon, _renderFirstPromptPin, _convOpenPhases, _convOpenAfterPaint, _insertLoadEarlierBanner, _scheduleConvOpenBackfill, restorePendingSendEchoes, optimisticPromptForSession, spawnStatsMark, markSpawnAssistantPaint, markClaudeFirstVisibleOutput, _closeWtLogPanel, refreshConversationBackgroundForPane, syncPaneLastUserMessage, abortConvScopedRequests, _prefetchConversationTail, stopSpawnStream, startSpawnStream, syncPendingSendsMapForConv, rememberRecentConv, getLastConvKey, _compactRunActive, discardCompactRun, rememberConvScroll, closeStatusRailFileViewer, _updateLastWrittenLine, updateTtsFloatingControl, syncMobileOriginalAsk, _afterConvTail, scheduleSessionMetadataFetches, exitConvReplayMode, stopPkoodTailPoller, loadPkoodTail, _gated, _ultraFreshFeed, resetTtsOnNewTurn, _kimiRegroupTools, _removeStaleProvisionalsForTurn, _isOriginalAskText, convRowForPane, originalAskTextForEvent, renderImageDescriptors, breadcrumbSpawnedByChipHtml, _dynAskSchedule, _updateStickyAskSlots, renderSessionTimelineIntoSticky, repoPathForIssueNumber, clearSessionSending, completeCompactRun, _compactRunAnchorTo, userMessageSteerHtml, formatPeerMessageHtml, _kimiToolRowHtml, _imageGenerationBlockHtml, _kimiAppendAssistantEvent, attachPresentationArtifactToAssistant, _compactRunAdoptDevinSummary, _recordCacheMissLog, stampCurrentToolGroup, _convLiveRevealNewText, _kimiFlushRegroups, updateLiveToolStrip, updateCodexStateBadge, clearOptimisticAgentIndicator, _compactRunClaimSummary, _compactRunMount, _compactRunAdoptBoundary, syncQueuedSteerTray, takeQueuedSendAcknowledgement, updateSessionOutcomeBanner, updateConversationEndAffordance, scrollConversationToEnd, _firePhoneModeReadIfDone, _ensureFirstUserPinned, _syncLiveQuestionDuplicateHide, syncUserMessageSteerButtons, _convReplaySweepNewItems, hideSlashCommandMenu, stopTextToSpeech, applyOptimisticConversationGoalAction, beginCompactRun, appendPendingSendEcho, markSessionSending, looksDormantNoProcess, startCodexWakeBreakdown, durableActionId, isClaudeSource, markPendingSendQueued, tapbackTakePending, fetchInjectWithRetry, tapbackRestorePending, _showTerminalSuspectedDialog, removePendingSendEcho, bindPendingSendDeliveryId, renderConvWakeOutcome, markPendingSendDelivered, refreshLiveStatus, scheduleFireAndWatchRefresh, readerPopoutRowRefreshApplies, refreshReaderPopoutRow, applyClearSuccession, beginWtReceiptTracking, compactResponseIsComplete, adoptCompactRunResult, markCompactRunWorking, scheduleCompactUsageRefresh, handleCompactTimeout, formatInjectFailure, _isCompactTimeoutReason, failCompactRun, isCursorUsageLimitFailure, appendSendFailureNotice, renderInlineWakeError, isTouchPrimary, updateMicButtonsState, mountStatusRailForPaneId, getSplitStateKey, paneCategoryForRow, paneTitleForRow, continuationBackstopTitle, rowRawTitle, workerTitleForPane, workerRowFacts, _waAvatarHtml, paneEngineIconHtml, sourceLabelForPane, sessionDriverHtml, sidebarSessionIdChipHtml, workerOriginBadgeHtml, updateConvProcessIndicator, _renderRailSpawnedVia, openActivityLogModal, formatSize, railSessionIdLabel, paneIdForSessionId, _codexDiagStop, _codexDiagPaneIsCodex, _codexDiagMetadataTabActive, renderCodexDiagnostics, cancelCodexDesktopHandover, activeConvSession, jumpButtonsForActiveTab, allJumpButtons, launchButtonsForActiveTab, launchWrapsForActiveTab, allLaunchWraps, allLaunchButtons, renderLaunchChoiceMenu, launchTerminal, lastMessageTtsData, _ttsLog, isMobile, beginCompactProgress, postRunCompactForSession, _compactToastNeeded, compactRequestSuccessMessage, touchSessionOptimistically, offerManualCompact, syncPaneHasFlags, _convOverflowHasActions, _closeConvOverflow, refreshLiveSessionsActivity, refreshMsgTimestamps, _isAbsoluteLocalPath, _openConversationRow, sessionReadyToClose, _applyLiveOverlayToRow, sessionIsOptimisticallySending, syncSessionStateCloseActions, goalStatusUi, conversationGoalActionButtonsHtml, f2RailEl, f2PanelEl, f2InputEl, f2PaneKey, f2ContinuedIntoSessionId, f2ResumeGate, f2ManualGate, f2StateFor, f2ComposerText, f2FmtTokens, f2FmtAge, f2RoutesHtml, f2FitSheet, normalizeSpawnCwdPath, findSpawnCwdRepo, normalizeSpawnDefaultEngine, _compactRunFor, _normalizeModelId, _modelAllowedForEngine, latestModelsOnly, _engineSupportsCustomModel, _speakBtnSavedPos, _syncSpeakerTools, scheduleInputContextFit, claudeModelSupportsOneM, spawnEngineLabel, spawnEngineLabelWithAccount, _getCtxLimitOverride, ff, newUserPreviewOn, _contextRingSvg, cycleAutoHandoverModeForPane, openPlanUsagePopover, openModelPicker, _rowSubscriptionCostUsd, _rowBadgeShowsCost, _formatRowCostUsd, bugErrorAction, stripLeadingPathOrUrl, capitalizeSessionTitleStart, stripSessionIdPrefix, _isComposerFocused, _sessionUsagePaneIsVisible, sessionUsageRefreshDecision, _renderRailTokens, markFireAndWatchSpawnFailed, renderAntigravityLogHtml, renderGeminiLogHtml, renderCursorLogHtml, renderCodexLogHtml, engineModelEffortBits, _retryFailedPendingSpawn, _removePendingSpawnCard, setSpawnCwdInputValue, setSpawnEngine, enterNewSessionMode, _showPendingSpawnRepoPathEditor, showOptimisticAgentIndicator, spawnStatsEnabled, continuationParentIdForSid, _convCacheDb, _convDirectUrl, _convResourceTiming, timeAgo, _clientLog, _flushAfterConvTail, _continuationRowForSid, sessionIconEngine, _placeFirstPromptPin, _perfLongTaskMs, _perfListOverlapMs, _ensureLoadEarlierStyle, _showConvLoading, fmtStatMs, releaseClaudeSpawnPaintGate, conversationPaneForId, conversationBgPrimaryKeyForPane, renderConversationBackgroundPalette, renderTtsVoiceStepper, applyConversationBackgroundToPane, storedConversationBgForPane, setLiveBadgeVisible, clearStreamingBubble, handleSpawnEvents, _stopCompactRunTimer, conversationScrollViews, _lastWrittenAgo, updateTopbarTtsControl, fetchSessionTimeline, fetchSessionWorkspace, _convReplayRevealAllWordsInstantly, _convReplayTextContainer, _convReplayClearWordReveal, _convReplayResetHumanTyping, _orchReplayStep, _scrollConvReplayToBottom, _pollerSkip, _timePoller, _ultraFreshAccept, _kimiTidyToolGroups, openConvRow, continuationParentId, f2LocalParents, f2EffectiveParentSessionId, spawnParentVisibleId, firstSentenceOf, _dynAskUpdate, _railSeedLastAsk, filterConversations, _compactRunPaint, _compactRunPollAfter, _compactRefreshContextPill, codexTurnSteerable, devinTurnSteerable, splitTopLevelCommas, peerReportImagesHtml, _kimiToolStatusOf, _webuiToolDisplayName, _kimiToolSummary, _kimiDiffHtml, _kimiNormToolName, _kimiTodoChecklistHtml, _kimiToolGlyph, _kimiNormBlockText, _kimiTurnCoveredBlocks, latestCompletedPresentationAnswer, mode3BootstrapAnswerKey, _compactRunIsForeground, _convShouldLiveRevealNewText, _convLiveRevealContainersForEvent, _wrapReplayWordsInHtml, _convLiveRevealWords, updateLiveStripOffset, setOptimisticAgentThinking, _settleWebuiRunningTools, getSingleLiveToolInline, settleStaleOptimisticAgentIndicator, _codexRequestCardShowing, respondCodexApproval, respondClaudePermission, grabBackCodexSession, codexActiveItemLabel, codexTokenUsageText, _wireLiveInlineExpand, _kimiMoonHtml, cleanLiveActivityDetail, shortenLiveActivityDetail, liveActivityToolLabel, liveActivityTitle, liveQuestionDetailHtml, liveActivityDetailClass, wakeCodexSession, _optimisticAgeLabel, _removePriorWakeStatus, stopCodexWakeBreakdown, _stopOptimisticAgeTicker, _compactRunView, steerIsInFlight, queuedSteerCardCount, queuedSteerSource, sessionSupportsQueuedSteer, queuedSteerBlockedReason, syncQueuedFromLabel, applyQueuedSteerError, syncQueuedSteerAllControl, _conversationIsQuiet, _confirmSessionNotLiveThenRenderOutcomeBanner, _renderOutcomeBanner, attachConversationEndAffordance, _prevUserMessageTarget, _nextUserMessageTarget, _visibleSpeakButton, _syncSpeakFloatPlayback, _batchHasSpeakableReply, _disarmPhoneModeRead, readLastMessageAloud, _convReplayCollectItems, _convReplayTagWithTs, renderConvReplayControls, playNextConvReplayStep, clearTtsHighlight, clearTtsCaption, _ttsShowVoice, _ttsPerfFlush, _ttsEngineCancel, setTtsButtonsBusy, setTtsButtonsState, _setTtsDirectBtnState, _compactContextNow, _tickCompactRun, sessionIsActivelyWorking, injectToSession, beginOptimisticSteerMove, _sessionRowMatches, syncCodexWakeUsage, renderCodexWakeBreakdown, handleCodexWakeOutcome, tapbackLoad, tapbackSave, _cccPlayTurnEnd, _cccGlowCompletedConversation, _cccPlayDone, maybeCatchUpCodexConversationFromAppServer, maybeCatchUpAcpConversationFromWire, _rememberLiveOverlay, _liveOverlayFieldsFromRow, _scheduleSidebarRender, syncRelayedQuestionModal, markStaleStreamingBubbles, updateSilentInvestigateBar, f2RecordContinuationLineage, wtTransportStageLabel, _wtSetEchoNote, _wtFindLivePendingEcho, _wtNativeFallbackResend, micButtons, micButtonPaneId, stripTitle, stripGhIssueProjectTag, isContinuationBoilerplateTitle, continuationFallbackTitle, rowLocalTitle, _workerRoleFromPrompt, _uxFixesWorkerTicketsForRow, workerSelfTicketRef, workerTaskTicketRef, workerQueueOf, workerStateBucket, _ideaAvatarHtml, _repoSessionAvatarHtml, _waCategory, sessionEngineIconHtml, _procCheckedAgoLabel, _procCheckedClock, closeActivityLogModal, _loadActivityLogInto, codexDiagPanelEl, _codexDiagRow, _codexDiagPathHtml, _codexDiagAge, _codexDiagClock, launchTargetsForCurrentSession, actionButtonSnapshot, setActionButtonText, restoreActionButtonText, _ttsSpeakButtonData, isPendingSendEchoElement, buildTtsDataFromElements, _sanitizeTtsText, _ttsIsHebrew, ttsButtons, ttsButtonPaneId, postCompactSession, _applyOptimisticTouchToRow, backgroundApiFetch, _handleKillEvents, _handlePrewarmEvents, _renderInterruptAsks, syncExternalSpawnPlaceholders, _scheduleTurnEndListRefresh, _ultraFreshSchedule, _ultraFreshWaitingAt, conversationGoalSourceKind, f2PaneRoot, _f2ContinuationEdges, _contextFieldsFromRow, f2EngineKey, f2DemoForceMatches, f2LaunchEngines, f2ModelsForEngine, f2EffortsForEngine, f2EffortLabel, f2EngineLabel, f2ModelLabel, f2ConfigHtml, _knownModelForEngine, _modelUnavailableReason, _knownModelForOtherEngine, _fitInputContextStrip, _autoHandoverCurrentState, commitAutoHandoverMode, closePlanUsagePopover, closeModelPicker, _buildClaudeModelMenuHtml, _reasoningSectionHtml, postInjectInput, railQuotaEngine, _monthlyClaudePlanUsd, _monthlyCodexPlanUsd, railQuotaCostPresentation, bugOpenModal, _isComposerElement, railUsageBreakdown, _claudeFriendlyModelName, railCostHeadline, railUsageBreakdownHtml, railQuotaCostHtml, _railTurnGraphHtml, _refreshQuotaCostCalibration, getEngineSvg, isBenignCodexErrorItem, isBenignCodexStderrLine, adoptPendingSpawnPid, _watchCodexSpawnRegistration, _watchPendingSpawnRegistration, chasePendingSpawn, _failPendingSpawnCard, persistSpawnCwdPickerValue, _showSpawnCwdTail, markNsAdvisorManual, syncSpawnEngineDependentUi, recordSpawnChoice, requestClaudePrewarm, syncNsModelOverrideSelects, renderNsAdvisor, resetRepoGuess, refreshJevRepoPromo, abortBackgroundApiReadsForSpawn, populateSpawnCwdPicker, ensureSpawnCwdOptionsLoaded, _wireNewSessionChooser, _renderNsExtensions, loadNsAdvisor, renderNsAdvisorEditor, renderNsModelPickerPills, cancelOptimisticAgentTurn, _startOptimisticAgeTicker, _armOptimisticAgentSafetyTimer, _convDirectProbe, conversationBgKeysForPane, updateConversationBackgroundPaletteState, setConversationPanePaletteVars, conversationPaletteVars, conversationBgPaletteItem, persistConversationBgForPane, readConversationBgPrefs, _effectiveThemeIsLight, flushScheduledStreamTextRenders, _ultraFreshSpawnFeed, ensureStreamingBubble, scheduleStreamTextRender, _replayRevealAllShells, _replayRevealRun, orchPaneVisible, _convReplayViewForPane, _ultraFreshTime, _ultraFreshPaint, _ultraFreshParseState, _ultraFreshRow, _ultraFreshSendBarrier, manualSubsessionParentId, _f2OriginIndex, _continuationSuccessorIndex, _dynAskItems, _dynAskApply, _setEarlierAskLabel, _bridgeSearchNeedle, recencyCutoffSec, _uuidSearchNeedle, _sessionIdSearchRank, rowMatchesEffortQuery, _prioritizeNameMatches, _prioritizeSessionIdMatches, applyConvSort, _decorateWithHistoryMatches, _compactRunResultHtml, _compactRunStepsHtml, _compactUsageShape, _convShouldLiveRevealStickToBottom, formatCompactCount, liveQuestionDisplayOptions, queuedFromDescription, queuedSteerErrorKey, jumpPresentationToEnd, _jumpToPreviousUserMessage, _scrollToConversationUserMessage, _attachSpeakerTools, _makeSpeakBtnDraggable, _ttsReadSelectionIfAny, _topVisibleAnchor, _observeConvEventSizes, _convReadingTop, _convUserMessageTop, agentAnswerNodeBeforeResult, assistantTextElements, _ttsFreshSelection, _ttsEnginePause, _ttsEngineResume, _primeTtsEngine, selectedConversationTtsData, _ttsStartChunkedSpeech, _isConvReplayMeaningful, stepConvReplayBack, _convReplayResume, _convReplayJumpToLine, _convReplayIsTyped, _convReplayPrepareWordsForItem, _convReplayHumanStep, _convReplayRevealWords, _ttsClientTag, _ttsSetStreaming, _compactRunSettleAcpTurn, showInjectError, _wakeStageQuietLabel, _wakeStageLabel, _codexWakeTransportLabel, _wakeInt, _cccBeep, _cccPaintCompletionGlow, _dashboardCoveredByApp, _pausePeriodicSidebarRender, closeRelayedQuestionInline, showRelayedQuestionInline, _dropStreamBubble, silentNudgeAttempt, nudgeSilentSession, investigateSilentSession, flowNodeKey, isFlowView, isGenericHandoffTitle, _withTicketPrefix, _uxFixesWorkerDisplayTitle, _uxFixesRowIdentityKeys, ideaTicketsOn, sessionIconPresentation, _avatarModelBadgeHtml, _hashHue, sessionRepoAvatarPath, repoAvatarHtml, repoInitials, _waCategoryIn, _renderReadableActivityLog, _codexDiagTilde, _ttsPlaybackElements, assistantNodeTextForCopy, _ttsBlockAncestor, _ttsParagraphBreak, _chunkTtsText, _ttsSetEnabled, _appEmbedSkips, _appEmbedSkippedResponse, _startupCriticalApiRead, _backgroundApiReadSkipsQueue, _startBackgroundApiRead, _drainBackgroundApiReads, _appendActivityLog, resolveInterruptAsk, _interruptAskSessionLabel, _pruneExternalSpawnSeen, _sessionRowExists, spawnSourceForEngine, _scheduleDashboardArchiveRefresh, _ultraFreshSync, f2AllLaunchEngines, f2SelectHtml, f2RefreshLaunchModels, f2QuickPickHtml, _claudeModelMenuOptions, _monthlyPlanUsd, bugResetState, bugApplyMode, bugDiagSetStatus, bugRenderMeta, bugApplyDestinationUI, _refreshArchiveListIfCostMode, _ensureEngineSvgSprite, _engineSvgInline, _engineSvgSymbolId, bindAcceptedCodexSpawn, _pendingSpawnStillWaiting, markPendingSpawnNotAcknowledged, deferSidebarRenderIfDragging, deferSidebarRenderForRowMenu, rebindCurrentSelectionToRealCard, resolvePlaceholderPanes, renderRepoGuessChips, isSpawnCwdMenuOpen, renderSpawnCwdMenu, renderSpawnCwdQuickChips, updateNewSessionCwdNotice, scheduleClaudePrewarm, refreshEngineMissingNotice, renderEngineMissingNotice, spawnSupportsWorktree, spawnModelCostTier, spawnModelCostSummary, formatModelNameForBadge, renderNsModelComparison, fetchModelPickerPicksFromServer, claudePrewarmSpec, nsAdvisorChoices, applyNsAdvisorChoice, getModelPillLabel, currentSpawnChoice, setRepoGuessPickerValue, renderSpawnCwdSummary, _archiveFolderOptions, verifySavedSpawnCwd, loadRepoList, refreshNewSessionCwdUi, _loadNsExtensionTemplates, nsAdvisorLocalTime, getTopSpawnPicks, selectSpawnPick, showNsManualModelCatalog, recentNsModelPicks, nsAdvisorRanksPicker, _tickOptimisticAgeNow, rowForConversationId, _restartTtsAtCurrentPosition, relLuminance, hexToRgb, readableTextRgb, mixRgb, contrastRatio, rgbToHex, conversationBgKeyIsPersistable, writeConversationBgPrefs, _replayRevealShellsForRun, _ultraFreshCurrent, rowOutcomeView, readyToCloseArchiveHtml, automaticSessionSection, ticketSessionSection, syncRowQuickActions, _workersPaintTicketUpdate, preSendPreviewFor, _manualSubsessionEdges, splitConversationSearch, searchExcludesConversation, _conversationNameMatchesQuery, _pinSortKey, _convTitleForSort, _historySyntheticRow, _prioritizeSearchResultBands, _compactStepIndexFor, liveQuestionOptionParts, queuedFromSessionRow, renderPresentationCursor, _stepTtsRate, _ttsJumpToNextSentence, _ttsCycleVoice, _syncTtsRateUi, _ttsSyncEnabledControls, elementForSelectionNode, buildTtsDataFromRange, _cccPlaySpeakerCue, _ttsSpeakNextChunk, _convReplayLooksInjected, _convReplayWrapWordsInHtml, settleCompactRunUnconfirmed, _cccSoundsEnabled, _ensureAudioCtx, _cccGlowTargets, _readAloudThrottlesSidebar, shouldPausePeriodicUiWork, isConversationListScrollActive, _sidebarHasHoveredConvItem, closeRelayedQuestionModal, submitRelayedQuestionAnswers, f2ResolveSpawnCwd, openConversationInPane, workerTicketIssueTitle, _uxFixesIdentityKey, sessionCostTier, _readableLogGroups, _readableLogGroupHtml, _startupApiPath, _startupPathMatches, _railAppsSaved, _bufferBackgroundApiResponse, _scheduleActivityLogRender, _queueDashboardArchiveRender, _workersLatestTicketCard, _ultraFreshPaintBatch, f2TopLaunchPicks, railMonthlyPlanUsd, bugResetMessages, bugClearShot, bugFetchVersion, bugEscape, bugRenderPreview, bugDestination, bugLoadDiagnostics, markSpawnRowPaint, _whenDashboardUncovered, _archiveWindow, _archiveQuery, _mergeIntoMasterRows, isSidebarDragInProgress, setSpawnCwdMenuOpen, spawnCwdQuickChipOptions, chooseSpawnCwdFolder, _emnLabel, installMissingEngine, spawnModelDescription, setSpawnDefaultModel, rankNsAdvisorChoices, _archiveFolderValue, _pathParentLeaf, spawnCwdKnownToExist, forgetMissingSpawnCwd, _isUnnamedSpawnModel, _namedSpawnModelForEngine, _replayRunId, sidebarSessionWorking, sessionAttentionStep, rowActionSelector, loadRowDecisionReply, rowQuickActionSource, checkRowInvestigation, currentRowQuickActionSource, paintRowQuickAction, syncRowPopouts, _uxqItemForRef, _uxqItemRef, _workersTicketContextHtml, _workersTicketState, _workersTicketCategory, _stripHistoryHtml, _historyTsSeconds, _isRecallHistoryMatch, presentationPaneElement, ensurePresentationStage, _refreshTtsRateBtns, _ttsSpeakBrowser, _ttsPerfStart, _ttsSetPlay, highlightTtsWord, updateTtsCaption, _ttsBindChunkCompletion, claudeFastSpawnAwaitingPaint, spawningSelectionStillPending, attachAllPaneDropZones, _readableLogPresentation, _readableLogEpoch, _activityLogTimestampLocal, _readableLogTime, _renderActivityLogPanel, bugBuildReportMarkdown, _archiveRowStableKey, loadCrossRepoIssues, refreshArchivedGroupChats, refreshUxFixesQueueMeta, _renderArchiveIfLoaded, hideLoadingOverlay, _releaseStartupApiReads, spawnCwdOptionForPath, closeSpawnCwdMenu, openWebFolderPicker, useSpawnCwdSelection, webPickerFallbackNote, orchExecutor, orchTester, orchCritics, orchExecLabel, rowHandoff, _attentionActionOwner, rowDecisionReplyText, rowInvestigationTranscriptIdle, _workersTicketContext, _workersTicketChoices, _workersIdeaTicket, _workersIdeaTicketState, _uxqTicketAttention, _workersActiveClaim, stepPresentationSlide, ensurePresentationLiveRegion, _ttsWordAtProgress, attachDropZones, _logSessionName, _readableInjectParts, _dismissActivityLog, bugFullDescription, shouldPauseSidebarRender, _queueListFetch, _setUxFixesQueueMeta, _startupReplaysDirect, closeWebFolderPicker, folderPickerNavigate, _workersMeaningfulUpdate, _uxqProjectKey, attachPresentationLiveResize, syncPresentationLiveResizeAria, forwardPresentationProjectionEvent, dragHasConversationPayload, readConvIdFromDrop, showConvToast, loadAttentionList, bugDiagnosticsMarkdown, _queueListMerge, _uxFixesSeq, _uxFixesPlausibleSessionId, _uxFixesClosedAtMs, _uxFixesClaimedAtMs, folderPickerShowError, presentationLiveHeightPercent, applyPresentationLiveHeight, presentationLiveMinimumPercent, presentationElementPath, presentationResolvePath, readConvIdsFromDrop, _ipNyaDetailsOn, repoUrl };
   }
   root.CCCConversationCore = Object.freeze({ createController });
 })(typeof window === 'undefined' ? globalThis : window);
