@@ -1,0 +1,1 @@
+- When a session's folder has been deleted, the failed send now offers **Recreate folder and send**, which makes an empty folder at the same path and resumes the session.

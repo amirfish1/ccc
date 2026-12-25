@@ -4469,7 +4469,7 @@
     return keep;
   }
 
-  function renderInlineWakeError($view, message) {
+  function renderInlineWakeError($view, message, action) {
     if (!$view) return;
     clearOptimisticAgentIndicator($view);
     _removePriorWakeStatus($view);
@@ -4481,6 +4481,14 @@
     el.querySelector('.cl-tool').textContent = message;
     el.insertBefore(bugErrorAction(message, 'resume-error'), el.querySelector('.cl-dismiss'));
     el.querySelector('.cl-dismiss').addEventListener('click', () => el.remove());
+    if (action) {
+      const fix = document.createElement('button');
+      fix.type = 'button';
+      fix.className = 'error-report-btn';
+      fix.textContent = action.label;
+      fix.addEventListener('click', () => { el.remove(); action.onClick(); });
+      el.insertBefore(fix, el.querySelector('.error-report-btn'));
+    }
     $view.appendChild(el);
     scrollConversationToEnd($view);
   }
@@ -7564,7 +7572,7 @@
       // duration via the `_persist` hint on the returned reason object.
       const missing = data.path || '(unknown path)';
       return '⚠ Session cwd is gone: ' + missing
-        + ' - every send will fail until this directory is restored or the session is replaced.';
+        + ' - this session can only resume from that folder.';
     }
     if (data && data.code === 'repo_not_allowed') {
       return 'repo_not_allowed' + (data.path ? ': ' + data.path : '') + ' is not a known repo.';

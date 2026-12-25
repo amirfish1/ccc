@@ -609,6 +609,29 @@
         }
       } else {
         const reason = formatInjectFailure(data, res.status);
+        // A deleted folder has a fix: recreate it (empty) and send the text
+        // that is put back in the composer below (CCC-1047).
+        const failedPane = paneId || activePaneId();
+        const restoreFolder = data && data.code === 'invalid_cwd' && data.path ? {
+          label: 'Recreate folder and send',
+          onClick: async () => {
+            let restored = {};
+            try {
+              const r = await fetch('/api/session/' + encodeURIComponent(sid) + '/restore-cwd', { method: 'POST' });
+              restored = await r.json();
+            } catch (_) {}
+            if (!restored.ok) {
+              showOpToast('Could not recreate the folder: ' + String(restored.message || restored.error || 'no response').replace(/[<>&]/g, ' '), 'error');
+              return;
+            }
+            setActivePaneById(failedPane);
+            if (!state.currentSession || state.currentSession.id !== sid) {
+              showOpToast('Folder recreated. Open the session and send again.', 'ok');
+              return;
+            }
+            sendToTerminal(failedPane, mode);
+          },
+        } : null;
         if (isCursorUsageLimitFailure(data, reason)) {
           appendSendFailureNotice(pendingSend, 'Cursor usage limit hit. Cursor says: ' + reason, paneId || activePaneId());
         } else {
@@ -622,12 +645,13 @@
               + ([String(data && data.via || ''), String(data && data.stage || '')].filter(Boolean).join(' / ')
                   ? ' (' + [String(data && data.via || ''), String(data && data.stage || '')].filter(Boolean).join(' / ') + ')'
                   : ''),
+            restoreFolder,
           );
         }
         restoreInputAfterSendFailure($input, text);
         flashRed();
         const failurePrefix = compactCommand ? '/compact failed' : ((injectMode === 'steer' ? 'Steer' : (injectMode === 'answer' ? 'Answer' : 'Send')) + ' failed');
-        showOpToast(failurePrefix + ': ' + reason, 'error');
+        showOpToast(failurePrefix + ': ' + reason, 'error', restoreFolder);
       }
     } catch (err) {
       // Delivery and presentation are separate outcomes. A rendering error

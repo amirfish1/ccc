@@ -8869,6 +8869,25 @@ def repo_from_session(session_id):
         raise
 
 
+def restore_session_cwd(session_id):
+    """Recreate a session's deleted folder, empty, so it can resume (CCC-1047).
+
+    `claude --resume` only finds the transcript from that exact path. The path
+    comes from the session's own records, never from the request.
+    """
+    try:
+        repo_from_session(session_id)
+    except RepoContextError as exc:
+        if exc.code != "invalid_cwd" or not exc.path:
+            return exc.as_payload()
+        try:
+            Path(exc.path).mkdir(parents=True)
+        except OSError as err:
+            return {"ok": False, "error": f"could not create {exc.path}: {err}"}
+        return {"ok": True, "created": True, "path": exc.path}
+    return {"ok": True, "created": False}
+
+
 def require_repo_context(payload=None, query=None, *, allow_session=True):
     """Return {repo_path, cwd} or raise RepoContextError.
 
@@ -52181,6 +52200,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             else:
                 _record_interaction(sid)
                 self.send_json(_force_restart_session(sid))
+        elif re.match(r"^/api/session/[a-zA-Z0-9_-]+/restore-cwd$", path):
+            sid = path.split("/")[3]
+            _record_interaction(sid)
+            self.send_json(restore_session_cwd(sid))
         elif re.match(r"^/api/session/[a-zA-Z0-9_-]+/cancel-tool$", path):
             # End only the running Bash command; the turn and any queued
             # input carry on (Stop would end the turn and park the queue).
