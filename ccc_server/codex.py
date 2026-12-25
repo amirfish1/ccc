@@ -4223,10 +4223,14 @@ def _codex_app_server_restart_barrier(timeout=5.0):
 
 
 _CODEX_RESTART_IDLE_PROBE_MAX = 64
+# Native thread statuses with no turn running. A failed turn (usage limit,
+# provider error) leaves its thread loaded as "systemError" for the life of
+# the app-server, so counting it busy refused every restart (CCC-1048).
+_CODEX_RESTART_NO_TURN_STATUSES = ("idle", "systemError")
 
 
 def _codex_restart_loaded_threads_busy(transport, loaded, timeout=5.0):
-    """Loaded threads that may still run a turn: [] when every one is idle.
+    """Loaded threads that may still run a turn: [] when none can.
 
     Codex keeps a thread loaded after its turn ends, so a loaded list alone
     never empties on a busy fleet (CCC-960). Under the restart freeze a
@@ -4257,7 +4261,8 @@ def _codex_restart_loaded_threads_busy(transport, loaded, timeout=5.0):
                 thread = ((response.get("result") or {}).get("thread") or {}
                           if isinstance(response, dict) else {})
                 if (not _core._codex_response_succeeded(response)
-                        or (thread.get("status") or {}).get("type") != "idle"
+                        or (thread.get("status") or {}).get("type")
+                        not in _CODEX_RESTART_NO_TURN_STATUSES
                         or _codex_restart_idle_thread_has_work(transport, thread_id)):
                     busy.append(thread_id)
             except Exception:

@@ -1510,6 +1510,25 @@ def test_loaded_thread_with_native_work_still_refuses(native, kwargs):
     assert out["threads"] == ["t1"] and out["live_turns"] == 0
 
 
+def test_failed_turn_thread_does_not_block_the_restart(native):
+    """CCC-1048: a usage-limit failure leaves the thread loaded as
+    systemError, which refused every restart for 75 minutes."""
+    native.loaded = ["t-failed"]
+    _answer_idle(native, status="systemError")
+    assert gate.acquire("test")["reason"] == "loaded_threads_idle"
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"queued": [{"id": "q1"}]},
+    {"terminals": [{"id": "bg"}]},
+    {"goal": {"status": "active"}},
+])
+def test_failed_turn_thread_with_native_work_still_refuses(native, kwargs):
+    native.loaded = ["t1"]
+    _answer_idle(native, status="systemError", **kwargs)
+    assert gate.acquire("test")["reason"] == "threads_loaded"
+
+
 def test_idle_probe_methods_stay_blocked_outside_the_barrier(native):
     native.loaded = ["t1"]
     gate._set_unlocked(gate._now() + 60, "test", "someone")
