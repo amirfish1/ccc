@@ -12883,9 +12883,7 @@
   }
   wireConvListRowSwipe(document.body);
 
-  // Drag the composer down to dismiss the on-screen keyboard. Scrolling the
-  // transcript keeps it up, so a dictation keyboard can go on recording while
-  // the user reads back. Capture phase + a document target means it fires even
+  // Drag down to dismiss the on-screen keyboard. Capture phase + a document target means it fires even
   // if a child stops propagation; passive, so scrolling is untouched. iOS
   // dismisses the keyboard on .blur().
 

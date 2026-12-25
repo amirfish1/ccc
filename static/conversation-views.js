@@ -80,8 +80,8 @@
   function installConversationView1() {
 if ((0, sharedState.isTouchPrimary)()) {
     let kdStartY = 0, kdArmed = false, kdFired = false;
-    // Scrolling the transcript with the keyboard up hides everything but one
-    // line of the draft, so there is room to read while dictation goes on.
+    // Dragging down closes the keyboard. Scrolling the other way with it up
+    // hides everything but one line of the draft, so there is room to read.
     // Tapping the draft, or closing the keyboard, brings the rest back.
     const root = document.documentElement;
     let readPane = null, readStartY = 0;
@@ -108,10 +108,8 @@ if ((0, sharedState.isTouchPrimary)()) {
       kdArmed = false; kdFired = false; readPane = null;
       if (!e.touches || e.touches.length !== 1) return;
       if (!_focusedComposer()) return;                 // keyboard not up → nothing to dismiss
-      // Only a drag that starts on the composer's own chrome (padding, gaps)
-      // drops the keyboard. Scrolling the transcript must leave it up: closing
-      // it ends a dictation keyboard's recording mid-sentence. Drags on the
-      // text or a button are the user working the draft.
+      // A drag down anywhere drops the keyboard, except on the draft's text or
+      // a button: there the user is working the draft.
       // The one-line draft shown while reading back is a handle too.
       const t = e.target;
       if (!t || !t.closest) return;
@@ -122,12 +120,12 @@ if ((0, sharedState.isTouchPrimary)()) {
       }
       const work = root.classList.contains('ccc-keyboard-reading') ? 'button, a, select, [role="button"]'
         : 'textarea, input, button, a, select, [contenteditable], [role="button"]';
-      if (!t.closest('.conv-input-bar, .conv-panel-input, .gc-reader-input-row') || t.closest(work)) return;
+      if (t.closest('.conv-input-bar, .conv-panel-input, .gc-reader-input-row') && t.closest(work)) return;
       kdStartY = e.touches[0].clientY;
       kdArmed = true;
     }, { passive: true, capture: true });
     document.addEventListener('touchmove', (e) => {
-      if (readPane && e.touches?.length === 1 && Math.abs(e.touches[0].clientY - readStartY) > 10) {
+      if (readPane && e.touches?.length === 1 && readStartY - e.touches[0].clientY > 10) {
         setKeyboardReading(true, readPane);
         readPane = null;
       }

@@ -1,1 +1,1 @@
-- On phones, scrolling a conversation no longer closes the keyboard, so a dictation keyboard keeps recording while you read back. The title bar and the rows around the message box hide and the draft shrinks to one line to make room; tap the draft to bring them back, or drag it down to close the keyboard.
+- On phones, dragging down in a conversation closes the keyboard. Dragging up with it open hides the title bar and the rows around the message box and shrinks the draft to one line to make room; tap the draft to bring them back.

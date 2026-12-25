@@ -18,8 +18,7 @@ const exposed = app.replace(marker, `
  }};
 ` + marker);
 
-// Scrolling a conversation must not close the phone keyboard: that ends a
-// dictation keyboard's recording. Dragging the composer down still closes it.
+// Dragging down closes the phone keyboard; dragging up keeps it and makes room.
 async function openPhone(run) {
   const viewport = { width: 390, height: 844, isMobile: true, hasTouch: true };
   const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
@@ -56,14 +55,15 @@ async function openPhone(run) {
   } finally { await browser.close(); }
 }
 
-async function dragDown(page, x, y) {
+async function dragDown(page, x, y, step = 10) {
   await page.touchscreen.touchStart(x, y);
-  for (let d = 10; d <= 80; d += 10) await page.touchscreen.touchMove(x, y + d);
+  for (let d = 10; d <= 80; d += 10) await page.touchscreen.touchMove(x, y + d * step / 10);
   await page.touchscreen.touchEnd();
 }
+const dragUp = (page, x, y) => dragDown(page, x, y, -10);
 const focused = page => page.$eval('#convInput', el => document.activeElement === el);
 
-test('scrolling keeps the keyboard; dragging the composer closes it', async () => {
+test('dragging down closes the keyboard; dragging up makes room to read', async () => {
   await openPhone(async page => {
     await page.evaluate(() => {
       document.body.classList.add('mobile-show-main');
@@ -91,8 +91,8 @@ test('scrolling keeps the keyboard; dragging the composer closes it', async () =
       return found;
     });
     assert.ok(points.transcript && points.chrome, JSON.stringify(points));
-    await dragDown(page, ...points.transcript);
-    assert.equal(await focused(page), true, 'transcript scroll keeps focus');
+    await dragUp(page, ...points.transcript);
+    assert.equal(await focused(page), true, 'dragging up keeps focus');
     const during = await reading();
     assert.equal(during.on, true, 'scrolling enters reading');
     assert.equal(during.toolbar, false, 'title bar hidden');
@@ -103,9 +103,13 @@ test('scrolling keeps the keyboard; dragging the composer closes it', async () =
     assert.equal(await focused(page), true, 'and keeps the keyboard');
     await dragDown(page, ...points.chrome);
     assert.equal(await focused(page), false, 'composer drag drops focus');
-    // While reading back, the one-line draft itself is the handle.
     await page.evaluate(() => document.getElementById('convInput').focus());
     await dragDown(page, ...points.transcript);
+    assert.equal(await focused(page), false, 'dragging the transcript down closes the keyboard');
+    assert.equal((await reading()).on, false, 'with the bars in place');
+    // While reading back, the one-line draft itself is the handle.
+    await page.evaluate(() => document.getElementById('convInput').focus());
+    await dragUp(page, ...points.transcript);
     assert.equal((await reading()).on, true, 'reading again');
     const [dx, dy] = await page.$eval('#convInput', el => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
     await dragDown(page, dx, dy);
