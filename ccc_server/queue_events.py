@@ -52,6 +52,19 @@ def _queue_store_path_for_cache():
         return None
 
 
+def _list_items_readonly(**filters):
+    """``list_items`` without a private deep copy of the whole store.
+
+    The rows are shared with the queue engine's cache: callers must never
+    mutate them or anything nested in them (wrap with ``dict(it, ...)``).
+    Engines and stubs that lack ``readonly`` get a plain read.
+    """
+    try:
+        return _core._q.list_items(readonly=True, **filters) or []
+    except TypeError:
+        return _core._q.list_items(**filters) or []
+
+
 def _queue_replay_events_uncached():
     """Derive + fold queue events from one _q.list_items() read.
 
@@ -418,7 +431,7 @@ def compute_ux_fixes_health(items=None):
     fork per project/row.
     """
     try:
-        items = _core._q.list_items() if items is None else items
+        items = _list_items_readonly() if items is None else items
     except Exception:
         items = []
     now = time.time()
@@ -826,7 +839,7 @@ def compute_queues_health(health=None, wt_workers=None, items=None):
     last_activity_q = {}  # queue → most-recent item-touch epoch (any status)
     last_progress_q = {}  # queue → most-recent close OR claim epoch (WT health semantics)
     try:
-        all_items = with_stages(with_waiting_on((_core._q.list_items() if items is None else items) or []))
+        all_items = with_stages(with_waiting_on((_list_items_readonly() if items is None else items) or []))
         stages_by_q = stage_counts(all_items)
         for it in all_items:
             qn = _norm(it.get("project"))
@@ -1497,7 +1510,7 @@ def _gh_queue_cheap_probe():
         stamp = stamp_fn(path_fn())
         rows = []
         for project in sorted(projects_fn()):
-            rows.extend(q.list_items(project=project) or [])
+            rows.extend(_list_items_readonly(project=project))
     except Exception:
         return None
     return rows, stamp
@@ -1528,14 +1541,7 @@ def _gh_queue_poll_once():
         # A forced fresh=True here bypassed the snapshot and made every CCC
         # server pay its own full GraphQL fetch on busy repos — duplicating
         # the daemon's spend against the account's hourly quota.
-        items = _core._q.list_items() or []
-    except TypeError:
-        # The stdlib fallback engine has no `fresh` kwarg — and no remote to
-        # refresh either, so this degrades to a plain read.
-        try:
-            items = _core._q.list_items() or []
-        except Exception:
-            return False
+        items = _list_items_readonly()
     except Exception:
         return False
 
@@ -1794,7 +1800,7 @@ def _build_ux_fixes_health_payload_uncached():
     # queues via `gh issue list` subprocesses on cold cache, so calling it twice
     # per build doubled the dominant cost.
     try:
-        items = _core._q.list_items() or []
+        items = _list_items_readonly()
     except Exception:
         items = []
     health = _core.compute_ux_fixes_health(items=items)

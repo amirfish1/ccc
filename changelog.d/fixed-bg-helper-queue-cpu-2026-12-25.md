@@ -1,0 +1,1 @@
+- Lower background CPU use on large ticket stores: queue polls no longer copy the whole store, and board updates re-encode only changed tickets.

@@ -254,8 +254,14 @@ def _encode_board_snapshot(reply):
     return b"".join(parts), rows
 
 
-def _board_manifest(items, *, encoded_rows=None):
-    """Guard exact JSON values and order without retaining another board."""
+def _board_manifest(items, *, encoded_rows=None, previous=None):
+    """Guard exact JSON values and order without copying the board.
+
+    Each entry is ``(index, digest, row)``. A row that is the very object
+    ``previous`` digested keeps that digest instead of being re-encoded, so
+    rows must never be mutated in place. Holding the reference keeps the
+    object alive, so its identity cannot be reused by a new row.
+    """
     if len(items) > _BOARD_MANIFEST_MAX_ITEMS:
         return None
     manifest = {}
@@ -263,9 +269,14 @@ def _board_manifest(items, *, encoded_rows=None):
         ref = row.get("ref") if isinstance(row, dict) else None
         if not isinstance(ref, str) or not ref or ref in manifest:
             return None
-        raw = (json.dumps(row, default=str).encode()
-               if encoded_rows is None else encoded_rows[index])
-        manifest[ref] = (index, hashlib.sha256(raw).digest())
+        old = previous.get(ref) if previous else None
+        if old is not None and old[2] is row:
+            digest = old[1]
+        else:
+            raw = (json.dumps(row, default=str).encode()
+                   if encoded_rows is None else encoded_rows[index])
+            digest = hashlib.sha256(raw).digest()
+        manifest[ref] = (index, digest, row)
     return manifest
 
 
@@ -320,7 +331,7 @@ class _Child:
             if manifest is not None:
                 patch = []
                 replaced = 0
-                for ref, (index, digest) in manifest.items():
+                for ref, (index, digest, _) in manifest.items():
                     previous = base.get(ref)
                     if previous is not None and previous[1] == digest:
                         patch.append(previous[0])
@@ -339,7 +350,8 @@ class _Child:
                 return None
             if self.board_manifest[0] == revision:
                 return self.board_manifest[1]
-        manifest = _board_manifest(items, encoded_rows=encoded_rows)
+            previous = self.board_manifest[1]
+        manifest = _board_manifest(items, encoded_rows=encoded_rows, previous=previous)
         with self.lock:
             if revision == self.board_rev:
                 self.board_manifest = (revision, manifest)
@@ -354,6 +366,12 @@ class _Child:
                 if idle:
                     self.gh_entered = False
                     self.board_key = self.board_items = None
+                    # Keep the digests, release the rows.
+                    revision, manifest = self.board_manifest
+                    if manifest is not None:
+                        self.board_manifest = (revision, {
+                            ref: (index, digest, None)
+                            for ref, (index, digest, _) in manifest.items()})
             if idle:
                 self.server.gh_queue_watch_exit()
 
