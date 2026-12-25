@@ -186,3 +186,40 @@ def test_unavailable_provider_is_not_an_empty_success_or_a_registry_write(tmp_pa
     assert result['ok'] is False and result['requests'] is None
     assert not result['source']['complete']
     assert not (tmp_path / 'decision-inbox').exists()
+
+
+def test_default_owner_source_memoizes_unchanged_store_and_invalidates_on_write(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType, SimpleNamespace
+    from ccc_server import decision_sources as sources
+    wt_dir = tmp_path / 'wt-data'
+    wt_dir.mkdir()
+    db_file = wt_dir / 'queues.db'
+    db_file.write_bytes(b'rev-1')
+    monkeypatch.delenv('WATCHTOWER_STORE', raising=False)
+    monkeypatch.delenv('WATCHTOWER_CONFIG_FILE', raising=False)
+    monkeypatch.setenv('WATCHTOWER_DATA_DIR', str(wt_dir))
+    fake_wt_msg = ModuleType('ccc_server.watchtower_msg')
+    fake_wt_msg._wt_cli_path = lambda: 'example-wt'
+    monkeypatch.setitem(sys.modules, 'ccc_server.watchtower_msg', fake_wt_msg)
+    sources._owner_source_memo.update(stamp=None, payload=None)
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        rev = len(calls)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(receipt([row(body=f'Question {rev}')], rev)))
+
+    monkeypatch.setattr(sources.subprocess, 'run', fake_run)
+    state_root = tmp_path / 'ccc-state'
+    first = owner_source_payload(state_root=state_root)
+    second = owner_source_payload(state_root=state_root)
+    assert first['ok'] and second['ok']
+    assert len(calls) == 1
+    assert first['requests'][0]['body'] == second['requests'][0]['body'] == 'Question 1'
+
+    db_file.write_bytes(b'rev-2-longer')
+    third = owner_source_payload(state_root=state_root)
+    assert third['ok']
+    assert len(calls) == 2
+    assert third['requests'][0]['body'] == 'Question 2'

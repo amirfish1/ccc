@@ -4,8 +4,10 @@ Only CCC's registry changes. Source export/receipt commands are read-only; no
 answers, scans, models or worker actions run here. Remote and review sources
 are explicitly outside this local-file contract.
 """
+import copy
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -19,6 +21,44 @@ from ccc_server.decision_coverage import project
 REQUIRED_CAPABILITIES = {'conditional-owner-answer-v1', 'answer-receipt-v1',
                          'owner-blocks-export-v1', 'store-identity-v1'}
 _owner_refresh_lock = threading.Lock()
+_owner_source_memo = {'stamp': None, 'payload': None}
+
+
+def _stat_sig(path):
+    try:
+        st = Path(path).stat()
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _owner_source_stamp(root):
+    data_dir = Path(os.environ.get('WATCHTOWER_DATA_DIR') or (
+        Path(os.environ.get('XDG_DATA_HOME') or (Path.home() / '.local' / 'share')) / 'watchtower'
+    )).expanduser()
+    store_override = os.environ.get('WATCHTOWER_STORE')
+    base = (Path(store_override).expanduser() if store_override else data_dir / 'queues.json').absolute()
+    db = base.with_suffix('.db')
+    cfg_override = os.environ.get('WATCHTOWER_CONFIG_FILE')
+    cfg = Path(cfg_override).expanduser() if cfg_override else data_dir / 'queue-config.json'
+    wt_stamp = (
+        str(base),
+        _stat_sig(base),
+        _stat_sig(db),
+        _stat_sig(db.with_name(db.name + '-wal')),
+        str(cfg),
+        _stat_sig(cfg),
+        _stat_sig(Path.home() / '.watchtower' / 'queue-config.json'),
+    )
+    inbox_dir = Path(root) / 'decision-inbox'
+    reg_db = inbox_dir / 'requests.sqlite3'
+    ccc_stamp = (
+        str(Path(root).resolve()),
+        _stat_sig(inbox_dir / 'cards.json'),
+        _stat_sig(reg_db),
+        _stat_sig(reg_db.with_name(reg_db.name + '-wal')),
+    )
+    return wt_stamp, ccc_stamp
 
 
 def validate_export(receipt):
@@ -122,7 +162,25 @@ def owner_source_payload(*, state_root=None, executable=None, runner=None):
                     source={'status': 'unavailable', 'complete': False, 'authoritative': False},
                     error='Source refresh is busy. Check source again.')
     try:
-        return _refresh_owner_source(state_root=state_root, executable=executable, runner=runner)
+        if runner is not None or executable is not None:
+            return _refresh_owner_source(state_root=state_root, executable=executable, runner=runner)
+        from ccc_server import decision_inbox
+        root = Path(state_root) if state_root else decision_inbox._state_root()
+        stamp = _owner_source_stamp(root)
+        has_store_file = stamp[0][1] is not None or stamp[0][2] is not None
+        if has_store_file and _owner_source_memo['stamp'] == stamp and _owner_source_memo['payload'] is not None:
+            return copy.deepcopy(_owner_source_memo['payload'])
+        wt_before = stamp[0]
+        result = _refresh_owner_source(state_root=state_root, executable=executable, runner=runner)
+        if has_store_file and result.get('ok') is True:
+            after = _owner_source_stamp(root)
+            if after[0] == wt_before:
+                _owner_source_memo.update(stamp=after, payload=copy.deepcopy(result))
+            else:
+                _owner_source_memo.update(stamp=None, payload=None)
+        else:
+            _owner_source_memo.update(stamp=None, payload=None)
+        return result
     finally:
         _owner_refresh_lock.release()
 

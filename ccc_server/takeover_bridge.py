@@ -23,7 +23,9 @@ def request_publish():
 
 
 def available():
-    return _available is True
+    if _available is not None:
+        return _available is True
+    return _marker().exists()
 
 
 def _marker():

@@ -347,6 +347,12 @@ class TakeoverBridgeTest(unittest.TestCase):
         payload = json.loads(publish[publish.index("--candidates-json") + 1])
         self.assertEqual(payload["scopes"][0]["candidates"][0]["engine"], "custom-engine")
 
+    def test_child_process_detects_takeover_marker_without_background_loop(self):
+        with mock.patch.object(bridge, "_available", None):
+            self.assertFalse(bridge.available())
+            bridge._save_marker(owner="watchtower")
+            self.assertTrue(bridge.available())
+
 
 if __name__ == "__main__":
     unittest.main()
