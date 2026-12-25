@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """PreCompact hook — marks a session as mid-/compact so the dashboard can
-show a "Compacting…" badge instead of a stale/misleading tool-activity pill.
+show a "Compacting…" badge instead of a stale/misleading tool-activity pill,
+then prints CCC's compact instructions (see _compact_check.py), which Claude
+Code adds to its summary prompt.
 
 Pairs with post-compact.py, which clears the marker once compaction ends.
 """
@@ -10,7 +12,19 @@ import os
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 LIVE_STATE_DIR = os.path.expanduser("~/.claude/command-center/live-state")
+
+
+def _print_instructions():
+    try:
+        from _compact_check import instructions
+        text = instructions()
+        if text:
+            print(text)
+    except Exception:
+        pass
 
 
 def main():
@@ -43,3 +57,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    _print_instructions()

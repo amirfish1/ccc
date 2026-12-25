@@ -55,6 +55,14 @@ approve. You do not configure attachment for each session. See
   Haiku by default.
 - **Compaction card:** see stages, a live clock, and tokens freed instead of
   an ambiguous spinner.
+- **Shorter compact summaries:** when Claude Code compacts a session, CCC asks
+  it to drop finished work and repeated rules, list open questions once, and
+  list work that is written down nowhere else under "Untracked". To use your
+  own wording, write it to `~/.claude/command-center/compact-instructions.md`;
+  leave that file empty to turn this off. After each compact, CCC adds a line
+  to `compact-checks.jsonl` in the same folder with the summary's length and
+  any open question or untracked item from the previous summary that the new
+  one no longer mentions. Claude Code sessions only.
 - **Session task list:** when one message carries several asks, the agent
   records them with `ccc tasks add`, marks the ones it is working on with
   `ccc tasks start`, and ticks them off with `ccc tasks done`.

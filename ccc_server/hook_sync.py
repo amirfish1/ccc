@@ -29,7 +29,7 @@ from pathlib import Path
 
 HOOK_SCRIPT_NAMES = (
     "pre-tool-use.py", "permission-request.py", "post-tool-use.py", "notification.py", "stop.py",
-    "pre-compact.py", "post-compact.py", "session-start.py", "_notify.py", "_asks.py",
+    "pre-compact.py", "post-compact.py", "_compact_check.py", "session-start.py", "_notify.py", "_asks.py",
     # Codex hooks (installed into ~/.codex/hooks.json, not settings.json --
     # see server.ensure_codex_hooks_installed) share this same copy step and
     # the same deployed directory so both engines' scripts stay in sync with

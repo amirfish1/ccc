@@ -618,7 +618,8 @@ class ClaudeHooks:
                "Notification, Stop, SessionStart, PreCompact, PostCompact) to "
                "~/.claude/settings.json. Each runs a small script from "
                "~/.claude/command-center/hooks/ that writes live status for the "
-               "dashboard. PermissionRequest does nothing unless CCC Cloud is on: "
+               "dashboard. PreCompact also asks Claude to keep compact summaries "
+               "short and current. PermissionRequest does nothing unless CCC Cloud is on: "
                "then it lets an agent you gave approval rights answer one exact "
                "prompt. Your other hooks and settings are kept as-is.")
     depends = ("Live \"running X for Ns\" tool status, Needs-approval badges, "

@@ -46,6 +46,15 @@ def _clear_compacting_marker(session_id):
         pass
 
 
+def _check_summary(data):
+    """Record what the new summary no longer mentions; never affects the turn."""
+    try:
+        from _compact_check import check
+        check(data)
+    except Exception:
+        pass
+
+
 def _text_blocks(content):
     if isinstance(content, str):
         return [content]
@@ -111,6 +120,8 @@ def main():
         session_id = data.get("session_id", "")
         if session_id:
             _clear_compacting_marker(session_id)
+
+        _check_summary(data)
 
         transcript_path = data.get("transcript_path", "")
         if not transcript_path or not os.path.isfile(transcript_path):

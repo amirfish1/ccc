@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Compact instructions and the after-compact check for Claude Code sessions.
+
+`pre-compact.py` prints `instructions()`; Claude Code appends a PreCompact
+hook's stdout to its own summary prompt, for automatic and manual compacts.
+`post-compact.py` calls `check()`, which compares the new summary with the
+one before it and records what is no longer mentioned. It only records:
+nothing is put back and the turn is never affected.
+
+Why: a long session is compacted many times, and each summary starts from the
+last one. Left alone, finished work, copied rules and side items pile up, and
+unfinished work can end up written down nowhere else.
+"""
+
+import json
+import mmap
+import os
+import re
+import time
+
+STATE_DIR = os.path.expanduser("~/.claude/command-center")
+# Replaces the text below when present. An empty file turns it off.
+OVERRIDE_NAME = "compact-instructions.md"
+LOG_NAME = "compact-checks.jsonl"
+LOG_MAX_BYTES = 1_000_000
+# Only the end of a huge transcript is searched for the previous summary.
+SEARCH_BYTES = 64_000_000
+MAX_ITEMS = 40
+MAX_ITEM_CHARS = 200
+
+DEFAULT_INSTRUCTIONS = """\
+Keep this summary short and current. Where these points conflict with the section guidance above, follow these points.
+- Describe where things stand now, so the work can continue. Leave out finished work unless something still depends on it. Leave out sections that have nothing current in them.
+- If the conversation starts from an earlier summary, do not copy that summary forward. Keep an item only if it is still true and still needed.
+- Do not repeat rules that are written in CLAUDE.md, AGENTS.md, the repository's rule files or memory. If a rule file loads only on demand and the next step needs it, name the file.
+- Always keep every limit, approval and refusal the user gave in this conversation that still applies, in the user's words. List other user messages only if they still affect the work.
+- Add a section headed "Open questions": each question still waiting for the user, once, with its tag if it has one. Elsewhere refer to it by tag only.
+- For work that has a ticket or issue, give its reference and a few words, not its history.
+- Add a section headed "Untracked": one bullet for each piece of unfinished work, problem or decision that has no ticket and is written down nowhere else. Never drop such an item silently. Write "None" if there are none. Otherwise start the section with: "Written down only here. Record these where this project tracks work."
+- Keep the exact next step, and the paths, branches, commands and ids it needs.
+- Aim for under 10,000 characters. Go over that rather than lose a user limit, an open question or an untracked item."""
+
+TAG_RE = re.compile(r"\bQ(\d{1,6})\b")
+BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.*\S)")
+WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{4,}")
+SUMMARY_MARK = b'"isCompactSummary":true'
+
+
+def instructions(state_dir=None):
+    """Text to add to the summary prompt; "" means add nothing."""
+    path = os.path.join(state_dir or STATE_DIR, OVERRIDE_NAME)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return DEFAULT_INSTRUCTIONS
+    except Exception:
+        return DEFAULT_INSTRUCTIONS
+
+
+def section(text, name):
+    """Body of the section headed `name`, or None if there is no such heading."""
+    body = None
+    for line in text.splitlines():
+        bare = re.sub(r"[#*:\d.)\s]+", " ", line).strip().lower()
+        if body is None:
+            # "## Open questions", "10. Untracked:", "**Untracked (2)**", ...
+            if (bare.startswith(name.lower()) and len(bare) <= len(name) + 30
+                    and not re.match(r"^\s*[-•]", line)):
+                body = []
+        elif re.match(r"^(?:#{1,6}\s+\S|\*\*[^*]+\*\*:?\s*$|\d+[.)]\s+[^:]{1,60}:\s*$|</summary>)", line):
+            break
+        else:
+            body.append(line)
+    return None if body is None else "\n".join(body)
+
+
+def tags(text):
+    return {"Q" + n for n in TAG_RE.findall(text or "")}
+
+
+def bullets(text):
+    found = []
+    for line in (text or "").splitlines():
+        m = BULLET_RE.match(line)
+        if m and m.group(1).strip().rstrip(".").lower() != "none":
+            found.append(m.group(1).strip())
+    return found
+
+
+def still_mentioned(item, summary_words):
+    words = {w.lower() for w in WORD_RE.findall(item)}
+    if not words:
+        return True
+    return len(words & summary_words) * 2 >= len(words)
+
+
+def compare(old, new):
+    """What `old` listed that `new` no longer mentions.
+
+    A missing item is a lead, not proof of a loss: it may have been answered,
+    finished or given a ticket in between.
+    """
+    old_questions = section(old, "Open questions")
+    old_untracked = section(old, "Untracked")
+    new_words = {w.lower() for w in WORD_RE.findall(new)}
+    missing = [b for b in bullets(old_untracked) if not still_mentioned(b, new_words)]
+    return {
+        # Older summaries have no such section, so every tag in them counts.
+        "baseline": "sections" if old_questions is not None else "whole-summary",
+        "missing_questions": sorted(tags(old if old_questions is None else old_questions) - tags(new),
+                                    key=lambda t: int(t[1:]))[:MAX_ITEMS],
+        "missing_untracked": [b[:MAX_ITEM_CHARS] for b in missing[:MAX_ITEMS]],
+    }
+
+
+def _summary_text(line):
+    try:
+        rec = json.loads(line)
+    except Exception:
+        return ""
+    if not isinstance(rec, dict) or not rec.get("isCompactSummary"):
+        return ""
+    content = (rec.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content
+                       if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def previous_summary(path, new):
+    """The latest summary in the transcript that is not `new`, or ""."""
+    key = re.sub(r"\s+", "", re.sub(r"</?summary>", "", new))[:400]
+    size = os.path.getsize(path)
+    if not size:
+        return ""
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        floor = max(0, size - SEARCH_BYTES)
+        end = size
+        while True:
+            at = m.rfind(SUMMARY_MARK, floor, end)
+            if at < 0:
+                return ""
+            start = m.rfind(b"\n", 0, at) + 1
+            stop = m.find(b"\n", at)
+            text = _summary_text(m[start:stop if stop >= 0 else size])
+            # The hook may run before or after the new summary is saved.
+            if text and key not in re.sub(r"\s+", "", text):
+                return text
+            end = start
+            if end <= floor:
+                return ""
+
+
+def _append(path, record):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        if os.path.getsize(path) > LOG_MAX_BYTES:
+            os.replace(path, path + ".1")
+    except OSError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def check(data, state_dir=None):
+    """Record one line about this compact. Returns the record, or None."""
+    new = data.get("compact_summary") or ""
+    path = data.get("transcript_path") or ""
+    if not new or not path or not os.path.isfile(path):
+        return None
+    old = previous_summary(path, new)
+    record = {
+        "ts": time.time(),
+        "session_id": data.get("session_id", ""),
+        "trigger": data.get("trigger", ""),
+        "chars": len(new),
+        "previous_chars": len(old),
+        "has_sections": section(new, "Open questions") is not None
+        and section(new, "Untracked") is not None,
+        "untracked": len(bullets(section(new, "Untracked"))),
+    }
+    record.update(compare(old, new) if old else
+                  {"baseline": "none", "missing_questions": [], "missing_untracked": []})
+    _append(os.path.join(state_dir or STATE_DIR, LOG_NAME), record)
+    return record

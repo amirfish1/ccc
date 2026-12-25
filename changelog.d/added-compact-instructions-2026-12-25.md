@@ -1,0 +1,2 @@
+- Claude Code compacts now produce shorter, more current summaries: CCC asks for open questions once, a list of work that is written down nowhere else, and no repeated rules or finished work. Change the wording in `~/.claude/command-center/compact-instructions.md`, or leave that file empty to turn it off.
+- After each compact, CCC records the summary's length and any open question or untracked item that dropped out, in `~/.claude/command-center/compact-checks.jsonl`.
