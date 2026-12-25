@@ -1,0 +1,1 @@
+- Sessions spawned by an Antigravity agent are now recorded as its sub-sessions, so they appear in its lane map. `ccc spawn -` also reads the prompt from stdin instead of sending a dash.

@@ -6,9 +6,13 @@ while the parent is still running its spawn-registry entry has no session_id
 yet and only the spawn log knows the thread.
 """
 
+import io
 import json
 import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -97,3 +101,42 @@ def test_placeholder_with_a_known_session_id_never_fuzzy_matches():
     fuzzy = body.index("normalizePendingPrompt(placeholder.first_message")
     assert guard < fuzzy, "the known-id short circuit must precede the prompt heuristic"
     assert "return !!(row.spawn_pid && String(row.spawn_pid) === String(pid));" in body
+
+
+@pytest.mark.parametrize("args", [
+    "/usr/local/bin/agy acp --log-file /tmp/my repo/acp-antigravity-{sid}-20260101T000000.log -",
+    "agy --conversation {sid} --dangerously-skip-permissions",
+    "agy --log-file /tmp/x.log --conversation={sid} -p hello",
+])
+def test_agy_caller_resolves_from_its_command_line(monkeypatch, args):
+    sid = "11111111-2222-3333-4444-555555555555"
+    monkeypatch.setattr(engines._core, "_load_session_registry", lambda: {})
+    monkeypatch.setattr(engines._core, "_load_spawn_registry", lambda: [])
+    monkeypatch.setattr(
+        engines._core,
+        "_scan_engine_processes",
+        lambda: [("4242", "?", "agy", args.format(sid=sid))],
+    )
+    assert engines._resolve_spawn_caller_session_id([9999, 4242], "") == sid
+
+
+def test_agy_named_only_inside_a_prompt_is_not_a_caller():
+    assert engines._antigravity_caller_conversation(
+        "claude -p agy --conversation 11111111-2222-3333-4444-555555555555"
+    ) == ""
+
+
+@pytest.mark.parametrize("argv", [["-"], []])
+def test_cli_dash_prompt_reads_stdin(monkeypatch, argv):
+    ccc = SourceFileLoader("ccc_cli_dash", str(REPO / "ccc")).load_module()
+    sent = {}
+
+    def fake_post(base, path, payload):
+        sent.update(payload)
+        return 200, {"ok": True, "session_id": "x"}
+
+    monkeypatch.setattr(ccc, "_resolve_server", lambda _: "http://test")
+    monkeypatch.setattr(ccc, "_post_json", fake_post)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("do the real task\n"))
+    ccc.main(["spawn", *argv])
+    assert sent["prompt"] == "do the real task"

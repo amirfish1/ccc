@@ -2804,6 +2804,9 @@ def cmd_spawn(args):
         )
         return 1
     prompt = " ".join(args.prompt).strip()
+    # "-" is the usual "read stdin" argument, never a prompt of its own.
+    if prompt == "-":
+        prompt = ""
     if not prompt and not sys.stdin.isatty():
         prompt = sys.stdin.read().strip()
     lane = getattr(args, "lane", None)

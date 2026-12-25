@@ -4754,6 +4754,43 @@ def _antigravity_turn_finished(session_id, pid=None, idle_s=None):
         _antigravity_final_response(row) or _antigravity_compaction_done(row))
 
 
+def _antigravity_conversation_from_options(options, is_acp):
+    """Conversation id named by an `agy` command line, or None.
+
+    `options` is the argv text before any print-mode prompt. `--conversation`
+    wins; `agy acp` has no such flag, so CCC names its log file after the
+    conversation; otherwise the CLI log itself records it.
+    """
+    match = re.search(r"(?:^|\s)--conversation(?:=|\s+)(\S+)", options)
+    if match:
+        return match[1]
+    if is_acp:
+        match = re.search(r"acp-antigravity-([0-9a-fA-F-]{36})-", options)
+        if match:
+            return match[1]
+    # ps displays argv without shell escaping. Preserve spaces and
+    # apostrophes in the log path rather than applying shlex to it.
+    match = re.search(
+        r"(?:^|\s)--log-file(?:=|\s+)(.+?)(?=\s+--[\w-]+(?:=|\s|$)|$)",
+        options,
+    )
+    log = match[1].strip() if match else None
+    return (_core._antigravity_cli_log_meta(log).get("session_id")
+            if log else None)
+
+
+def _antigravity_caller_conversation(args):
+    """Conversation id of an `agy` process found in a spawn caller's ancestry."""
+    options = re.split(r"\s(?:-p|--print)(?:\s|=)", args or "", maxsplit=1)[0]
+    words = re.split(r"\s+-{1,2}[a-zA-Z]", options, maxsplit=1)[0].split()
+    is_acp = len(words) == 2 and words[1] == "acp"
+    if is_acp:
+        words = words[:1]
+    if not words or os.path.basename(" ".join(words)) != "agy":
+        return ""
+    return _antigravity_conversation_from_options(options, is_acp) or ""
+
+
 def _antigravity_reap_finished_process(session_id, pid):
     """Stop a verified Antigravity CLI process that outlived its turn.
 
@@ -4782,21 +4819,7 @@ def _antigravity_reap_finished_process(session_id, pid):
         executable = exe_words[0]
     if Path(executable).name != "agy":
         return False
-    match = re.search(r"(?:^|\s)--conversation(?:=|\s+)(\S+)", options)
-    conversation = match[1] if match else None
-    if conversation is None and is_acp:
-        match = re.search(r"acp-antigravity-([0-9a-fA-F-]{36})-", options)
-        conversation = match[1] if match else None
-    if conversation is None:
-        # ps displays argv without shell escaping. Preserve spaces and
-        # apostrophes in the log path rather than applying shlex to it.
-        match = re.search(
-            r"(?:^|\s)--log-file(?:=|\s+)(.+?)(?=\s+--[\w-]+(?:=|\s|$)|$)",
-            options,
-        )
-        log = match[1].strip() if match else None
-        conversation = (_core._antigravity_cli_log_meta(log).get("session_id")
-                        if log else None)
+    conversation = _antigravity_conversation_from_options(options, is_acp)
     if conversation != session_id:
         return False
     alive = lambda: _paths_is_pid_alive(pid, perm_alive=True, unknown_alive=True)
@@ -6069,8 +6092,8 @@ def _resolve_spawn_caller_session_id(caller_pids, caller_cwd=""):
         spawn_by_pid = {}
         pending_log_by_pid = {}
 
-    # 3. Live engine CLIs whose resume args name the session (codex exec
-    #    --resume, gemini, cursor, grok). One shared, TTL-memoised ps scan.
+    # 3. Live engine CLIs whose args name the session (codex exec --resume,
+    #    gemini, cursor, grok, agy). One shared, TTL-memoised ps scan.
     resume_by_pid = {}
     codex_pids = set()
     try:
@@ -6084,6 +6107,10 @@ def _resolve_spawn_caller_session_id(caller_pids, caller_cwd=""):
             first = (args.split(None, 1)[0] if args else "") or comm
             if "codex" in os.path.basename(str(first or "")):
                 codex_pids.add(pid)
+            agy_sid = _antigravity_caller_conversation(args)
+            if agy_sid:
+                resume_by_pid[pid] = agy_sid
+                continue
             for engine in ("codex", "gemini", "cursor", "grok"):
                 for tok in (args or "").split():
                     if len(tok) >= 16 and _core._command_targets_engine_session(
