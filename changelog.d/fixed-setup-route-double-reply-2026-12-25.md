@@ -1,0 +1,1 @@
+- Setup, engine install and add-on progress requests no longer get a second "not found" reply after the real one.

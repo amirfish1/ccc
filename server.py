@@ -37974,6 +37974,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
         if path == "/setup" or path == "/setup.html" or path.startswith("/api/setup/"):
             from ccc_server import setup_jobs as _setup_jobs_mod
             _setup_jobs_mod.handle_get(self, parsed)
+            return
         if path == "/api/domestic-providers":
             from ccc_server import domestic_providers
             domestic_providers.handle(self, "GET")
@@ -43691,6 +43692,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
         if path.startswith("/api/setup/"):
             from ccc_server import setup_jobs as _setup_jobs_mod
             _setup_jobs_mod.handle_post(self)
+            return
         if path in ("/api/domestic-providers/keys", "/api/domestic-providers/keys/remove"):
             from ccc_server import domestic_providers
             domestic_providers.handle(self, "POST")

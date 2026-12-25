@@ -503,3 +503,26 @@ def test_resolve_gh_tarball():
     assert ver == "2.67.0"
     assert name == "gh_2.67.0_linux_amd64.tar.gz"
     assert sha == "1111111111111111111111111111111111111111111111111111111111111111"
+
+
+@pytest.mark.parametrize("method, path, status", [
+    ("GET", "/api/setup/jobs/{job}", 200),
+    ("POST", "/api/setup/jobs/{job}/cancel", 200),
+    ("GET", "/api/setup/jobs/missing", 404),
+])
+def test_setup_routes_answer_once(monkeypatch, method, path, status):
+    # A second reply after the first ends up in the next response on the
+    # same connection.
+    import server
+    job = setup_jobs.start_job("t", [("only", "Only", lambda j: None)])
+    _wait_done(job)
+    handler = server.CommandCenterHandler.__new__(server.CommandCenterHandler)
+    handler.path, handler.headers = path.format(job=job), {}
+    sent = []
+    monkeypatch.setattr(handler, "send_json", lambda data, status=200, **_: sent.append(status))
+    monkeypatch.setattr(handler, "send_error", lambda status, *_: sent.append(status))
+    for check in ("_check_proxy_secret", "_check_same_origin"):
+        monkeypatch.setattr(handler, check, lambda *_: True)
+    monkeypatch.setattr(handler, "_phone_pin_blocked", lambda *_: False)
+    handler._do_GET() if method == "GET" else handler.do_POST()
+    assert sent == [status]
