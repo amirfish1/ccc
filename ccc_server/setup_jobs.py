@@ -209,6 +209,12 @@ class Job:
             return 126
         with self._procs_lock:
             self._procs.add(proc)
+        # The read loop below only wakes on output; the timer stops a child
+        # that hangs in silence, which ends the loop.
+        watchdog = threading.Timer(timeout_s, _terminate_proc, args=(proc,)) if timeout_s else None
+        if watchdog:
+            watchdog.daemon = True
+            watchdog.start()
         try:
             deadline = time.monotonic() + timeout_s if timeout_s else None
             for raw in proc.stdout:
@@ -224,8 +230,12 @@ class Job:
                     raise TimeoutError(f"{argv[0]} timed out after {timeout_s}s")
                 time.sleep(0.05)
             self.check_cancelled()
+            if deadline and time.monotonic() >= deadline:
+                raise TimeoutError(f"{argv[0]} timed out after {timeout_s}s")
             return proc.returncode or 0
         finally:
+            if watchdog:
+                watchdog.cancel()
             with self._procs_lock:
                 self._procs.discard(proc)
 

@@ -7548,3 +7548,46 @@ def test_freehand_rows_read_each_transcript_once_even_after_a_restart(tmp_path, 
     freehand._FREEHAND_ROW_CACHE.clear()
     assert len(poll()) == 60
     assert calls == {"read": 60, "names": 3}
+
+
+def test_addons_page_reads_small_files_only(tmp_path, monkeypatch):
+    """The Add-ons page joins installed plugins with 30 days of sessions. A
+    view starts no process, opens no transcript, and reads each installed
+    plugin's files once per version, however many sessions there are."""
+    import subprocess
+
+    from ccc_server import addons, session_fts, skill_uses
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setenv("CCC_SESSION_FTS_DB", str(tmp_path / "fts.sqlite"))
+    folder = tmp_path / "plugin"
+    (folder / "skills" / "tdd").mkdir(parents=True)
+    (folder / "skills" / "tdd" / "SKILL.md").write_text("---\nname: tdd\ndescription: x\n---\n")
+    plugins = tmp_path / ".claude" / "plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "installed_plugins.json").write_text(json.dumps({"plugins": {
+        "superpowers@m": [{"scope": "user", "installPath": str(folder)}]}}))
+    now = time.time()
+    conn = session_fts._connect(tmp_path / "fts.sqlite")
+    session_fts._init_db(conn)
+    conn.executemany(
+        "INSERT INTO file_cache (path, sid, mtime, size, indexed, engine, uses) VALUES (?, ?, ?, 1, 1, 'claude', 1)",
+        [(f"/t/{i}.jsonl", f"s{i}", now - i) for i in range(5000)])
+    conn.commit()
+    conn.close()
+
+    def forbidden(*_a, **_k):
+        raise AssertionError("the Add-ons page must not do this")
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(skill_uses, "scan", forbidden)
+    addons._inspected.clear()
+    reads = []
+    real = addons._frontmatter
+    monkeypatch.setattr(addons, "_frontmatter", lambda path: reads.append(path) or real(path))
+    for _ in range(3):
+        data = addons.payload({"claude"})
+    row = next(t for t in data["tools"] if t["id"] == "superpowers")
+    assert row["uses"]["sessions"] == 5000
+    assert len(reads) == 1

@@ -60,6 +60,13 @@ approve. You do not configure attachment for each session. See
   `ccc tasks start`, and ticks them off with `ccc tasks done`.
   The list shows as one line above that session's composer; tap it to open.
 
+## Add popular skills and plugins
+
+The **Add-ons** app installs well-known skills and plugins into Claude, Codex
+and Antigravity with one click, and removes them again. For each one it shows
+the tokens it adds to every session, how many of your sessions used it, and
+its own dashboard if it has one. See [Add-ons](addons.md).
+
 ## Keep work moving
 
 [WatchTower](https://github.com/amirfish1/watchtower) queues hold work beyond

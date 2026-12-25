@@ -30013,6 +30013,11 @@ def _resolve_apps(include_disabled=False, only_id=None):
     apps.append({"id": "metrics", "label": "Metrics",
                  "icon": "\N{CHART WITH UPWARDS TREND}", "url": "/metrics",
                  "builtin": False})
+    # Add-ons: popular skills and plugins for the user's agents, installed by
+    # the agents' own installers (ccc_server/addons.py, IDEAS-721).
+    apps.append({"id": "addons", "label": "Add-ons",
+                 "icon": "\N{JIGSAW PUZZLE PIECE}", "url": "/addons",
+                 "builtin": False})
     apps.append({"id": "allowances", "label": "Allowances", "icon": "◷",
                  "url": "/view/allowances", "builtin": False})
     manifest_apps = _custom_links_config()[2]
@@ -30047,6 +30052,12 @@ def _resolve_apps(include_disabled=False, only_id=None):
     if only_id is not None:
         apps = [a for a in apps if a["id"] == only_id]
     return apps
+
+
+def _addon_agent_resolvers():
+    """Where each agent's CLI lives, for ccc_server/addons.py (a leaf module)."""
+    return {"claude": _resolve_claude_bin, "codex": _resolve_codex_bin,
+            "agy": _resolve_antigravity_bin}
 
 
 def _ensure_page_app_folder(app_id):
@@ -39781,6 +39792,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             )
             self.send_json(payload, status)
             return
+        elif path == "/api/addons":
+            from ccc_server import addons
+            addons.handle_get(self, _addon_agent_resolvers())
+            return
         elif path == "/api/metrics/tickets":
             # CCC-970: hourly/daily ticket, Needs-you and Decision Desk history
             # (ccc_server/ticket_metrics.py). ?bucket=hour|day&days=N&queue=Q
@@ -41321,6 +41336,23 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 body = (STATIC_DIR / "metrics.html").read_bytes()
             except OSError as e:
                 self.send_json({"error": "metrics.html missing", "detail": str(e)}, 500)
+                return
+            body, enc = self._maybe_gzip(body, "text/html; charset=utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store, must-revalidate")
+            self.send_header("Content-Length", str(len(body)))
+            if enc:
+                self.send_header("Content-Encoding", enc)
+                self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            self.wfile.write(body)
+        elif path in ("/addons", "/addons.html"):
+            # Standalone Add-ons page, same narrow-route pattern as /metrics.
+            try:
+                body = (STATIC_DIR / "addons.html").read_bytes()
+            except OSError as e:
+                self.send_json({"error": "addons.html missing", "detail": str(e)}, 500)
                 return
             body, enc = self._maybe_gzip(body, "text/html; charset=utf-8")
             self.send_response(200)
@@ -52306,6 +52338,9 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             with _TERM_LOCK:
                 killed = _term_kill_running(_term_state(ctx["repo_path"]))
             self.send_json({"ok": killed})
+        elif path in ("/api/addons/install", "/api/addons/remove"):
+            from ccc_server import addons
+            addons.handle_post(self, path, _addon_agent_resolvers())
         elif path == "/api/savings/plan":
             # Savings panel: set or reset the user's plan ($/mo). Writes the
             # panel-owned row in subscription_plans; plans added via the

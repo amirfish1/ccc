@@ -28,7 +28,8 @@ WatchTower's own `group-chat-checkin`). CCC never writes or removes through it.
   them (for example Codex's sqlite state).
 - Changes you trigger explicitly in the UI: keeping transcripts longer
   (`cleanupPeriodDays`), picking an Antigravity CLI model, editing Codex
-  config from the Codex settings panel.
+  config from the Codex settings panel, and installing or removing an
+  [add-on](addons.md), where the agent's own installer makes the change.
 
 ## How approval works
 

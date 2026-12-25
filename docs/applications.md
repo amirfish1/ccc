@@ -107,6 +107,10 @@ would run with your full CCC authority: your sessions, your queues, your repo
 paths, and the ability to spawn agents. Only install apps you wrote or have
 read.
 
+The [Add-ons page](addons.md) is something else: it installs skills and plugins
+into your agents, with the agents' own installers. Nothing it installs runs
+inside a CCC page.
+
 ## An app with an agent and routines
 
 Every app in `~/.claude/command-center/apps/` gets the standard app shell. CCC

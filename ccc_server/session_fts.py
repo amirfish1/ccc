@@ -38,6 +38,7 @@ from ccc_server import hermes as _hermes
 from ccc_server import lineage as _lineage
 from ccc_server import sandbox_harvest as _sandbox_harvest
 from ccc_server import ship_graph as _sg
+from ccc_server import skill_uses
 
 # Query sanitization reuse from history_search
 try:
@@ -839,7 +840,12 @@ def _parse_file(args: tuple[str, str]) -> dict | None:
     engine, path = args
     try:
         parser = _PARSERS.get(engine)
-        return parser(path) if parser else None
+        parsed = parser(path) if parser else None
+        if parsed:
+            # Second look at the same, now cached, file; most lines are
+            # skipped before the JSON decode.
+            parsed["uses"] = skill_uses.scan(engine, path)
+        return parsed
     except Exception:
         return None
 
@@ -1021,6 +1027,7 @@ def _init_db(conn: sqlite3.Connection) -> None:
     if "engine" not in cols:
         conn.execute("ALTER TABLE file_cache ADD COLUMN engine TEXT DEFAULT ''")
     conn.commit()
+    skill_uses.init_db(conn)
     _ensure_sdoc_map(conn)
 
 
@@ -1059,6 +1066,7 @@ def _delete_session_rows(conn: sqlite3.Connection, sid: str) -> None:
     conn.execute("DELETE FROM semb_pending WHERE sid = ?", (sid,))
     conn.execute("DELETE FROM ssec WHERE rowid IN (SELECT rid FROM ssec_map WHERE sid = ?)", (sid,))
     conn.execute("DELETE FROM ssec_map WHERE sid = ?", (sid,))
+    skill_uses.delete(conn, sid)
 
 
 def _insert_sections(conn: sqlite3.Connection, sid: str, sections: list[dict]) -> None:
@@ -1566,6 +1574,7 @@ def _sync_index(conn: sqlite3.Connection, force: bool = False) -> None:
                     sid = r["sid"]
                     if sid != old_sid:
                         _delete_session_rows(conn, sid)
+                    skill_uses.store(conn, sid, eng, r.get("uses") or {})
                     if r.get("scratch", 0) == 0 and r.get("n_user", 0) > 0:
                         cur = conn.execute(
                             "INSERT INTO sdoc VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1582,21 +1591,21 @@ def _sync_index(conn: sqlite3.Connection, force: bool = False) -> None:
                         conn.execute("INSERT INTO sdoc_map (sid, rid) VALUES (?, ?)", (sid, cur.lastrowid))
                         _insert_sections(conn, sid, r.get("sections") or [])
                         conn.execute(
-                            "INSERT OR REPLACE INTO file_cache (path, sid, mtime, size, indexed, cwd, engine) "
-                            "VALUES (?, ?, ?, ?, 1, ?, ?)",
+                            "INSERT OR REPLACE INTO file_cache (path, sid, mtime, size, indexed, cwd, engine, uses) "
+                            "VALUES (?, ?, ?, ?, 1, ?, ?, 1)",
                             (path, sid, mt, sz, r.get("cwd", ""), eng),
                         )
                         embed_jobs.append((sid, _session_chunks(r)))
                     else:
                         conn.execute(
-                            "INSERT OR REPLACE INTO file_cache (path, sid, mtime, size, indexed, cwd, engine) "
-                            "VALUES (?, ?, ?, ?, 0, ?, ?)",
+                            "INSERT OR REPLACE INTO file_cache (path, sid, mtime, size, indexed, cwd, engine, uses) "
+                            "VALUES (?, ?, ?, ?, 0, ?, ?, 1)",
                             (path, sid, mt, sz, r.get("cwd", ""), eng),
                         )
                 else:
                     conn.execute(
-                        "INSERT OR REPLACE INTO file_cache (path, sid, mtime, size, indexed, cwd, engine) "
-                        "VALUES (?, ?, ?, ?, 0, '', ?)",
+                        "INSERT OR REPLACE INTO file_cache (path, sid, mtime, size, indexed, cwd, engine, uses) "
+                        "VALUES (?, ?, ?, ?, 0, '', ?, 1)",
                         (path, "", mt, sz, eng),
                     )
 
@@ -1717,6 +1726,7 @@ def _start_background_sync() -> None:
                 # even though `semb` already has embeddings on disk from a
                 # prior run. Cheap local read; always safe to repeat.
                 _refresh_vec_cache(conn2)
+                skill_uses.backfill(conn2)
             finally:
                 conn2.close()
             # Best-effort: force Ollama to load EMB_MODEL now, off the

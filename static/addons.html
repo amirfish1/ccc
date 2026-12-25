@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CCC: Add-ons</title>
+<script>
+  // Same theme preference as the dashboard (localStorage ccc-theme).
+  (function () {
+    var root = document.documentElement;
+    var mq = window.matchMedia('(prefers-color-scheme: light)');
+    function apply() {
+      var pref = null;
+      try { pref = localStorage.getItem('ccc-theme'); } catch (e) {}
+      var light = pref === 'light' || (pref === 'system' && mq.matches);
+      root.dataset.theme = light ? 'light' : 'dark';
+    }
+    apply();
+    mq.addEventListener('change', apply);
+    window.addEventListener('storage', function (e) { if (e.key === 'ccc-theme' || e.key === null) apply(); });
+  })();
+</script>
+<script src="/static/app-rail.js" defer></script>
+<script src="/static/addons.js" defer></script>
+<style>
+  :root {
+    --bg: #0b0d11; --surface: #12161f; --border: rgba(110, 118, 129, 0.35);
+    --text: #e6edf3; --muted: #8b949e; --accent: #39d2c0; --link: #6cb6ff;
+    --good: #56d364; --warn: #e3b341; --bad: #ff7b72;
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f8fa; --surface: #ffffff; --border: rgba(31, 35, 40, 0.15);
+    --text: #1f2328; --muted: #59636e; --accent: #0a7d70; --link: #0969da;
+    --good: #1a7f37; --warn: #8a5d00; --bad: #cf222e;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 var(--font-ui); background: var(--bg); color: var(--text); }
+  main { max-width: 1180px; margin: 0 auto; padding: 14px 16px 40px; }
+  h1 { font-size: 17px; margin: 0 0 2px; }
+  h2 { font-size: 13px; margin: 20px 0 8px; color: var(--muted); font-weight: 600; }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .lead { color: var(--muted); font-size: 13px; margin: 0; max-width: 78ch; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+          display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  .top { display: flex; align-items: baseline; gap: 8px; }
+  .top h3 { font-size: 15px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .top .stars { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .what { margin: 0; }
+  .facts { list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: 12.5px; display: grid; gap: 2px; }
+  .facts b { font-weight: 600; color: var(--text); }
+  .badge { font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .in_use { color: var(--good); } .unused { color: var(--warn); }
+  .early, .automatic { color: var(--muted); }
+  .agents { display: flex; flex-wrap: wrap; gap: 6px; }
+  .agents button, .agents span { font: 12px/1.3 var(--font-ui); border: 1px solid var(--border); border-radius: 999px;
+          padding: 4px 10px; background: transparent; color: var(--muted); }
+  .agents button { cursor: pointer; color: var(--text); }
+  .agents button:hover { border-color: var(--accent); }
+  .agents .has { color: var(--good); }
+  .foot { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .btn { font: 600 13px/1.2 var(--font-ui); border-radius: 7px; padding: 7px 13px; cursor: pointer;
+         border: 1px solid var(--border); background: transparent; color: var(--text); }
+  a.btn:hover { text-decoration: none; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.main { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  :root[data-theme="light"] .btn.main { color: #fff; }
+  .btn.quiet { color: var(--muted); font-weight: 500; }
+  .btn:disabled, .agents button:disabled { opacity: .5; cursor: default; }
+  :is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details { font-size: 12px; color: var(--muted); }
+  summary { cursor: pointer; width: fit-content; }
+  pre { margin: 6px 0 0; font: 11.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+  .status { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .status.bad { color: var(--bad); }
+  .status.good { color: var(--good); }
+  .empty { color: var(--muted); padding: 20px 0; }
+  @media (pointer: coarse) { .btn { padding: 11px 15px; } .agents button, .agents span { padding: 9px 13px; } summary { padding: 6px 0; } }
+</style>
+</head>
+<body>
+<main data-ccc-content>
+  <h1>Add-ons</h1>
+  <p class="lead">Popular skills and plugins for your coding agents. Each comes from its own author through your agent's installer. CCC doesn't review their code.</p>
+  <div id="list"><div class="empty">Loading…</div></div>
+</main>
+<script src="/static/app-kit.js" data-app="addons" data-layout="drawer" defer></script>
+</body>
+</html>
