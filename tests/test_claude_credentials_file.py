@@ -38,6 +38,27 @@ class TestClaudeCredentialsFile(unittest.TestCase):
     def test_flat_access_token(self):
         self.assertEqual(self._read({"accessToken": FAKE}), {"oauth_token": FAKE})
 
+    def _read_keychain(self, payload):
+        def fake_run(cmd, **_kwargs):
+            found = "Claude Code-credentials" in cmd
+            return self.mod.subprocess.CompletedProcess(
+                cmd, 0 if found else 44, stdout=json.dumps(payload) if found else "", stderr="")
+
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_OAUTH_TOKEN"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(self.mod.Path, "home", return_value=self.home), \
+                mock.patch.object(self.mod.subprocess, "run", side_effect=fake_run):
+            return self.mod._get_claude_credentials()
+
+    def test_keychain_nested_claude_ai_oauth(self):
+        self.assertEqual(
+            self._read_keychain({"claudeAiOauth": {"accessToken": FAKE}, "mcpOAuth": {}}),
+            {"oauth_token": FAKE},
+        )
+
+    def test_keychain_flat_access_token(self):
+        self.assertEqual(self._read_keychain({"accessToken": FAKE}), {"oauth_token": FAKE})
+
 
 if __name__ == "__main__":
     unittest.main()

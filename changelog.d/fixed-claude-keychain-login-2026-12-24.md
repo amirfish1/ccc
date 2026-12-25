@@ -1,0 +1,1 @@
+- **Claude usage shows again on macOS.** CCC now reads the Claude Code login from the current Keychain format, so the header no longer says "No reading" while you are signed in.
