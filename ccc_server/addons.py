@@ -23,6 +23,7 @@ import os
 import re
 import socket
 import sqlite3
+import textwrap
 import threading
 import time
 from pathlib import Path
@@ -316,7 +317,7 @@ def inspect(folder: str) -> dict:
         "hooks": bool(events),
         "automatic": any(e not in ("SessionStart", "Setup") for e in events),
         "mcp": bool(manifest.get("mcpServers")) or (root / ".mcp.json").is_file(),
-        "what": str(manifest.get("description") or "")[:200],
+        "what": textwrap.shorten(str(manifest.get("description") or ""), 160, placeholder="…"),
         "url": next((u for u in (manifest.get("homepage"), manifest.get("repository"))
                      if isinstance(u, str) and u.startswith("https://")), ""),
     }

@@ -218,11 +218,13 @@ def test_plugin_cost_skips_commands_the_agent_never_sees_and_paths_outside(home,
     folder = claude_plugin(home, "x@y", skills=("one",))
     write(folder / "skills/hidden/SKILL.md", "---\nname: hidden\ndescription: long text\ndisable-model-invocation: true\n---\n")
     write(tmp_path / "outside/SKILL.md", "---\nname: outside\ndescription: nope\n---\n")
-    write(folder / ".claude-plugin/plugin.json", {"name": "x", "skills": ["./skills/one", "../../../../../../outside"]})
+    write(folder / ".claude-plugin/plugin.json", {"name": "x", "description": "words " * 60,
+                                                  "skills": ["./skills/one", "../../../../../../outside"]})
     write(folder / "hooks/hooks.json", {"hooks": {"SessionStart": [], "PostToolUse": []}})
     seen = addons.inspect(str(folder))
     assert seen["tokens"] == round((3 + 100 + 4) / 3.8)
     assert seen["hooks"] and seen["automatic"]
+    assert len(seen["what"]) <= 160 and seen["what"].endswith("words…")
 
 
 # ---------------------------------------------------------- install / remove

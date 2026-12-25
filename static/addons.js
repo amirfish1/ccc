@@ -69,8 +69,14 @@
     var busy = job && job.status === 'running';
     var off = busy ? ' disabled' : '';
     var facts = [];
-    if (item.installed) facts.push(useFact(item));
-    facts.push(costFact(item), dashboardFact(item));
+    // Turned off everywhere: it costs nothing and can't be used.
+    var asleep = inAgents.length && inAgents.every(function (a) { return item.agents[a].on === false; });
+    if (asleep) facts.push('Turned off, so it adds nothing to your sessions.');
+    else {
+      if (item.installed) facts.push(useFact(item));
+      facts.push(costFact(item));
+    }
+    facts.push(dashboardFact(item));
     if (item.license && item.license !== 'MIT' && item.license !== 'Apache-2.0' && !item.notes.length) facts.push(esc(item.license));
     item.notes.forEach(function (n) { facts.push(esc(n)); });
     inAgents.forEach(function (a) {
@@ -80,7 +86,7 @@
 
     var chips = ids.map(function (a) {
       var s = item.agents[a];
-      if (s.state === 'installed') return '<span class="has">' + esc(label(a)) + (s.on === false ? ' (turned off)' : ' ✓') + '</span>';
+      if (s.state === 'installed') return '<span' + (s.on === false ? '' : ' class="has"') + '>' + esc(label(a)) + (s.on === false ? ' (turned off)' : ' ✓') + '</span>';
       // Install covers every agent; a chip adds just that one.
       if (s.state === 'available' && (inAgents.length || canAdd.length > 1)) return '<button type="button" title="Install only in ' + esc(label(a)) + '" data-install="' + esc(item.id) + '" data-agent="' + a + '"' + off + '>+ ' + esc(label(a)) + '</button>';
       return '<span>' + esc(label(a)) + (s.state === 'no_agent' ? ' (not on this computer)' : '') + '</span>';
@@ -104,7 +110,7 @@
     var title = opens ? dashboardLink(item, esc(item.name), '') : source ? source + esc(item.name) + '</a>' : esc(item.name);
     if (opens && source) foot += source + 'Source</a>';
     return '<article class="card" data-key="' + esc(key) + '"><div class="top"><h3>' + title + '</h3>' +
-      (item.installed ? '<span class="badge ' + item.verdict + '">' + BADGE[item.verdict] + '</span>' : '') +
+      (item.installed && !asleep ? '<span class="badge ' + item.verdict + '">' + BADGE[item.verdict] + '</span>' : '') +
       (item.stars ? '<span class="stars" title="GitHub stars, December 2026">★ ' + stars(item.stars) + '</span>' : '') + '</div>' +
       '<p class="what">' + esc(item.what) + '</p>' +
       '<ul class="facts">' + facts.filter(Boolean).map(function (f) { return '<li>' + f + '</li>'; }).join('') + '</ul>' +
