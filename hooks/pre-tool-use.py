@@ -426,6 +426,43 @@ def broad_scan_reason(root):
     )
 
 
+# In bypass mode Claude Code still opens a permission prompt for a Bash command
+# it cannot parse with certainty. `$$` in a heredoc body (`page.$$(...)`,
+# `$${amount}`) next to other commands is what sets it off in practice: 21 of
+# 21 such prompts in ten days, most of them parked for 15 minutes in a session
+# nobody was watching (CCC-1041). Refuse that shape up front with the fix. A
+# lone heredoc runs without a prompt, so it passes. Nothing is approved here:
+# the rewritten command still goes through Claude Code's own checks.
+def unparseable_heredoc(command):
+    """True when a heredoc body holds `$$` and the command does more than
+    write that one heredoc."""
+    if not isinstance(command, str) or "$$" not in command or "<<" not in command:
+        return False
+    shell_lines, in_body, delim = 0, False, None
+    for line in command.split("\n"):
+        if delim is not None:
+            if line.strip() == delim:
+                delim = None
+            elif "$$" in line:
+                in_body = True
+            continue
+        shell_lines += bool(line.strip())
+        m = _HEREDOC.search(line)
+        if m:
+            delim = m.group(2)
+    return in_body and shell_lines > 1
+
+
+def unparseable_heredoc_reason():
+    return (
+        "Blocked by CCC before it could stall: Claude Code cannot parse a "
+        "heredoc containing `$$` for certain, so even in bypass mode it would "
+        "stop this session on an approval prompt. Write the file with the "
+        "Write tool (or Edit), then run the remaining commands in a separate "
+        "Bash call. Keep what the commands do the same."
+    )
+
+
 # Optional rules for this machine: commands its owner wants refused before they
 # run. No file (the default) means no rules. See docs/command-rules.md.
 COMMAND_RULES_PATH = "~/.claude/command-center/command-rules.json"
@@ -563,6 +600,10 @@ def main():
             pattern = self_matching_pgrep_loop(tool_input.get("command"))
             if pattern:
                 _deny(pgrep_loop_reason(pattern))
+                return
+            if (data.get("permission_mode") == "bypassPermissions"
+                    and unparseable_heredoc(tool_input.get("command"))):
+                _deny(unparseable_heredoc_reason())
                 return
         root = (broad_recursive_scan(tool_input.get("command")) if shell
                 else broad_tool_scan(tool_name, tool_input))
