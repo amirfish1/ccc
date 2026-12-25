@@ -1,4 +1,5 @@
 """App routines: schedule parsing, due logic, script runs and state."""
+import io
 import json
 import sys
 import tempfile
@@ -302,20 +303,43 @@ class AgentDefaultsTests(unittest.TestCase):
             self.assertEqual(post.call_args.args[2]["model"], "routine-model")
             self.assertEqual(post.call_args.args[2]["engine"], "codex")
 
-    def test_agent_routine_session_is_labelled_automation(self):
-        """CCC-739: a routine's session goes to Workers, not the owner's All list."""
+    def test_launch_handler_labels_the_routine_session(self):
+        """CCC-739: a routine's session goes to Workers, not the owner's All list.
+
+        The process serving the launch does it, because a dashboard restart can
+        kill the thread that asked while its request still gets served."""
+        import server
+        from ccc_server import shipped_check
         routine = {"id": "watch", "name": "Watch", "prompt": "check", "kind": "agent"}
-        marked = []
-        with patch.object(ar, "_post_json", return_value={"session_id": "run"}), \
-                patch.object(ar, "mark_routine_session", marked.append):
+        (self.folder / "app.json").write_text(json.dumps({"label": "Demo", "routines": [routine]}))
+        sent = []
+        with patch.object(ar, "_post_json",
+                          side_effect=lambda _p, _r, body: sent.append(body) or {"session_id": "run"}):
             ar._run_agent(self.folder, "demo", "Demo", routine, 0, 1)
-        self.assertEqual(marked, ["run"])
-        calls = []
-        fake = type("Core", (), {"_merge_spawn_marker": lambda self, sid, **kw: calls.append((sid, kw))})()
-        with patch.object(ccc_server, "core", fake):
-            _REAL_MARK("run")
-        self.assertEqual(calls, [("run", {"lane": "workers", "kind": "routine",
-                                          "spawned_via": "ccc-app-routine"})])
+        self.assertNotIn("watch", ar.load_state(self.folder)["routines"])
+
+        body = json.dumps({**sent[0], "engine": "claude"}).encode()
+        request = object.__new__(server.CommandCenterHandler)
+        request.path = "/api/sessions/spawn"
+        request.headers = {"Content-Length": str(len(body))}
+        request.rfile = io.BytesIO(body)
+        request._check_proxy_secret = request._check_same_origin = lambda: True
+        request._phone_pin_blocked = lambda path: False
+        request._note_typed_spawn = lambda *args: None
+        request.send_json = lambda data, status=200: setattr(request, "result", (status, data))
+        markers = Path(self.tmp.name) / "markers"
+        with patch.object(server, "spawn_session", return_value={"ok": True, "session_id": "run"}), \
+                patch.object(shipped_check, "check_shipped_for_spawn", return_value=None), \
+                patch.object(server, "USER_APPS_DIR", self.base), \
+                patch.object(server, "SPAWN_MARKERS_DIR", markers), \
+                patch.object(server, "_tag_spawned_via_in_registry"), \
+                patch.object(server, "_tag_spawn_task_meta_in_registry"), \
+                patch.object(ar, "mark_routine_session", _REAL_MARK):
+            request.do_POST()
+        self.assertEqual(request.result[0], 200, request.result)
+        self.assertEqual(json.loads((markers / "run.json").read_text()),
+                         {"lane": "workers", "kind": "routine", "spawned_via": "ccc-app-routine"})
+        self.assertEqual(ar.load_state(self.folder)["routines"]["watch"]["session_id"], "run")
 
     def test_rejected_worker_route_falls_through_to_opted_in_fallback(self):
         """A routine pinned to a model the engine catalog dropped
@@ -335,8 +359,7 @@ class AgentDefaultsTests(unittest.TestCase):
         last = post.call_args.args[2]
         self.assertEqual((last["engine"], last["model"], last["reasoning_effort"]),
                          ("claude", "fallback-model", "high"))
-        state = ar.load_state(self.folder)["routines"]["watch"]
-        self.assertEqual((state["status"], state["session_id"]), ("running", "fallback-run"))
+        self.assertNotIn("watch", ar.load_state(self.folder)["routines"])  # not a failed run
 
         self.save(worker_engine="codex", worker_model="retired-model",
                   worker_fallback={"enabled": False, "models": routes})

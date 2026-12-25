@@ -607,6 +607,26 @@ def mark_routine_session(sid):
         print(f"[app-routines] could not mark {sid} as a routine session: {e}")
 
 
+def adopt_session(ref, sid, apps_dir=None):
+    """Record the session a routine's launch request produced.
+
+    Called by the process that serves the launch, not by the thread that asked
+    for it: a restart keeps the listening socket, so the new dashboard can
+    serve a request whose sender died with the old one, and the session would
+    then have no label and its card would still link the previous run."""
+    ref = ref if isinstance(ref, dict) else {}
+    folder = app_dir(ref.get("app"), apps_dir)
+    if folder is None or not any(r["id"] == ref.get("id") for r in load_routines(folder)[0]):
+        return False
+    mark_routine_session(sid)
+    try:
+        _update_routine_state(folder, ref["id"], status="running", summary="Agent is working",
+                              alert=False, session_id=sid)
+    except OSError as e:  # an error reply would launch the run again on a fallback route
+        print(f"[app-routines] could not record session {sid}: {e}")
+    return True
+
+
 def _agent_spawn_options():
     """Read worker defaults at launch; app metadata never pins a model."""
     defaults = _read_json(SPAWN_DEFAULTS_FILE, {})
@@ -740,16 +760,13 @@ def _run_agent(folder, app_id, label, routine, port, started):
     res = _spawn_agent(port, {
         "prompt": agent_prompt(app_id, label, routine, port),
         "cwd": str(folder), "name": f"{app_id}-{routine['id']}"[:60],
+        "app_routine": {"app": app_id, "id": routine["id"]},
     })
-    sid = res.get("session_id") or ""
-    if not sid:
+    if not res.get("session_id"):
         _finish(folder, app_id, routine, "failed",
                 ("Could not start the agent: " + str(res.get("error") or "unknown"))[:_SUMMARY_LIMIT],
                 False, None, port, started)
         return
-    mark_routine_session(sid)
-    _update_routine_state(folder, routine["id"], status="running", summary="Agent is working",
-                          alert=False, last_run=started, session_id=sid)
 
 
 def run_now(app_id, rid, port, apps_dir=None, wait=False):

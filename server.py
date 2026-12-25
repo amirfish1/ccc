@@ -48657,6 +48657,11 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                             via=spawned_via,
                         )
                         self._note_typed_spawn(payload, result)
+                        if payload.get("app_routine") and result.get("session_id"):
+                            from ccc_server import app_routines as _app_routines
+                            _app_routines.adopt_session(
+                                payload["app_routine"], result["session_id"], USER_APPS_DIR,
+                            )
                         if spawn_runtime:
                             result["runtime"] = spawn_runtime
                             # Worker-routed spawns stamp marker+registry inside

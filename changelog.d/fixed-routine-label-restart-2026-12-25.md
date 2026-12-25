@@ -1,0 +1,1 @@
+- A scheduled app routine that starts while CCC is restarting now stays under Workers, and its card opens that run instead of the previous one.
