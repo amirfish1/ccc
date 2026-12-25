@@ -6501,6 +6501,16 @@
     align-self: flex-start;
   }
   .stream-block-tool .stream-tool-name { color: var(--accent); font-weight: 600; }
+  /* CCC-1044: a long summary must wrap itself, never squeeze the icon or
+   * tool name into one letter per line. */
+  .stream-block-tool { max-width: 100%; }
+  .stream-block-tool > span { flex: none; white-space: nowrap; }
+  .stream-block-tool .stream-tool-name {
+    max-width: 60%; overflow: hidden; text-overflow: ellipsis;
+  }
+  .stream-block-tool .stream-tool-name + span {
+    flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere;
+  }
   .stream-block-thinking {
     font-size: 11px; color: var(--text-muted);
     font-style: italic; opacity: 0.7;
