@@ -1,0 +1,1 @@
+- The after-compact check no longer reports a question that was only referred to or already answered, or an untracked item that already has a ticket, as lost.

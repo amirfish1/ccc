@@ -128,3 +128,19 @@ def test_items_dealt_with_since_are_not_untouched(tmp_path):
     assert rec["missing_questions"] == ["Q12", "Q13"]
     assert rec["untouched_questions"] == ["Q12"]
     assert rec["untouched_untracked"] == ["Portal calendar shows wrong timezone for travellers"]
+
+
+def test_referenced_or_answered_tags_and_ticketed_items_are_not_losses():
+    old = """## Open questions
+(Q2282 is answered: from Amir, visit promised.)
+- Q14 **answered**: ship it.
+- **[Q15:coupon]** Create the discount? (match the Q2279 answer)
+None from this session. Q2206 belongs to another one.
+
+## Untracked
+- BYMOPS-5618 (invite page offers no discount): cause unproven.
+- SHA-256 cache keys collide between two studios
+"""
+    got = cc.compare(old, "## Open questions\nNone.")
+    assert got["missing_questions"] == ["Q15"]
+    assert got["missing_untracked"] == ["SHA-256 cache keys collide between two studios"]

@@ -31,7 +31,7 @@ SEARCH_BYTES = 64_000_000
 MAX_ITEMS = 40
 MAX_ITEM_CHARS = 200
 # Bumped when the meaning of a logged row changes.
-RECORD_VERSION = 2
+RECORD_VERSION = 3
 
 DEFAULT_INSTRUCTIONS = """\
 Keep this summary short and current. Where these points conflict with the section guidance above, follow these points.
@@ -48,6 +48,11 @@ Keep this summary short and current. Where these points conflict with the sectio
 TAG_RE = re.compile(r"\bQ(\d{1,6})\b")
 BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.*\S)")
 WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{4,}")
+# A question is listed when its tag opens a line; a tag further in only refers to it.
+LISTED_RE = re.compile(r"^\s*(?:(?:[-*•]|\d+[.)])\s+)?[*_`\[]*Q(\d{1,6})\b"
+                       r"(?![\w:\-\]*_`\s]{0,60}answered\b)", re.M)
+# An item that opens with a ticket reference is held by that ticket.
+TICKET_ITEM_RE = re.compile(r"^[*_`\[]*[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\d{1,6}[*_`\]]*(?=\s*[(:—])")
 SUMMARY_MARK = b'"isCompactSummary":true'
 
 
@@ -84,6 +89,10 @@ def tags(text):
     return {"Q" + n for n in TAG_RE.findall(text or "")}
 
 
+def listed_questions(text):
+    return {"Q" + n for n in LISTED_RE.findall(text or "")}
+
+
 def bullets(text):
     found = []
     for line in (text or "").splitlines():
@@ -109,11 +118,13 @@ def compare(old, new):
     old_questions = section(old, "Open questions")
     old_untracked = section(old, "Untracked")
     new_words = {w.lower() for w in WORD_RE.findall(new)}
-    missing = [b for b in bullets(old_untracked) if not still_mentioned(b, new_words)]
+    missing = [b for b in bullets(old_untracked)
+               if not TICKET_ITEM_RE.match(b) and not still_mentioned(b, new_words)]
     return {
         # Older summaries have no such section, so every tag in them counts.
         "baseline": "sections" if old_questions is not None else "whole-summary",
-        "missing_questions": sorted(tags(old if old_questions is None else old_questions) - tags(new),
+        "missing_questions": sorted((tags(old) if old_questions is None
+                                     else listed_questions(old_questions)) - tags(new),
                                     key=lambda t: int(t[1:]))[:MAX_ITEMS],
         "missing_untracked": [b[:MAX_ITEM_CHARS] for b in missing[:MAX_ITEMS]],
     }
