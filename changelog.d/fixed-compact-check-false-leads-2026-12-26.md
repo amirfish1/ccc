@@ -1,0 +1,1 @@
+- The after-compact check no longer logs sub-agent compacts as the session's own, compares against the right previous summary, and marks which missing items the session never dealt with.

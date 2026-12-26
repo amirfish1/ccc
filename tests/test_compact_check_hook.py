@@ -94,3 +94,37 @@ def test_post_compact_records_losses_without_failing(tmp_path):
     assert len(rec["missing_untracked"]) == 2
     assert rec["has_sections"] is False
     assert _run("post-compact.py", tmp_path, {"compact_summary": "x", "transcript_path": "/nope"}).returncode == 0
+
+
+def _msg(role, content):
+    return json.dumps({"type": role, "message": {"role": role, "content": content}},
+                      separators=(",", ":"))
+
+
+def test_previous_summary_that_opens_like_the_new_one(tmp_path):
+    opening = "## 1. Request\n" + "same opening text " * 60
+    old, new = opening + "\nold ending", opening + "\nnew ending"
+    path = _transcript(tmp_path, "much older", old, new)
+    assert cc.previous_summary(path, f"<summary>\n{new}\n</summary>") == old
+
+
+def test_subagent_compacts_are_not_recorded(tmp_path):
+    payload = {"session_id": "abc", "trigger": "auto", "agent_id": "a1",
+               "compact_summary": "x", "transcript_path": _transcript(tmp_path, OLD)}
+    assert cc.check(payload, state_dir=str(tmp_path)) is None
+    assert not (tmp_path / cc.LOG_NAME).exists()
+
+
+def test_items_dealt_with_since_are_not_untouched(tmp_path):
+    path = pathlib.Path(_transcript(tmp_path, OLD))
+    with path.open("a") as f:
+        f.write(_msg("user", "[Q13:launch-date] next week") + "\n")
+        f.write(_msg("assistant", [{"type": "tool_use", "name": "Bash", "input": {
+            "command": "wt add --title 'Website Analytics page takes twelve seconds'"}}]) + "\n")
+        f.write(_msg("user", [{"type": "tool_result", "content":
+                               "Portal calendar shows wrong timezone for travellers"}]) + "\n")
+    rec = cc.check({"session_id": "abc", "trigger": "auto", "compact_summary": "Nothing kept.",
+                    "transcript_path": str(path)}, state_dir=str(tmp_path))
+    assert rec["missing_questions"] == ["Q12", "Q13"]
+    assert rec["untouched_questions"] == ["Q12"]
+    assert rec["untouched_untracked"] == ["Portal calendar shows wrong timezone for travellers"]

@@ -7,6 +7,9 @@ hook's stdout to its own summary prompt, for automatic and manual compacts.
 one before it and records what is no longer mentioned. It only records:
 nothing is put back and the turn is never affected.
 
+A sub-agent's compact is skipped: the hook gets the parent's session id and
+transcript, so its summary would be compared with the parent's.
+
 Why: a long session is compacted many times, and each summary starts from the
 last one. Left alone, finished work, copied rules and side items pile up, and
 unfinished work can end up written down nowhere else.
@@ -27,6 +30,8 @@ LOG_MAX_BYTES = 1_000_000
 SEARCH_BYTES = 64_000_000
 MAX_ITEMS = 40
 MAX_ITEM_CHARS = 200
+# Bumped when the meaning of a logged row changes.
+RECORD_VERSION = 2
 
 DEFAULT_INSTRUCTIONS = """\
 Keep this summary short and current. Where these points conflict with the section guidance above, follow these points.
@@ -38,7 +43,7 @@ Keep this summary short and current. Where these points conflict with the sectio
 - For work that has a ticket or issue, give its reference and a few words, not its history.
 - Add a section headed "Untracked": one bullet for each piece of unfinished work, problem or decision that has no ticket and is written down nowhere else. Never drop such an item silently. Write "None" if there are none. Otherwise start the section with: "Written down only here. Record these where this project tracks work."
 - Keep the exact next step, and the paths, branches, commands and ids it needs.
-- Aim for under 10,000 characters. Go over that rather than lose a user limit, an open question or an untracked item."""
+- Aim for under 9,000 characters. Go over that rather than lose a user limit, an open question or an untracked item."""
 
 TAG_RE = re.compile(r"\bQ(\d{1,6})\b")
 BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.*\S)")
@@ -130,28 +135,85 @@ def _summary_text(line):
     return ""
 
 
-def previous_summary(path, new):
-    """The latest summary in the transcript that is not `new`, or ""."""
-    key = re.sub(r"\s+", "", re.sub(r"</?summary>", "", new))[:400]
+def _squash(text):
+    return re.sub(r"\s+", "", re.sub(r"</?summary>", "", text))
+
+
+def _previous(path, new):
+    """(latest summary that is not `new`, byte offset where it ends)."""
+    body = _squash(new)
+    # Back-to-back summaries often open with the same text, so match both ends.
+    head, tail = body[:400], body[-400:]
     size = os.path.getsize(path)
     if not size:
-        return ""
+        return "", 0
     with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
         floor = max(0, size - SEARCH_BYTES)
         end = size
         while True:
             at = m.rfind(SUMMARY_MARK, floor, end)
             if at < 0:
-                return ""
+                return "", 0
             start = m.rfind(b"\n", 0, at) + 1
             stop = m.find(b"\n", at)
-            text = _summary_text(m[start:stop if stop >= 0 else size])
-            # The hook may run before or after the new summary is saved.
-            if text and key not in re.sub(r"\s+", "", text):
-                return text
+            stop = stop if stop >= 0 else size
+            text = _summary_text(m[start:stop])
+            if text:
+                flat = _squash(text)
+                # The hook may run before or after the new summary is saved.
+                if head not in flat or tail not in flat:
+                    return text, stop
             end = start
             if end <= floor:
-                return ""
+                return "", 0
+
+
+def previous_summary(path, new):
+    """The latest summary in the transcript that is not `new`, or ""."""
+    return _previous(path, new)[0]
+
+
+def activity(path, offset):
+    """What was said or done after `offset`, one string per message block.
+
+    Replies, tool inputs and typed messages only: tool results repeat old
+    text, so they are not proof that anyone dealt with an item.
+    """
+    with open(path, "rb") as f:
+        f.seek(offset)
+        for line in f:
+            if b'"type":"assistant"' not in line and b'"type":"user"' not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if rec.get("type") not in ("assistant", "user") or rec.get("isCompactSummary"):
+                continue
+            content = (rec.get("message") or {}).get("content")
+            if isinstance(content, str):
+                yield content
+                continue
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text":
+                    yield block.get("text", "")
+                elif block.get("type") == "tool_use":
+                    yield json.dumps(block.get("input"), ensure_ascii=False)
+
+
+def untouched(missing_questions, missing_untracked, blocks):
+    """The missing items that no block brought up again."""
+    questions, items = list(missing_questions), list(missing_untracked)
+    for block in blocks:
+        if not questions and not items:
+            break
+        found = tags(block)
+        words = {w.lower() for w in WORD_RE.findall(block)}
+        questions = [q for q in questions if q not in found]
+        items = [i for i in items if not still_mentioned(i, words)]
+    return {"untouched_questions": questions, "untouched_untracked": items}
 
 
 def _append(path, record):
@@ -168,12 +230,15 @@ def _append(path, record):
 
 def check(data, state_dir=None):
     """Record one line about this compact. Returns the record, or None."""
+    if data.get("agent_id"):
+        return None
     new = data.get("compact_summary") or ""
     path = data.get("transcript_path") or ""
     if not new or not path or not os.path.isfile(path):
         return None
-    old = previous_summary(path, new)
+    old, old_end = _previous(path, new)
     record = {
+        "v": RECORD_VERSION,
         "ts": time.time(),
         "session_id": data.get("session_id", ""),
         "trigger": data.get("trigger", ""),
@@ -185,5 +250,7 @@ def check(data, state_dir=None):
     }
     record.update(compare(old, new) if old else
                   {"baseline": "none", "missing_questions": [], "missing_untracked": []})
+    record.update(untouched(record["missing_questions"], record["missing_untracked"],
+                            activity(path, old_end) if old else ()))
     _append(os.path.join(state_dir or STATE_DIR, LOG_NAME), record)
     return record
