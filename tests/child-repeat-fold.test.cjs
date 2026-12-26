@@ -10,6 +10,7 @@ function helper() {
   assert(start >= 0 && end > start, 'child repeat helper exists');
   const groups = [];
   const ctx = vm.createContext({
+    _ipSearchActive: false,
     _repeatGroupKey: c => c.title,
     _renderRow: (c, opts) => '[' + c.id + '@' + opts.currentChildDepth + ']',
     _renderRepeatGroup: (cards, opts) => {
