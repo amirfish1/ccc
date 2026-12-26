@@ -1,0 +1,1 @@
+- `ccc send` and `ccc ask` accept options between the target and the message (`ccc send ID --queue "msg"`), instead of failing with "unrecognized arguments".

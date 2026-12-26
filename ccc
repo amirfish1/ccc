@@ -4531,7 +4531,15 @@ def main(argv=None):
     p.add_argument("args", nargs=argparse.REMAINDER, help="args passed through to the plugin's own CLI")
     p.set_defaults(func=cmd_brain)
 
-    args = parser.parse_args(argv)
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        # argparse settles `text` (nargs="*") as soon as it has the target, so
+        # `ccc send ID --queue "msg"` leaves the message over. Take it back;
+        # anything that looks like an option is still an error.
+        if args.command not in ("send", "ask") or any(
+                a.startswith("-") and " " not in a for a in extra):
+            parser.error("unrecognized arguments: " + " ".join(extra))
+        args.text = args.text + extra
     return args.func(args)
 
 
