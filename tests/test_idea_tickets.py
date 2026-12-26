@@ -70,6 +70,9 @@ class IdeaTicketsTest(unittest.TestCase):
 
     def _fake_wt(self, args, cwd=None, timeout=30):
         self.calls.append(list(args))
+        if args[0] == "find":
+            title = it.load_state()["tickets"][args[1]]["title"]
+            return 0, json.dumps({"ref": args[1], "title": title})
         if args[0] in ("take", "add"):
             queue = args[args.index("-q") + 1]
             ref = f"{queue}-{self.next_ref}"
@@ -661,6 +664,42 @@ class IdeaTicketsTest(unittest.TestCase):
         self.assertIn(["edit", ref, "--title", "harbor-growth auto-update stall"], self.calls)
         it.sweep_rows(rows)
         self.assertEqual(len([c for c in self.calls if c[0] == "edit"]), 1)
+
+    def _titled_ticket(self, wt_title=None, edit_rc=0):
+        """File a ticket for s1, then answer ``find`` with ``wt_title``."""
+        self._ui_session("s1", "Can we fix the updater")
+        ref = it.attach_or_file("s1", classify_fn=lambda t: "idea")["ref"]
+        current = wt_title or it.load_state()["tickets"][ref]["title"]
+
+        def fake(args, cwd=None, timeout=30):
+            self.calls.append(list(args))
+            if args[0] == "find":
+                return 0, json.dumps({"ref": ref, "title": current}) + "\nwarning"
+            return edit_rc, "boom" if edit_rc else ""
+
+        it._wt = fake
+        rows = [{"session_id": "s1", "display_name": "Updater stall",
+                 "auto_titled": True, "first_message": "Can we fix the updater"}]
+        return ref, rows
+
+    def test_sweep_keeps_title_edited_in_watchtower(self):
+        ref, rows = self._titled_ticket(wt_title="My own title")
+        it.sweep_rows(rows)
+        it.sweep_rows(rows)
+        self.assertFalse([c for c in self.calls if c[0] == "edit"])
+        self.assertEqual(len([c for c in self.calls if c[0] == "find"]), 1)
+        ticket = it.load_state()["tickets"][ref]
+        self.assertEqual((ticket["title"], ticket["title_src"]), ("My own title", "wt"))
+
+    def test_sweep_logs_failed_retitle_and_backs_off(self):
+        logs = []
+        self.core._log_activity = lambda *a: logs.append(a)
+        ref, rows = self._titled_ticket(edit_rc=1)
+        it.sweep_rows(rows)
+        it.sweep_rows(rows)
+        self.assertEqual(len([c for c in self.calls if c[0] == "edit"]), 1)
+        self.assertIn(("idea", "IDEA_TICKET_ERR", f"retitle {ref} wt edit rc=1 boom"), logs)
+        self.assertNotIn("title_src", it.load_state()["tickets"][ref])
 
     def test_sweep_retitles_only_from_started_session(self):
         # CCC-263: a continuation/child row's title must not rename the topic.

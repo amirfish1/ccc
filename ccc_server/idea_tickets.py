@@ -756,10 +756,12 @@ def _sweep_titles(rows, data):
             continue
         ref = entry.get("ref")
         ticket = tickets.get(ref) if ref else None
-        if not ticket or ticket.get("closed") or ticket.get("title_src") in ("session", "owner"):
+        if not ticket or ticket.get("closed") or ticket.get("title_src") in ("session", "owner", "wt"):
             continue
         title = _row_title(row)
         if not title or title == ticket.get("title") or ("title", ref) in _inflight:
+            continue
+        if time.monotonic() < _retitle_retry_at.get(ref, 0):
             continue
         with _lock:
             _inflight.add(("title", ref))
@@ -769,20 +771,55 @@ def _sweep_titles(rows, data):
             break
 
 
-def _retitle(ref, title):
+RETITLE_RETRY_S = 600
+_retitle_retry_at = {}  # ref -> monotonic time before which a failure isn't retried
+
+
+def _wt_title(ref):
+    """(title WatchTower holds now, "") or (None, why it couldn't be read)."""
+    rc, out = _wt(["find", ref, "--json"])
+    if rc != 0:
+        return None, f"wt find rc={rc} {out.strip()[:200]}"
     try:
-        rc, _ = _wt(["edit", ref, "--title", title])
-        if rc == 0:
-            def _record(d):
-                t = d["tickets"].get(ref)
-                if t is not None:
-                    t["title"], t["title_src"] = title, "session"
-            _mutate(_record)
+        # _wt appends stderr after the JSON, so decode only the leading object.
+        item, _ = json.JSONDecoder().raw_decode(out, out.index("{"))
+        return str(item["title"]), ""
+    except (ValueError, KeyError, TypeError):
+        return None, "wt find returned no title"
+
+
+def _retitle(ref, title):
+    """Retitle a ticket, unless someone changed its title in WatchTower since
+    CCC filed it (CCC-1057): their title is kept and the sweep stops."""
+    def _record(new_title, src):
+        def _apply(d):
+            t = d["tickets"].get(ref)
+            if t is not None:
+                t["title"], t["title_src"] = new_title, src
+        _mutate(_apply)
+
+    try:
+        current, error = _wt_title(ref)
+        if current is not None:
+            if current == title:
+                _record(title, "session")
+                return
+            if current != (load_state()["tickets"].get(ref) or {}).get("title"):
+                _record(current, "wt")
+                return
+            rc, out = _wt(["edit", ref, "--title", title])
+            if rc == 0:
+                _record(title, "session")
+                return
+            error = f"wt edit rc={rc} {out.strip()[:200]}"
+        _retitle_retry_at[ref] = time.monotonic() + RETITLE_RETRY_S
+        _core._log_activity("idea", "IDEA_TICKET_ERR", f"retitle {ref} {error}")
     except Exception as exc:
         _core._log_activity("idea", "IDEA_TICKET_ERR", f"retitle {ref} {exc}")
     finally:
         with _lock:
             _inflight.discard(("title", ref))
+
 
 def on_turn_end(session_id, *, continued_from="", parent="", text="", retry_skip=False):
     """Stop-hook entry point. Returns at once; the work runs on a thread.
