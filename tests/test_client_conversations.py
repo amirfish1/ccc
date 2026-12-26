@@ -193,6 +193,17 @@ class AdapterTests(Base):
             data = cc._parse_eve_session(p)
         self.assertEqual([(s, b) for _ts, s, b in data["inbound"]], [("Pat", "Test")])
 
+    def test_eve_note_after_the_clients_words_is_dropped(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.jsonl"
+            text = ("[Guidance.\nMore guidance.]\nRobin: I run a shop\nand fix [old] bikes"
+                    "\n[Context, not visible in the chat: Robin opened a card. Do not mention this note.]")
+            rows = [{"type": "eve_session_meta", "session_id": "s", "name": "Helper · Example Bakery"},
+                    {"type": "user", "timestamp": "2026-01-05T10:00:00Z", "message": {"content": [{"type": "text", "text": text}]}}]
+            p.write_text("\n".join(json.dumps(r) for r in rows))
+            data = cc._parse_eve_session(p)
+        self.assertEqual([r[1:] for r in data["inbound"]], [["Robin", "I run a shop and fix [old] bikes"]])
+
     def test_eve_rows_split_by_gap_and_join_tickets(self):
         eve = sorted((r for r in self.rows() if r["system"] == "eve"), key=lambda r: r["start"])
         self.assertEqual(len(eve), 2)

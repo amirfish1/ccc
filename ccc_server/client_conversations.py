@@ -70,7 +70,7 @@ from pathlib import Path
 CONFIG_NAME = "client-conversations.json"
 CACHE_NAME = "client-conversations-cache.json"
 DEFAULT_GAP_MINUTES = 90
-CACHE_VERSION = 7  # bump whenever a parser's output shape changes
+CACHE_VERSION = 8  # bump whenever a parser's output shape changes
 STAGES = ("prospect", "trial", "unpaid", "paying", "churned", "other")
 EDIT_SOURCE = "ccc client-inbox"
 UNANSWERED_AFTER_S = 24 * 3600
@@ -84,6 +84,7 @@ _PAYLOAD = {"key": None, "value": None}
 COUNTERS = {"parse": 0, "wt_query": 0, "build": 0}
 
 _REF_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*-\d+)")
+_TRAILING_NOTE_RE = re.compile(r"\n\[Context, not visible in the chat:[^\n]*\]$")
 # Close summaries are prose; only their opening words are a reliable verdict.
 _FAIL_RE = re.compile(r"^\W*(abandon\w*|won'?t (?:do|fix)|wontfix|cancel+ed|could ?n[o']t|"
                       r"unable to|failed|not possible|not done|blocked)\b", re.I)
@@ -257,7 +258,8 @@ def _parse_eve_session(path):
             texts = [b.get("text", "") for b in blocks or [] if isinstance(b, dict) and b.get("type") == "text"]
             if kind == "user":
                 for t in texts:
-                    t = t.strip()
+                    # A note the agent adds after the client's words is not theirs either.
+                    t = _TRAILING_NOTE_RE.sub("", t.strip()).strip()
                     # A turn can open with a bracketed system note line and then carry
                     # the client's message; keep what follows the note.
                     if t.startswith("[") and "]\n" in t:
