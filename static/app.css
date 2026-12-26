@@ -11486,7 +11486,10 @@
     color: var(--text-2, var(--text));
     border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
   }
-  .compact-resume-card[data-collapsed="1"] .compact-resume-body { display: none; }
+  /* Collapsed, the card is just its toggle row: the intro is boilerplate. */
+  .compact-resume-card[data-collapsed="1"] .compact-resume-body,
+  .compact-resume-card[data-collapsed="1"] .compact-resume-intro { display: none; }
+  .compact-resume-card[data-collapsed="1"] .compact-resume-toggle { border-bottom: 0; }
   .compact-resume-body {
     padding: 12px 14px 14px;
     font-size: 13px; line-height: 1.55;
@@ -11663,6 +11666,28 @@
 
   .compact-run-summary { margin-top: 10px; }
   .compact-run-summary .compact-resume-card { margin: 0; }
+
+  /* A finished compaction is history, so it takes one line: title, numbers,
+     and the summary toggle. The explanation lives in the card's tooltip; an
+     opened summary drops to its own full-width row. */
+  .compact-run-card[data-stage="done"] {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
+    padding: 6px 12px;
+  }
+  .compact-run-card[data-stage="done"] .compact-run-title { flex: none; }
+  .compact-run-card[data-stage="done"] .compact-run-clock,
+  .compact-run-card[data-stage="done"] .compact-run-steps,
+  .compact-run-card[data-stage="done"] .compact-run-note { display: none; }
+  .compact-run-card[data-stage="done"] .compact-run-result { margin: 0; font-size: 13px; }
+  .compact-run-card[data-stage="done"] .compact-run-summary { margin: 0 0 0 auto; }
+  .compact-run-card[data-stage="done"] .compact-run-summary:has([data-collapsed="0"]) { flex: 1 0 100%; }
+  .compact-run-card[data-stage="done"] .compact-resume-card[data-collapsed="1"] {
+    border: 0; background: transparent;
+  }
+  .compact-run-card[data-stage="done"] .compact-resume-card[data-collapsed="1"] .compact-resume-toggle {
+    padding: 2px 6px; border-radius: 6px;
+  }
+  .compact-run-card[data-stage="done"] .compact-resume-card[data-collapsed="1"] .compact-resume-hint { display: none; }
 
   @media (prefers-reduced-motion: reduce) {
     .compact-run-card,

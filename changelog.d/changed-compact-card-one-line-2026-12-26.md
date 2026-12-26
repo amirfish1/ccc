@@ -1,0 +1,1 @@
+- A finished context compaction now takes one line in the conversation: the token numbers and a Summary toggle. The explanation moved to the hover tooltip.

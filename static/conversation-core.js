@@ -8302,6 +8302,11 @@
     el.dataset.stage = run.stage;
     el.classList.toggle('is-slow', !!run.slow);
     const engine = (0, sharedState.escapeHtml)(run.engineLabel || 'Claude');
+    // The done card hides its note to stay one line; keep it on hover.
+    el.title = run.stage === 'done'
+      ? (run.engineLabel || 'Claude') + ' replaced the earlier turns with a summary.'
+        + ' Everything below this point is the conversation it kept.'
+      : '';
     const elapsed = (0, sharedState._compactElapsedLabel)((run.endedAt || Date.now()) - run.startedAt);
     const before = run.before && run.before.tokens ? run.before.tokens : 0;
 

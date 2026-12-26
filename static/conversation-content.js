@@ -367,6 +367,11 @@
       const card = document.createElement('div');
       card.className = 'compact-run-card is-record';
       card.dataset.stage = 'done';
+      card.title = (trigger === 'auto'
+        ? 'The conversation neared its context limit, so the earlier turns were replaced with a summary.'
+        : 'The earlier turns were replaced with a summary.')
+        + ' Everything below this point is the conversation that was kept.'
+        + ' The full transcript on disk is untouched.';
       const bits = [];
       if (pre && post) {
         const freed = Math.max(0, pre - post);
@@ -388,13 +393,6 @@
         +     (trigger === 'auto' ? ' automatically' : '') + '</span>'
         + '</div>'
         + (bits.length ? '<div class="compact-run-result">' + bits.join('<span class="compact-run-sep">·</span>') + '</div>' : '')
-        + '<div class="compact-run-note">'
-        +   (trigger === 'auto'
-              ? 'The conversation neared its context limit, so the earlier turns were replaced with a summary.'
-              : 'The earlier turns were replaced with a summary.')
-        +   ' Everything below this point is the conversation that was kept.'
-        +   ' <span class="compact-run-quiet">The full transcript on disk is untouched.</span>'
-        + '</div>'
         + '<div class="compact-run-summary"></div>';
       if (summaryInner) card.querySelector('.compact-run-summary').appendChild(summaryInner);
       // Anchor at the EARLIEST folded row so the card sits where the
