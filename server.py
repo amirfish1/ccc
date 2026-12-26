@@ -22167,9 +22167,11 @@ def _archive_list_project_rows(rows, *, window="all", now=None, phases=None, _in
 
 
 def _archive_list_ticket_effects(projected, state=None):
-    """Run live ticket processing even when the archive projection replays."""
-    if _conv_reader.is_child():
-        return
+    """Run live ticket processing even when the archive projection replays.
+
+    The reader process must run this too: it answers nearly every sidebar
+    read, so skipping it there stops retitling, closed-ticket sync and
+    ticket filing for engines without a Stop hook."""
     # Engines without a Stop hook (Codex etc.) get their ticket step here,
     # gated to pending UI spawns and children of ticketed sessions.
     snapshot = {} if state is None else {"data": state}

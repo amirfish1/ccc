@@ -96,6 +96,19 @@ class IdeaTicketsTest(unittest.TestCase):
         row = it.idea_ticket_rows_map()["s1"]
         self.assertEqual((row["ref"], row["queue"], row["sessions"]), ("SMALL-BUGS-1", "SMALL-BUGS", 1))
 
+    def test_acp_session_is_titled_and_classified_from_its_opening_prompt(self):
+        # The Stop hook files Grok sessions with no text hint.
+        self.registry["g1"] = {"spawned_via": "ui", "cwd": "/tmp", "engine": "grok"}
+        self.core._ACP_HARNESSES = {"kimi": {}, "grok": {}}
+        self.core._acp_transcript_first_prompt = (
+            lambda harness, sid: "Show more customers" if (harness, sid) == ("grok", "g1") else None)
+        it.note_ui_spawn("g1", "ui")
+        seen = []
+        it.attach_or_file("g1", classify_fn=lambda text: seen.append(text) or "idea")
+        add = [c for c in self.calls if c[0] == "add"][0]
+        self.assertEqual(add[add.index("--title") + 1], "Show more customers")
+        self.assertEqual(seen, ["Show more customers"])
+
     def test_completion_review_stays_scoped_to_reviewed_session(self):
         self._ui_session("s1")
         it.attach_or_file("s1", classify_fn=lambda text: "idea")

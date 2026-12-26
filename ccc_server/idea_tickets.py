@@ -583,6 +583,15 @@ def _opening_text(sid, jsonl=None):
             pass
     if text:
         return text
+    # Grok and other ACP engines keep CCC's own transcript, which the Claude
+    # and Codex lookups above do not find.
+    try:
+        for harness in _core._ACP_HARNESSES:
+            text = _core._acp_transcript_first_prompt(harness, sid)
+            if text:
+                return text
+    except AttributeError:
+        pass
     # Antigravity's transcript is outside Claude's project JSONL tree and
     # wraps user input in USER_REQUEST/metadata tags.
     try:
