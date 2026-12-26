@@ -112,8 +112,12 @@ class GraderIsolationTests(unittest.TestCase):
                     "latency_ms": 1, "requests": 1, "median_request_ms": 1, "tool_calls": 1,
                     "input_tokens": 1, "output_tokens": 1}
 
+        # Swap the suite's own `time` name, not time.monotonic itself: that is
+        # shared by the whole process, so a thread left by another test would
+        # consume scripted ticks.
+        clock = mock.Mock(monotonic=mock.Mock(side_effect=range(0, 10_000, 100)))
         with mock.patch.object(suite, "run_task", fake_run_task), \
-                mock.patch.object(suite.time, "monotonic", side_effect=range(0, 10_000, 100)):
+                mock.patch.object(suite, "time", clock):
             suite.run_model({"name": "fake", "chat": None, "wire": "openai"}, "m",
                             log=lambda line: None)
         self.assertEqual(len(deadlines), 15)
