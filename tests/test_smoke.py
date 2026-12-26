@@ -910,6 +910,16 @@ class TestServerImports(unittest.TestCase):
         for mod in ("server", "morning", "morning_store"):
             sys.modules.pop(mod, None)
         server = importlib.import_module("server")
+        from ccc_server import recall_usage
+
+        test_thread = threading.get_ident()
+        real_loads = json.loads
+        parsed = []
+
+        def counted_loads(*args, **kwargs):
+            if threading.get_ident() == test_thread:
+                parsed.append(args)
+            return real_loads(*args, **kwargs)
 
         with tempfile.TemporaryDirectory() as tmp:
             snapshots_file = pathlib.Path(tmp) / "usage-snapshots.jsonl"
@@ -920,17 +930,21 @@ class TestServerImports(unittest.TestCase):
             old_snapshot_file = server._USAGE_SNAPSHOTS_FILE
             try:
                 server._USAGE_SNAPSHOTS_FILE = snapshots_file
-                with mock.patch("ccc_server.recall_usage.json.loads", wraps=json.loads) as loads:
+                # json.loads is patched process-wide, so count this thread only.
+                # The lock is the reader's contract and keeps threads left by
+                # earlier tests from replacing the cached snapshot (OPS-2370).
+                with recall_usage._usage_snapshots_lock, \
+                        mock.patch.object(recall_usage.json, "loads", counted_loads):
                     self.assertEqual(len(server._read_native_usage_snapshots_unlocked()), 1)
                     self.assertEqual(len(server._read_native_usage_snapshots_unlocked()), 1)
-                    self.assertEqual(loads.call_count, 1)
+                    self.assertEqual(len(parsed), 1)
 
                     snapshots_file.write_text(
                         json.dumps({"ts": "2026-07-02T16:05:00Z", "source": "native"}) + "\n",
                         encoding="utf-8",
                     )
                     self.assertEqual(len(server._read_native_usage_snapshots_unlocked()), 1)
-                    self.assertEqual(loads.call_count, 2)
+                    self.assertEqual(len(parsed), 2)
             finally:
                 server._USAGE_SNAPSHOTS_FILE = old_snapshot_file
 

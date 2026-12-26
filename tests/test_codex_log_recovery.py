@@ -1,6 +1,7 @@
 import json
 import io
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -79,9 +80,19 @@ class CodexLogRecoveryTests(unittest.TestCase):
     def test_native_readiness_does_not_rescan_unchanged_history(self):
         from ccc_server import codex_log_recovery
         server.parse_conversation("thread-1")
-        with mock.patch.object(codex_log_recovery.json, "loads", wraps=json.loads) as decode:
+        # json.loads is patched process-wide, so count this thread only (OPS-2370).
+        test_thread = threading.get_ident()
+        real_loads = json.loads
+        decoded = []
+
+        def counted_loads(*args, **kwargs):
+            if threading.get_ident() == test_thread:
+                decoded.append(args)
+            return real_loads(*args, **kwargs)
+
+        with mock.patch.object(codex_log_recovery.json, "loads", counted_loads):
             codex_log_recovery._codex_native_recovery_metadata(self.native)
-        decode.assert_not_called()
+        self.assertEqual(decoded, [])
 
     def test_http_cache_fingerprint_changes_when_capture_grows(self):
         server.parse_conversation("thread-1")
