@@ -25723,7 +25723,25 @@
     // gets hidden.
     const _renderChildRowsWithRepeatGroups = (items, opts = {}) => {
       const rowOpts = (depth) => Object.assign({}, opts, { currentChildDepth: depth, subagentCompact: false });
-      const list = (items || []).filter(item => item && item.card);
+      const all = (items || []).filter(item => item && item.card);
+      // CCC-1055: a big family is mostly finished lanes. Fold the older ones
+      // behind one line. Searching shows every match.
+      const foldId = _ipSearchActive ? '' : String(opts.laneFoldId || '');
+      const fold = foldId ? _finishedLaneFold(all, c => {
+        const sid = String(c.session_id || c.id);
+        return sid === currentConversation || c.id === currentConversation
+          || _otherPaneIds.has(sid) || c.pinned || todayStarActive(c)
+          || c.pending_spawn || _subagentRowNeedsAttention(c)
+          || sidebarSessionWorking(c, _applyLiveOverlayToRow(c));
+      }) : { hidden: [], shown: all };
+      const showAll = fold.hidden.length > 0 && _laneFoldOpen.has(foldId);
+      const list = showAll ? all : fold.shown;
+      const foldHtml = fold.hidden.length
+        ? '<button type="button" class="conv-lane-fold" data-role="lane-fold" data-lane-fold-id="' + escapeAttr(foldId) + '"'
+          + ' aria-expanded="' + showAll + '"'
+          + (showAll ? '' : ' data-folded-lane-ids="' + escapeAttr(JSON.stringify(fold.hidden.map(it => String(it.card.id)))) + '"')
+          + '>' + (showAll ? '&#9662; Show fewer' : '&#9656; ' + fold.hidden.length + ' more finished') + '</button>'
+        : '';
       const stack = [];
       const groups = new Map();
       const keys = list.map((item, i) => {
@@ -25746,7 +25764,7 @@
           + _renderRepeatGroup(group.items.map(it => it.card),
             Object.assign(rowOpts(item.depth), { repeatGroupNoActions: true }), 'child\n' + group.repeatKey)
           + '</div>';
-      }).join('');
+      }).join('') + foldHtml;
     };
     const _subagentRowId = (c) => String((c && (c.session_id || c.id)) || '').trim();
     const _subagentRowParentId = (c) => f2EffectiveParentSessionId(
@@ -25858,7 +25876,7 @@
       const renderDescendants = expanded;
       const deferredIds = expanded ? '' : escapeAttr(JSON.stringify(
         descendants.map(entry => String(_ultraFreshCurrent(entry.item.card).id))));
-      const descendantsHtml = renderDescendants ? _renderChildRowsWithRepeatGroups(descendants.map(entry => entry.item), opts) : '';
+      const descendantsHtml = renderDescendants ? _renderChildRowsWithRepeatGroups(descendants.map(entry => entry.item), { ...opts, laneFoldId: parentId }) : '';
       return '<div class="conv-subagent-cluster' + (expanded ? ' is-expanded' : '')
         + (cluster.familyNest ? ' is-family-nest' : '') + '"'
         + ' data-subagent-parent-sid="' + escapeAttr(parentId) + '">'
@@ -30510,6 +30528,14 @@
         }
       });
     }
+    $convList.querySelectorAll('[data-role="lane-fold"]').forEach(btn => {
+      btn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-lane-fold-id');
+        if (!_laneFoldOpen.delete(id)) _laneFoldOpen.add(id);
+        renderSidebar(filterConversations($convSearch.value), { force: true });
+      });
+    });
     if (!$convList._subagentChipWired) {
       $convList._subagentChipWired = true;
       $convList.addEventListener('click', (ev) => {
@@ -42284,6 +42310,26 @@
 
   // Shared conversation-chrome.js: sidebarFamilyToggleHtml.
 
+  // CCC-1055: lane-fold toggles the user opened; a reload folds them again.
+  const _laneFoldOpen = new Set();
+  // Split a depth-first lane list into the rows worth showing (kept by `keep`,
+  // the newest few others, and their ancestors) and the rest. Folding fewer
+  // than three rows would save nothing, so then everything shows.
+  function _finishedLaneFold(items, keep, newest = 5) {
+    const stamp = item => item.card.modified || item.card.last_interacted || 0;
+    const kept = new Set(items.filter(item => keep(item.card)));
+    items.filter(item => !kept.has(item)).sort((a, b) => stamp(b) - stamp(a))
+      .slice(0, newest).forEach(item => kept.add(item));
+    let below = 0;  // depth of the last kept row; its ancestors come earlier
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (!kept.has(items[i]) && !(items[i].depth < below)) continue;
+      kept.add(items[i]);
+      below = items[i].depth;
+    }
+    const hidden = items.filter(item => !kept.has(item));
+    return hidden.length < 3 ? { shown: items, hidden: [] }
+      : { shown: items.filter(item => kept.has(item)), hidden };
+  }
   // Shared conversation-chrome.js: orchSyncFamilyDisclosure.
   // CCC-228: a lane nested under its parent (is-family-nest) may also render
   // as its own row elsewhere in the list. Keep that row where it is and drop
@@ -42301,6 +42347,9 @@
     };
     list.querySelectorAll('.conv-subagent-cluster:not(.is-family-nest) > .conv-subagent-cluster-body[data-lanes-deferred]').forEach(body => {
       deferredIds(body).forEach(id => outside.add(id));
+    });
+    list.querySelectorAll('.conv-subagent-cluster:not(.is-family-nest) [data-folded-lane-ids]').forEach(fold => {
+      deferredIds(fold, 'data-folded-lane-ids').forEach(id => outside.add(id));
     });
     list.querySelectorAll('.session-lifecycle-content[data-deferred-row-ids]').forEach(body => {
       deferredIds(body, 'data-deferred-row-ids').forEach(id => outside.add(id));

@@ -35941,6 +35941,20 @@ body.ccc-spawn-cwd-collapsed .conv-input-context.visible.is-new-session { grid-t
   }
 }
 
+.conv-lane-fold {
+  display: block;
+  width: 100%;
+  padding: 3px 8px 5px calc(var(--conv-content-left) + 26px);
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.conv-lane-fold:hover { color: var(--text); }
+
 /* Session workspace: categories remain navigation; lifecycle guides attention. */
 .session-lifecycle-section { margin: 0 0 12px; }
 .session-lifecycle-heading {
