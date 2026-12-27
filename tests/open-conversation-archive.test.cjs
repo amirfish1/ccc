@@ -18,7 +18,7 @@ test('a confirming local render cannot consume archive protection before a delay
   const fn = app.indexOf('  function applyOptimisticOverrides(', begin);
   const end = app.indexOf('\n  }\n', fn) + 4;
   let now = 1000;
-  const context = { Date: { now: () => now } };
+  const context = { Date: { now: () => now }, _sendingSessions: new Map() };
   vm.createContext(context);
   vm.runInContext(app.slice(begin, end), context);
   const intent = { archived: true, explicitly_archived: true };

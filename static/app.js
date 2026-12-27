@@ -1756,6 +1756,7 @@
       get _simpleHomeRefresh() { return _simpleHomeRefresh; },
       get rowRepoPath() { return rowRepoPath; },
       get _optimisticOverrides() { return _optimisticOverrides; },
+      get _sendingSessions() { return _sendingSessions; },
       get splitState() { return splitState; },
       get _convReplayTagWithTs() { return _convReplayTagWithTs; },
       get _convReplayCollectItems() { return _convReplayCollectItems; },
@@ -29184,6 +29185,7 @@
             session_ids: sessionIds, archived: true,
           });
           if (!data.ok) throw new Error(data.error || 'archive failed');
+          sessionIds.forEach(sid => setOptimisticOverride(sid, { archived: true, explicitly_archived: true }));
           await refreshArchiveData({ force: true });
           renderSidebar(filterConversations($convSearch.value));
           showOpToast('Archived ' + sessionIds.length + ' sessions');

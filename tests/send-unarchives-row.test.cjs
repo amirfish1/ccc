@@ -15,7 +15,7 @@ test('a sent message unarchives the row before the next list read', async () => 
   assert.ok(app.includes(marker));
   const exposed = app.replace(marker, `
     window.sendArchiveTest = {
-      markSessionSending, clearSessionSending, ticketSessionSection, applyOptimisticOverrides, renderConversationList,
+      markSessionSending, clearSessionSending, ticketSessionSection, applyOptimisticOverrides, renderConversationList, setOptimisticOverride,
       setRows: rows => { conversationsData = rows; },
     };
   ` + marker);
@@ -58,11 +58,19 @@ test('a sent message unarchives the row before the next list read', async () => 
       const stale = archivedRow();
       h.applyOptimisticOverrides([stale]);
       h.clearSessionSending(sid);
-      return { before, after, stale: { archived: stale.archived, explicit: stale.explicitly_archived } };
+      // CCC-1061: archiving a row that is still "sending" moves it at once.
+      h.markSessionSending(sid);
+      row.archived = row.explicitly_archived = true;
+      h.setOptimisticOverride(sid, { archived: true, explicitly_archived: true });
+      const archivedWhileSending = h.ticketSessionSection(row);
+      h.clearSessionSending(sid);
+      return { before, after, archivedWhileSending,
+        stale: { archived: stale.archived, explicit: stale.explicitly_archived } };
     });
     assert.equal(result.before, 'archived');
     assert.deepEqual(result.after, { section: 'active', archived: false, explicit: false });
     assert.deepEqual(result.stale, { archived: false, explicit: false });
+    assert.equal(result.archivedWhileSending, 'archived');
   } finally {
     await browser.close();
   }

@@ -3694,6 +3694,13 @@ document.addEventListener('keydown', (ev) => {
 
   function setOptimisticOverride(sid, patch) {
     if (!sid) return;
+    // Putting a session away is later than any message still "sending" to it,
+    // which would otherwise keep the row under Active (CCC-1061).
+    if (patch.archived === true || patch.trashed === true) {
+      const sending = sharedState._sendingSessions.get(sid);
+      if (sending) clearTimeout(sending.timer);
+      sharedState._sendingSessions.delete(sid);
+    }
     const existing = sharedState._optimisticOverrides.get(sid) || {};
     sharedState._optimisticOverrides.set(sid, Object.assign({}, existing, patch, { ts: Date.now() }));
   }
