@@ -1,0 +1,1 @@
+- "Continue in a new session" now works in a conversation popout opened from a plain link. The popout looks up the session's folder and title first, instead of failing with "repo_path is required for this endpoint".

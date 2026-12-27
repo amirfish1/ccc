@@ -67,6 +67,24 @@
     const paneKey = (0, sharedState.f2PaneKey)(paneId);
     const ctx = Object.assign({}, st.ctx || {}, { text: st.promptEdited ? st.promptDraft : (0, sharedState.f2ComposerText)(paneId) });
     const launch = st.launch;
+    let gate = st.gate;
+    // A popout opened from a bare ?conv= link renders from a synthetic row
+    // with no folder, title or engine. Read the session's own row first, so
+    // the spawn carries an explicit repo_path instead of being rejected
+    // without one, and the prompt names the engine it really came from.
+    if (sharedState.READER_ONLY_POPOUT && !(0, sharedState.f2ResolveSpawnCwd)(ctx)) {
+      const openConv = sharedState.currentConversation;
+      const ownRow = await (0, sharedState.refreshReaderPopoutRow)();
+      if (sharedState.currentConversation !== openConv) {
+        if (btn) btn.disabled = false;
+        return;
+      }
+      if (ownRow) {
+        ctx.row = ownRow;
+        ctx.session = Object.assign({}, ctx.session, { source: ownRow.source || ownRow.engine });
+        gate = (0, sharedState.f2ManualGate)(ctx);
+      }
+    }
     // The parent row already has the human-facing title. Keep it on the
     // continuation instead of exposing an opaque session-id fragment. No
     // "Continue " prefix: the row's ⤴ badge (keyed off the Origin-marker
@@ -86,7 +104,7 @@
         model: launch.model,
         effort: launch.effort,
         antigravityAccountId: launch.account,
-        prompt: f2RetrievalPrompt(ctx, st.gate),
+        prompt: f2RetrievalPrompt(ctx, gate),
         name: subject,
         cwd,
         repoPath: cwd,
