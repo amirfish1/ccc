@@ -15,6 +15,7 @@ import ctypes
 import gc
 import os
 import sys
+import tempfile
 import time
 import types
 
@@ -75,6 +76,42 @@ def _rss_bytes():
         return None
 
 
+def _pymalloc():
+    """Bytes CPython's small-object allocator holds, used and free.
+
+    The stats only print to the C stderr, so fd 2 points at a temp file for
+    the few milliseconds of the call.
+    """
+    stats = getattr(sys, "_debugmallocstats", None)
+    if stats is None:
+        return None
+    try:
+        with tempfile.TemporaryFile() as tmp:
+            saved = os.dup(2)
+            try:
+                os.dup2(tmp.fileno(), 2)
+                stats()
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+            tmp.seek(0)
+            text = tmp.read().decode("ascii", "replace")
+    except OSError:
+        return None
+    wanted = {"arenas *": "arena_bytes", "bytes in allocated blocks": "used_bytes",
+              "bytes in available blocks": "free_block_bytes", "unused pools *": "free_pool_bytes"}
+    found = {}
+    for line in text.splitlines():
+        label, sep, value = line.rpartition("=")
+        for marker, key in wanted.items():
+            if sep and marker in label:
+                try:
+                    found[key] = int(value.strip().replace(",", ""))
+                except ValueError:
+                    pass
+    return found or None
+
+
 def census(modules, *, top=40, budget_s=60.0, collect=False):
     """Rank module globals by the bytes first reached from each.
 
@@ -90,6 +127,7 @@ def census(modules, *, top=40, budget_s=60.0, collect=False):
         "gc_frozen": gc.get_freeze_count(),
         "gc_counts": gc.get_count(),
         "malloc": _mallinfo(),
+        "pymalloc": _pymalloc(),
     }
     seen = {id(out)}
     types_bytes = collections.Counter()

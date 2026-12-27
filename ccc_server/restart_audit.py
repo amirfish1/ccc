@@ -26,6 +26,11 @@ except ImportError:  # Windows has no resource or /proc.
 
 _active = None
 _MEMORY_SAMPLE_EVERY_S = 300
+# Growth past the first settled sample (2h) names its holder only if a census
+# exists from before and after it (CCC-1059). At most one per step per boot.
+_CENSUS_BASELINE_S = 7200
+_CENSUS_GROWTH_STEPS = (1024 ** 3, 2 * 1024 ** 3)
+_CENSUS_KEEP = 12
 
 
 def _read_number(target):
@@ -134,6 +139,8 @@ class Audit:
         self.ended = False
         self.last_request = None
         self.last_peak = 0
+        self.census_baseline = None
+        self.census_steps = set()
 
     def sample(self):
         return {'generation': self.generation, 'invocation_id': self.invocation,
@@ -172,6 +179,33 @@ class Audit:
             self.done.set()
             self.record('STOP', caller, reason)
 
+    def census_due(self, uptime_s, rss_bytes):
+        """Label of the census this sample calls for, or None."""
+        if rss_bytes is None or uptime_s < _CENSUS_BASELINE_S:
+            return None
+        if self.census_baseline is None:
+            self.census_baseline = rss_bytes
+            return 'baseline'
+        due = None
+        for step in _CENSUS_GROWTH_STEPS:
+            if rss_bytes - self.census_baseline >= step and step not in self.census_steps:
+                self.census_steps.add(step)
+                due = f'grown-{step >> 30}g'
+        return due
+
+    def save_census(self, label, uptime_s):
+        from ccc_server import memory_census
+        result = memory_census.census(
+            memory_census.repo_modules(Path(__file__).resolve().parent.parent))
+        result.update(label=label, generation=self.generation, uptime_s=uptime_s,
+                      sampled_at=time.time())
+        folder = Path(self.state_dir) / 'logs' / 'memory-census'
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
+        (folder / f'{stamp}-{label}.json').write_text(json.dumps(result))
+        for old in sorted(folder.glob('*.json'))[:-_CENSUS_KEEP]:
+            old.unlink(missing_ok=True)
+
     def monitor(self):
         next_memory_sample = 0
         while not self.done.wait(30):
@@ -196,6 +230,12 @@ class Audit:
                         'cgroup_breakdown_bytes': memory.get('cgroup_breakdown_bytes'),
                     })
                     next_memory_sample = payload['uptime_s'] + _MEMORY_SAMPLE_EVERY_S
+                    label = self.census_due(payload['uptime_s'], memory.get('rss_bytes'))
+                    if label and os.environ.get('CCC_MEMORY_CENSUS', '1') != '0':
+                        try:
+                            self.save_census(label, payload['uptime_s'])
+                        except Exception:  # A diagnostic must not end sampling.
+                            pass
             except (OSError, ValueError):
                 pass
 

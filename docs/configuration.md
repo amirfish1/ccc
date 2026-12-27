@@ -90,6 +90,11 @@ It also reports allocator totals and how many objects the GC has frozen. Adding
 `?collect=1` runs one full collection to measure stranded cyclic garbage; the
 server stops answering while it runs.
 
+The dashboard also saves a census on its own to `logs/memory-census/` in the
+state directory: one two hours after start, then one each time RSS has grown by
+1 GiB and 2 GiB since. Each takes tens of seconds, during which requests slow
+down. `CCC_MEMORY_CENSUS=0` turns this off.
+
 ## Python stack diagnostics
 
 To see what every Python thread in the running server is doing, without
