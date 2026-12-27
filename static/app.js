@@ -55107,10 +55107,18 @@
   function aoIsException(q) { return Object.values(q.pins || {}).some(Boolean); }
   async function aoRemoveException(button) {
     const queue = button.dataset.aoExceptionRemove;
+    const locked = 'aoLocked' in button.dataset;
+    // A locked route takes a second click, so one stray tap cannot drop it.
+    if (locked && !button.classList.contains('is-armed')) {
+      button.classList.add('is-armed');
+      button.textContent = 'Remove?';
+      setTimeout(() => { button.classList.remove('is-armed'); button.textContent = '×'; }, 4000);
+      return;
+    }
     button.disabled = true;
     _aoNewExceptions.delete(queue);
     try {
-      await aoApplyQueuePolicy(queue, {engine: null, model: null, effort: null});
+      await aoApplyQueuePolicy(queue, {engine: null, model: null, effort: null, ...(locked && {worker_routing_locked: null})});
       showOpToast(queue + ' now uses the setup above.', 'ok');
     } catch (err) {
       showOpToast('Could not change ' + queue + ': ' + ((err && err.message) || 'network'), 'err');
@@ -55139,7 +55147,9 @@
       + field('Favorites', aoQueueChipsHtml(q))
       + field('Engine', '<span class="ao-q-route">' + select + '</span>')
       + field('Model', aoQueueFieldSelect(q, 'model')) + field('Effort', aoQueueFieldSelect(q, 'effort'))
-      + (q.worker_routing_locked ? '<span></span>' : '<button type="button" class="ao-q-remove" data-ao-exception-remove="' + escapeHtml(q.queue) + '" title="Use the setup above" aria-label="Remove exception for ' + escapeHtml(q.queue) + '">×</button>')
+      + '<button type="button" class="ao-q-remove" data-ao-exception-remove="' + escapeHtml(q.queue) + '"'
+      + (q.worker_routing_locked ? ' data-ao-locked title="Locked route. Click twice to unlock it and use the setup above."' : ' title="Use the setup above"')
+      + ' aria-label="Remove exception for ' + escapeHtml(q.queue) + '">×</button>'
       + '</div>';
   }
   function renderAgentsOverview() {

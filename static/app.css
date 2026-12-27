@@ -36544,6 +36544,7 @@ body.has-settings-modal-open #cccNotifyStack { z-index: 9998; }
 .ao-exception-add[hidden], .ao-q-list[hidden] { display: none; }
 .ao-q-remove { font: inherit; font-size: 15px; line-height: 1; padding: 3px 6px; border: 0; background: none; color: var(--text-muted); cursor: pointer; border-radius: 6px; }
 .ao-q-remove:hover { color: var(--text); background: var(--surface-2); }
+.ao-q-remove.is-armed { font-size: 12px; color: var(--red); }
 /* Queues already has its own worker setup, and Agents owns new sessions. */
 .settings-modal:not(.is-first-run) #settingsSection-routing[data-destination="queues"] .eng-defaults-card:first-child,
 .settings-modal:not(.is-first-run) #settingsSection-routing[data-destination="queues"] :is(#spawnDefaultsWorkerInheritanceRow, #spawnDefaultsWorkerOverrides .eng-tuple, #spawnDefaultsWorkerAntigravityAccountField) { display: none !important; }
@@ -36914,7 +36915,7 @@ body.conv-compact .conversations-view .cc-run-open .cc-run-thumbs { display: non
 .agents-overview .ao-def-fine { margin: -2px 0 8px; }
 .agents-overview .ao-def-fine [data-ao-apply-all] { margin-left: auto; }
 /* Queues: name, engine, model, effort on one row. */
-.agents-overview .ao-q { grid-template-columns: minmax(90px, 1fr) auto minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr) 24px; }
+.agents-overview .ao-q { grid-template-columns: minmax(90px, 1fr) auto minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr) minmax(24px, max-content); }
 .ao-q-chips { display: flex; align-items: center; gap: 4px; }
 .ao-q-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 0; padding: 2px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 11px; cursor: pointer; opacity: .55; }
 .ao-q-chip.is-twin { padding-right: 6px; }

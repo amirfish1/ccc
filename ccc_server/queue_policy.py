@@ -8,6 +8,7 @@ import tempfile
 from .settings_insights import revision, routing_locked
 
 FIELDS = ('engine', 'model', 'effort', 'fallback_to_default_worker', 'headroom_dispatch')
+LOCK = 'worker_routing_locked'
 LOCKED_FIELDS = ('engine', 'model', 'planner_engine', 'planner_model',
                  'fallback_to_default_worker', 'headroom_dispatch')
 
@@ -56,10 +57,19 @@ def entry(config, name):
 
 def prepare(config, name, changes):
     key = entry(config, name)
-    if not isinstance(changes, dict) or not changes or set(changes) - set(FIELDS):
+    if not isinstance(changes, dict) or not changes or set(changes) - {*FIELDS, LOCK}:
         raise ValueError('Choose supported queue-policy changes')
+    # The lock only comes off with the whole exception: it guards pins against
+    # resets, so removing every pin on purpose leaves it nothing to guard.
+    release = LOCK in changes
+    if release and not (changes[LOCK] is None and all(
+            field in changes and changes[field] is None for field in ('engine', 'model', 'effort'))):
+        raise ValueError('A routing lock is only removed together with the queue exception')
     result = copy.deepcopy(config)
     for field, value in changes.items():
+        if field == LOCK:
+            result[key].pop(field, None)
+            continue
         if field in ('fallback_to_default_worker', 'headroom_dispatch'):
             if value is not None and type(value) is not bool:
                 raise ValueError(field + ' must be true, false or null (follow default)')
@@ -69,10 +79,11 @@ def prepare(config, name, changes):
             result[key].pop(field, None)
         else:
             result[key][field] = value
-    validate_routing_edit(config[key], result[key])
+    if not release:
+        validate_routing_edit(config[key], result[key])
     diff = [{'key': field, 'before': config[key].get(field), 'before_set': field in config[key],
              'after': result[key].get(field), 'after_set': field in result[key]}
-            for field in FIELDS if (field in config[key], config[key].get(field)) != (field in result[key], result[key].get(field))]
+            for field in (*FIELDS, LOCK) if (field in config[key], config[key].get(field)) != (field in result[key], result[key].get(field))]
     return key, result, diff
 
 

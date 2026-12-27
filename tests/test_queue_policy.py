@@ -111,6 +111,23 @@ def test_locked_routing_rejects_dashboard_changes_without_writing(api, changes):
     assert json.loads(queues.read_text())['DEMO'] == dict(original['DEMO'], effort='medium')
 
 
+def test_lock_comes_off_only_with_the_whole_exception(api):
+    request, queues, _, original = api
+    original['DEMO']['worker_routing_locked'] = True
+    queues.write_text(json.dumps(original))
+    rev = request()[1]['policy_revision']
+    for changes in (dict(worker_routing_locked=None), dict(worker_routing_locked=None, engine=None, model=None),
+                    dict(worker_routing_locked=False, engine=None, model=None, effort=None)):
+        code, result = request({'queue': 'DEMO', 'policy_action': 'preview',
+                                'expected_revision': rev, 'changes': changes})
+        assert code == 400 and 'only removed together' in result['error']
+    payload, view = preview(request, dict(engine=None, model=None, effort=None, worker_routing_locked=None))
+    assert apply(request, payload, view)[0] == 200
+    expected = copy.deepcopy(original)
+    for key in ('engine', 'model', 'effort', 'worker_routing_locked'): expected['DEMO'].pop(key)
+    assert json.loads(queues.read_text()) == expected
+
+
 def test_explicit_off_and_follow_default_have_different_durable_semantics(api):
     request, queues, _, _ = api
     payload, view = preview(request, {'fallback_to_default_worker': None})
