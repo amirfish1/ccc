@@ -1,0 +1,1 @@
+On native Windows, CCC starts without workarounds, the PowerShell installer no longer stops at its own WatchTower check, and Antigravity sessions can start. The Antigravity IDE's editor command is no longer mistaken for the `agy` CLI, and an Antigravity login kept in the system keyring shows as unchecked instead of not detected.
