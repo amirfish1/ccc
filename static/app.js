@@ -6311,6 +6311,80 @@
   const STAR_NUDGE_DAYS_LS = 'ccc-star-nudge-days';
   const STAR_NUDGE_LAST_DAY_LS = 'ccc-star-nudge-last-day';
   const STAR_NUDGE_MIN_DAYS = 2;
+  function showFeedbackOnce() {
+    const form = document.getElementById('cccFeedback');
+    if (!form || window.top !== window || document.hidden ||
+        !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return false;
+    const done = 'ccc-feedback-done';
+    const first = 'ccc-feedback-first-open';
+    try {
+      if (localStorage.getItem(done)) return false;
+      const now = Date.now();
+      const start = Number(localStorage.getItem(first)) || now;
+      localStorage.setItem(first, String(start));
+      // Older installs recorded distinct UTC dates, without exact times.
+      // Use the latest possible time on the earliest known date.
+      const days = Number(localStorage.getItem(STAR_NUDGE_DAYS_LS));
+      const last = Date.parse(localStorage.getItem(STAR_NUDGE_LAST_DAY_LS));
+      const day = 86400000;
+      const prior = days > 0 && Number.isFinite(last) ? last + (2 - days) * day : now;
+      if (now - Math.min(start, prior) <= day) return false;
+      localStorage.setItem(done, '1');
+    } catch (_) { return false; }
+
+    const input = form.querySelector('textarea');
+    const submit = form.querySelector('[type=submit]');
+    const dismiss = form.querySelector('[type=button]');
+    const status = form.querySelector('[role=status]');
+    dismiss.onclick = () => { form.hidden = true; input.value = ''; };
+    input.oninput = () => { submit.disabled = !input.value.trim(); };
+    form.addEventListener('keydown', e => {
+      e.stopPropagation();
+      if (e.key === 'Escape' && !dismiss.disabled) dismiss.click();
+    });
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const message = input.value.trim();
+      if (!message || submit.disabled) return;
+      input.readOnly = submit.disabled = dismiss.disabled = true;
+      status.textContent = 'Posting to GitHub…';
+      const link = document.createElement('a');
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      try {
+        const response = await fetch('/api/feedback', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({message}),
+        });
+        const result = await response.json();
+        if (result.manual) {
+          status.textContent = 'GitHub CLI isn’t installed. Review and submit your feedback on GitHub. ';
+          link.href = 'https://github.com/amirfish1/ccc/issues/new?' +
+            new URLSearchParams({title: 'Feedback: ' + message.split(/\s+/).join(' ').slice(0, 90), body: message});
+          link.textContent = 'Open draft';
+        } else {
+          if (!response.ok || !result.ok) throw new Error();
+          status.textContent = 'Thanks for helping improve CCC! ';
+          link.href = result.url;
+          link.textContent = 'View issue';
+          document.getElementById('cccFeedbackFields').hidden = true;
+        }
+        submit.hidden = true;
+      } catch (_) {
+        status.textContent = 'Couldn’t confirm submission. Check for an existing issue before posting manually. ';
+        link.href = 'https://github.com/amirfish1/ccc/issues';
+        link.textContent = 'Open GitHub issues';
+        input.readOnly = false;
+        submit.disabled = false;
+      }
+      status.append(link);
+      dismiss.disabled = false;
+      dismiss.textContent = 'Close';
+    };
+    form.hidden = false;
+    return true;
+  }
+
   function maybeShowStarNudge() {
     const $bar = document.getElementById('starNudgeBar');
     if (!$bar) return;
@@ -6350,7 +6424,9 @@
     if ($never) $never.addEventListener('click', () => hideStarNudge(true));
   })();
 
-  loadTelemetryStatus().then(maybeShowStarNudge);
+  loadTelemetryStatus().then(() => {
+    if (!showFeedbackOnce()) maybeShowStarNudge();
+  });
 
   // ── Repo selection state ──
   // The repo dropdown is a local archive filter, not a server-side switch.

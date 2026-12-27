@@ -28053,6 +28053,29 @@ def _bug_log(msg):
     print(f"[bug-report] {msg}", file=sys.stderr, flush=True)
 
 
+def _create_feedback_issue(payload):
+    """Publish only the submitted text. Never attach bug-report diagnostics."""
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if not isinstance(message, str) or not message.strip() or len(message) > 1000 or "\0" in message:
+        return {"ok": False, "error": "invalid feedback"}
+    body = message.strip()
+    title = "Feedback: " + " ".join(body.split())[:90]
+    try:
+        result = subprocess.run(
+            ["gh", "issue", "create", "-R", _BUG_REPORT_REPO, "--title", title,
+             "--body-file", "-"], input=body, text=True, capture_output=True,
+            env={**os.environ, "GH_PROMPT_DISABLED": "1"}, timeout=20)
+    except FileNotFoundError:
+        return {"ok": False, "manual": True}
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False}
+    url = result.stdout.strip()
+    if result.returncode or not re.fullmatch(
+            rf"https://github.com/{re.escape(_BUG_REPORT_REPO)}/issues/[0-9]+", url, re.I):
+        return {"ok": False}
+    return {"ok": True, "url": url}
+
+
 def _create_bug_report_issue(payload):
     """Validate the payload, build a GitHub issue, file it via `gh`.
 
@@ -47215,6 +47238,21 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 self.send_json(result, 400)
             else:
                 self.send_json(result, 502)
+            return
+        if path == "/api/feedback":
+            if phone_access.is_remote_request(self.client_address[0], self.headers):
+                self.send_json({"ok": False}, 403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 16384:
+                    raise ValueError
+                payload = json.loads(self.rfile.read(length))
+            except (ValueError, RecursionError):
+                self.send_json({"ok": False}, 400)
+                return
+            result = _create_feedback_issue(payload)
+            self.send_json(result, 400 if result.get("error") else 200)
             return
         if path == "/api/bug-report":
             # Submit a bug report as a GitHub issue against the CCC repo.

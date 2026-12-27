@@ -4539,6 +4539,19 @@
 <script src="/static/conversation-host.js"></script>
 <link rel="stylesheet" href="/static/session-workspace.css">
 <script src="/static/session-artifacts.js"></script>
+<form id="cccFeedback" hidden aria-labelledby="cccFeedbackQuestion">
+  <div id="cccFeedbackFields">
+    <strong>Help us improve CCC</strong>
+    <label id="cccFeedbackQuestion" for="cccFeedbackText">If we could fix one thing, what would it be?</label>
+    <textarea id="cccFeedbackText" rows="3" maxlength="1000" required></textarea>
+    <p>Only your text will be posted as a <b>public GitHub issue</b> in amirfish1/ccc using this machine’s GitHub CLI account. Leave out private details.</p>
+  </div>
+  <div role="status"></div>
+  <div class="star-nudge__actions">
+    <button type="button" class="star-nudge__link-btn">No thanks</button>
+    <button type="submit" class="star-nudge__btn star-nudge__btn--primary" disabled>Submit feedback</button>
+  </div>
+</form>
 <script src="/static/app.js"></script>
 <script src="/static/session-workspace.js"></script>
 <script src="/static/session-tasks.js"></script>

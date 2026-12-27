@@ -23416,6 +23416,46 @@ body.status-pos-right #convToolbar {
 /* Star-on-GitHub nudge. Low-contrast horizontal strip pinned above the
    toolbar, same visual language the retired opt-in telemetry bar used.
    app.js shows it only after two distinct days of use. */
+#cccFeedback:not([hidden]) {
+  display: grid;
+  gap: 12px;
+  position: fixed;
+  z-index: 1000;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: min(370px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 18px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 12px 48px #0005;
+  font-size: 14px;
+  line-height: 1.45;
+}
+#cccFeedback strong { font-size: 16px; }
+#cccFeedback label { display: block; margin: 4px 0 10px; }
+#cccFeedback textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  resize: vertical;
+}
+#cccFeedback p { margin: 6px 0 0; color: var(--text-muted); font-size: 13px; }
+#cccFeedback [role=status]:empty { display: none; }
+#cccFeedback a { color: inherit; text-decoration: underline; }
+#cccFeedback .star-nudge__actions { justify-content: flex-end; }
+#cccFeedback button { font-size: 13px; min-height: 34px; }
+#cccFeedback button:disabled { opacity: .55; cursor: default; }
+
 .star-nudge {
   display: flex;
   align-items: center;
