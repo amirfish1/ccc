@@ -1484,6 +1484,9 @@
           + ' Top up or wait for the limit to reset, then resume.',
       };
     }
+    if (sub === 'interrupted' && !errText) {
+      return { kind: 'error', label: 'Turn interrupted', detail: 'It stopped before finishing. Send a message to continue.' };
+    }
     if (isError) {
       return {
         kind: 'error',

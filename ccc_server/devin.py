@@ -3033,6 +3033,13 @@ def _devin_cli_parse_message_row(chat_message, created_at, seen, sidekick_key):
                 "is_error": _devin_cli_is_tool_error(msg)}
 
     if role == "system":
+        # Devin's only record that a turn was cut off (Stop, or the process
+        # lost its host, e.g. a worker restart). Without an end-of-turn event
+        # the pane keeps the last tool's timer ticking (CCC-1066).
+        if text == "[Work stopped by user]":
+            seen.add(dedup_key)
+            return {"type": "result", "subtype": "interrupted", "ts": ts_str,
+                    "devin_stop_marker": True}
         # Fusion's sidekick reports back through a system notification row —
         # render it as a sidekick message so the handoff reads end to end.
         if "<subagent_completion_notification>" not in text:
@@ -3486,7 +3493,14 @@ def _merge_devin_acp_result_events(raw_id, events):
         results.append(ev)
     if not results:
         return events
-    events = list(events)
+    # A stop CCC saw itself already has its ACP result; drop Devin's marker.
+    ended = [_devin_epoch(res.get("ts")) for res in results]
+    events = [
+        ev for ev in events
+        if not (ev.get("devin_stop_marker") and any(
+            end and abs(end - (_devin_epoch(ev.get("ts")) or 0)) <= 5
+            for end in ended))
+    ]
     merged = []
     i = 0
     for res in results:

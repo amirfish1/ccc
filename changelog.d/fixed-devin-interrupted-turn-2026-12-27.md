@@ -1,0 +1,1 @@
+- A Devin turn that is cut off (Stop, or its process lost) now shows "Turn interrupted" instead of leaving the last tool timer running.
