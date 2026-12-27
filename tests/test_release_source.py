@@ -61,6 +61,42 @@ printf '%s' "$PWD" > "$RELEASE_RECEIPT"
         assert "changed during tests" in result.stderr
 
 
+@pytest.mark.parametrize("kind, count, passes", [
+    ("flaky", 1, True), ("broken", 1, False), ("flaky", 4, False), ("uncollectable", 1, False)])
+def test_release_reruns_only_a_few_failures_and_only_once(tmp_path, kind, count, passes):
+    """OPS-2388: one flaky test blocked whole release days; real failures still must."""
+    repo = tmp_path / "source"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "tests").mkdir()
+    script = repo / "scripts/test-release-source.sh"
+    shutil.copy2(ROOT / "scripts" / script.name, script)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (repo / "tests/test_sample.py").write_text(f"""
+import pathlib, pytest
+def test_steady():
+    pass
+@pytest.mark.parametrize("n", range({count}))
+def test_unsteady(n):
+    seen = pathlib.Path({str(runs)!r}, str(n))
+    previous = seen.read_text() if seen.exists() else ""
+    seen.write_text(previous + "x")
+    assert {kind!r} == "flaky" and previous
+""" + ("import missing_module_for_release_test\n" if kind == "uncollectable" else ""))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PYTEST_"))}
+    env["TMPDIR"] = str(tmp_path)
+    for args in (["init", "-q"], ["add", "."],
+                 ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "c"]):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+    result = subprocess.run([str(script)], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    assert ("FLAKY" in result.stdout) == passes
+    expected = {"uncollectable": 0}.get(kind, 2 if count <= 3 else 1)
+    assert {len(f.read_text()) for f in runs.iterdir()} == ({expected} if expected else set())
+
+
 @pytest.mark.parametrize("concurrent_change", ["source", "version", "tag"])
 def test_daily_source_release_publishes_only_the_tested_candidate(tmp_path, concurrent_change):
     repo = tmp_path / "source"
