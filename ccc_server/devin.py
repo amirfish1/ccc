@@ -1169,6 +1169,50 @@ def _devin_cli_cache_key():
     return (mtime_ns, size)
 
 
+_DEVIN_CLI_STAMP_SEC = 60
+
+
+def _devin_cli_db_change_stamp(now=None):
+    """Coarse "Devin CLI wrote something" value for the archive signature.
+
+    The DB and WAL flip on every streamed token, so while writes are recent
+    the value only moves once a minute. Once they go quiet it becomes the
+    exact mtime, which gives the last write its own refresh. None without a DB.
+    """
+    mtime_ns = 0
+    for db_path in _devin_cli_db_paths():
+        for p in (db_path, Path(str(db_path) + "-wal")):
+            try:
+                mtime_ns = max(mtime_ns, p.stat().st_mtime_ns)
+            except OSError:
+                continue
+    if not mtime_ns:
+        return None
+    now = time.time() if now is None else now
+    if now - mtime_ns / 1e9 < _DEVIN_CLI_STAMP_SEC:
+        return mtime_ns // (_DEVIN_CLI_STAMP_SEC * 1_000_000_000)
+    return mtime_ns
+
+
+def _devin_cli_restamp_rows(rows, fresh_rows):
+    """Carry newer modified times from ``fresh_rows`` onto existing CLI rows.
+
+    Only rows whose time moved are copied; the rest, including Devin cloud
+    rows, are returned as they were.
+    """
+    fresh = {r.get("session_id"): r for r in fresh_rows or []}
+    out = []
+    for row in rows or []:
+        new = None
+        if isinstance(row, dict) and row.get("source") == "devin-cli":
+            new = fresh.get(row.get("session_id"))
+        if new and float(new.get("modified") or 0) > float(row.get("modified") or 0):
+            row = dict(row, modified=new["modified"], mtime=new.get("mtime"),
+                       modified_human=new.get("modified_human"))
+        out.append(row)
+    return out
+
+
 def _devin_cli_lock_set():
     """Set of raw session IDs that currently hold a Devin CLI lock file, in
     any home's lock dir. Enumerating the lock directories once is cheaper

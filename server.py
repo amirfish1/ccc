@@ -18246,6 +18246,9 @@ def _archive_signature_delta(old_sig, new_sig):
         if freehand_key in changed_extras:
             isolated.add(freehand_key)
             refresh_engines.add("freehand")
+        if _ARCHIVE_DEVIN_CLI_EXTRA_KEY in changed_extras:
+            isolated.add(_ARCHIVE_DEVIN_CLI_EXTRA_KEY)
+            refresh_engines.add("devin")
         if changed_extras - isolated:
             return None
     changed = [p for p, st in new_files.items() if old_files.get(p) != st]
@@ -18371,6 +18374,7 @@ def _archive_canonical_project_dirs(projects_root):
 # churn into an engine-scoped row refresh instead of a full rebuild.
 _ARCHIVE_HERMES_EXTRA_PATH = Path.home() / ".hermes" / "state.db"
 _ARCHIVE_HERMES_EXTRA_KEY = str(_ARCHIVE_HERMES_EXTRA_PATH)
+_ARCHIVE_DEVIN_CLI_EXTRA_KEY = "ccc-devin-cli-db"
 
 
 def _archive_codex_extra_keys():
@@ -18569,6 +18573,11 @@ def _archive_corpus_extras():
         extras_map[str(Path(EVE_SESSIONS_DIR) / ".row-version")] = _EVE_ROW_VERSION
     capture_signature = _codex_capture_corpus_signature()
     extras_map["ccc-codex-captures"] = capture_signature
+    # Devin CLI activity on sessions already listed (CCC-1068): coarse, and
+    # refreshes only the Devin rows' times.
+    devin_stamp = _devin_cli_db_change_stamp()
+    if devin_stamp is not None:
+        extras_map[_ARCHIVE_DEVIN_CLI_EXTRA_KEY] = devin_stamp
     # VS Code Copilot Chat stores: one chatSessions dir per workspace plus
     # each app's empty-window store. Dir mtimes flip on session add/remove,
     # which is exactly the granularity the archive needs.
@@ -24251,6 +24260,11 @@ def _archive_compute_rows(key, cache_options, serve_generation=None, progress_st
                                     resolve_pr_states=cache_options.get("resolve_pr_states", False),
                                     resolve_worktree_dirty=cache_options.get("resolve_worktree_dirty", False),
                                 ),
+                            )
+                        if "devin" in refresh_engines:
+                            merged = _devin_cli_restamp_rows(
+                                merged,
+                                find_devin_cli_conversations(include_old=True, repo_only=False),
                             )
                         if "eve" in refresh_engines:
                             merged = _archive_merge_engine_rows(
