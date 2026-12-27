@@ -39504,6 +39504,20 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 "log": str(PYTHON_STACK_DUMP_LOG),
                 "samples": samples,
             })
+        elif path == "/api/debug/memory":
+            # Which module globals hold the RSS (CCC-1059). Names and sizes
+            # only; local-only like the stack dump. collect=1 stalls the
+            # process for one full GC to measure frozen cyclic garbage.
+            if phone_access.is_remote_request(self.client_address[0], self.headers):
+                self.send_json({"ok": False, "error": "memory census is local-only"}, 403)
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            from ccc_server import memory_census
+            out = memory_census.census(
+                memory_census.repo_modules(Path(__file__).resolve().parent),
+                collect=(qs.get("collect") or ["0"])[0] == "1",
+            )
+            self.send_json({"ok": True, "pid": os.getpid(), **out})
         elif path == "/api/perf/summary":
             # Rolled-up client perf beacons (archive load / conversation
             # open) over a trailing window, plus the self-filed-ticket

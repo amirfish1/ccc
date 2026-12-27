@@ -77,6 +77,19 @@ The file is machine-local, outside the checkout. Unlike `launchctl setenv` or
 `systemctl --user set-environment`, it survives reboot. Re-run
 `--install-service` to record its values in a launchd plist or systemd unit.
 
+## Python memory census
+
+When the dashboard's memory keeps growing, ask which module-level objects hold it:
+
+```bash
+curl -s "http://127.0.0.1:$CCC_PORT/api/debug/memory" > census.json
+```
+
+The endpoint is local-only and returns names, sizes and counts, never contents.
+It also reports allocator totals and how many objects the GC has frozen. Adding
+`?collect=1` runs one full collection to measure stranded cyclic garbage; the
+server stops answering while it runs.
+
 ## Python stack diagnostics
 
 To see what every Python thread in the running server is doing, without
