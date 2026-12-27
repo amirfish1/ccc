@@ -6821,7 +6821,7 @@
     outline-offset: -2px;
   }
   /* CCC-129: the session open in the other (unfocused) split pane. */
-  .conv-item.in-other-pane { background: color-mix(in srgb, #58a6ff 11%, var(--surface-2)); border-left-color: #58a6ff; }
+  .conv-item.in-other-pane { background: color-mix(in srgb, #58a6ff 6%, var(--surface-2)); border-left-color: #58a6ff; }
   /* Orchestration family of the selected session: root teal, lanes purple.
      Uses the row's existing 3px border-left, so nothing moves. */
   .conv-item.is-orch-root { border-left-color: #39c5cf; }
@@ -19597,7 +19597,7 @@
     background: color-mix(in srgb, var(--purple) 12%, var(--surface-2)) !important;
   }
   #convList[data-row-delineation="cards"] .conv-item.in-other-pane {
-    background: color-mix(in srgb, #58a6ff 11%, var(--surface-2)) !important;
+    background: color-mix(in srgb, #58a6ff 6%, var(--surface-2)) !important;
   }
   html[data-conv-rowstyle="rounded-xl"] .conv-item .conv-title {
     font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Nunito", system-ui, sans-serif !important;
@@ -32553,7 +32553,7 @@ body.mobile-ask-open .mobile-bottom-nav { z-index: 950; }
   border-left-color: var(--purple) !important;
 }
 #convList.workers-dense .conv-item.in-other-pane {
-  background: color-mix(in srgb, #58a6ff 14%, transparent) !important;
+  background: color-mix(in srgb, #58a6ff 7%, transparent) !important;
   border-left-color: #58a6ff !important;
 }
 /* CCC-1193: the % and age cells are hidden in a very narrow list (see the
@@ -36030,8 +36030,12 @@ body.ccc-spawn-cwd-collapsed .conv-input-context.visible.is-new-session { grid-t
   box-shadow: none;
 }
 #convList#convList.session-workspace .conv-item.active {
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface)) !important;
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2)) !important;
   box-shadow: inset 3px 0 var(--accent);
+}
+/* CCC-1064: the other split pane's row stays fainter than the focused one. */
+#convList#convList.session-workspace .conv-item.in-other-pane {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface)) !important;
 }
 #convList#convList.session-workspace .conv-item:not(.is-current-child-row) .conv-idea-avatar:not(.is-child-mini),
 #convList#convList .conv-item:not(.is-current-child-row) .conv-idea-avatar:not(.is-child-mini) {
