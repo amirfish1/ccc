@@ -35620,6 +35620,17 @@ html.ccc-mobile-list-view .sh-more-filters > * { max-width: 100%; }
   #convList#convList:not(.workers-dense) .conv-item:not(.is-current-child-row) .conv-main-row.has-inline-step:has(> .conv-outcome.has-close-btn) > .conv-meta-col {
     grid-column: 1 / -1;
   }
+  /* Option chips need the whole row: beside the badges they were squeezed to
+     one letter per line (CCC-1071). The badges take the next line. */
+  #convList#convList#convList .conv-item:not(.is-current-child-row) .conv-main-row.has-inline-step:has(.conv-quick-action, .conv-quick-action-status) > .conv-outcome.is-inline {
+    grid-column: 1 / -1;
+  }
+  #convList#convList#convList .conv-item:not(.is-current-child-row) .conv-main-row.has-inline-step:has(.conv-quick-action, .conv-quick-action-status) > .conv-meta-col:not(:empty) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-content: flex-start;
+    max-width: none;
+  }
   #convList#convList .conv-item .conv-main-row.has-inline-step > .conv-pct-badge { grid-column: 2; grid-row: 1; margin: 2px 0 0; }
   #convList#convList .conv-item .conv-main-row.has-inline-step > .conv-row-end { grid-column: 3; grid-row: 1; margin: 2px 0 0; min-width: 20px; }
   #convList#convList .conv-item .conv-main-row.has-inline-step > .conv-row-end > .conv-rel { position: static; transform: none; }
