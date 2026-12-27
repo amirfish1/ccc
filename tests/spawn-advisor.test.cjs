@@ -53,6 +53,18 @@ test('expired or old reported quota becomes unknown without inventing a refill',
   }
 });
 
+test('an announced early reset outranks the metered one until it passes', () => {
+  const data = config();
+  const live = (engine, percent_left) => ({engine, available:true, stale:false, percent_left, resets_at:'2026-01-06T12:00:00Z', forecast_available:true, expires_unused_pct:40});
+  const headroom = {accounts:[live('grok', 100), live('codex', 90)]};
+  data.resources.codex = {early_reset_at:'2026-01-01T20:00:00Z'};
+  let rows = rank(data, 'routine', catalog, engines, headroom, now);
+  assert.equal(rows[0].engine, 'codex');
+  assert.equal(rows[0].reset, Date.parse('2026-01-01T20:00:00Z'));
+  rows = rank(data, 'routine', catalog, engines, headroom, Date.parse('2026-01-02T12:00:00Z'));
+  assert.equal(rows.find(r => r.engine === 'codex').reset, Date.parse('2026-01-06T12:00:00Z'));
+});
+
 test('fresh allowance at risk of expiry can change the preferred eligible model', () => {
   const data = config();
   data.resources.codex = {remaining_pct:90, observed_at:new Date(now).toISOString(), resets_at:'2026-01-01T14:00:00Z'};

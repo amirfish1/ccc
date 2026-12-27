@@ -22348,19 +22348,15 @@
       // in that engine's list, so the select would fall back to the priciest.
       .filter(p => p.model && _modelAllowedForEngine(p.engine, p.model));
     // "sonnet-5" is noise once "sonnet-5-5" exists for the same engine, in
-    // history or in its catalog.
-    const ver = (m) => {
-      const x = /^(?:claude-)?(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?(?:\[1m\])?$/i.exec(String(m || '').trim());
-      return x ? { fam: x[1].toLowerCase(), major: +x[2], minor: x[3] ? +x[3] : 0 } : null;
-    };
+    // history or in its catalog; likewise "gpt-6-astra" after "gpt-6.3-astra".
     const superseded = (p) => {
-      const v = ver(p.model);
+      const v = modelFamilyVersion(p.model);
       if (!v) return false;
       const rivals = list.filter(q => q.engine === p.engine).map(q => q.model)
         .concat((sharedState.MODEL_OPTIONS_BY_ENGINE[p.engine] || []).map(o => o.id));
       return rivals.some(m => {
-        const r = ver(m);
-        return r && r.fam === v.fam && r.major === v.major && r.minor > v.minor;
+        const r = modelFamilyVersion(m);
+        return r && r.fam === v.fam && r.v > v.v;
       });
     };
     const kept = list.filter(p => {
@@ -22732,8 +22728,13 @@
       const metered = resource.kind === 'credits' || resource.kind === 'metered';
       const liveFresh = !metered && live?.available === true && !live.stale && stamp(live.resets_at) > now;
       const pct = liveFresh ? live.percent_left : manualFresh ? resource.remaining_pct : null;
-      const reset = liveFresh ? stamp(live.resets_at) : manualFresh ? manualReset : null;
-      const projected = liveFresh && live.forecast_available ? live.expires_unused_pct : null;
+      let reset = liveFresh ? stamp(live.resets_at) : manualFresh ? manualReset : null;
+      // A one-off reset the provider announced ahead of the metered one: what
+      // is left expires then, and the usage forecast no longer applies.
+      const early = stamp(resource.early_reset_at);
+      const resetsEarly = early !== null && early > now && (reset === null || early < reset);
+      if (resetsEarly) reset = early;
+      const projected = !resetsEarly && liveFresh && live.forecast_available ? live.expires_unused_pct : null;
       const source = liveFresh ? 'live' : manualFresh && typeof pct === 'number' ? 'reported' : 'unknown';
       const windowHours = Number(resource.window_hours) > 0 ? Number(resource.window_hours)
         : (live?.window === 'daily' ? 24 : 168);
@@ -22797,7 +22798,7 @@
         if (expires !== null && expires <= now) unavailable = 'Credits have expired';
       }
       result.push({ ...row, index, tier: index < cutoff ? 0 : 1, score: urgency, urgency, pace, timePct, windowHours,
-        reset, banked, planEnds, pct: typeof pct === 'number' ? pct : null, metered, balance: resource.balance_usd,
+        reset, banked, planEnds, pct: typeof pct === 'number' ? pct : null, metered, resetsEarly, balance: resource.balance_usd,
         creditsExpire: stamp(resource.expires_at), unavailable, notes,
         funding: resource.label || 'Engine configured billing', source });
     }
@@ -22894,6 +22895,14 @@
     if (window.CCCFreeRuntime && typeof CCCFreeRuntime.setEnabled === 'function') {
       CCCFreeRuntime.setEnabled(false);
       CCCFreeRuntime.sync(choice.engine);
+    }
+    // Codex usage, and so its early reset, is read from the Primary login.
+    // Spend that allowance, not the saved default account's.
+    const account = choice.engine === 'codex' && choice.resetsEarly ? document.getElementById('codexAccountSelect') : null;
+    if (account) {
+      if (!Array.from(account.options).some(o => o.value === '__current__')) account.add(new Option('Primary', '__current__'));
+      account.value = '__current__';
+      account.dataset.userPicked = '1';
     }
     const held = currentSpawnChoice();
     if (held.engine === choice.engine && held.model === choice.model && held.effort === choice.effort) return;
@@ -23028,8 +23037,80 @@
         + '<span>' + esc(nsAdvisorPickSummary(best, choices)) + '</span></div>'
       : '<p class="ns-panel-note" role="status">No eligible model. Check availability and allowances, or choose a model.</p>')
       + '<div class="ns-panel-bar"><strong>' + depth + ' order</strong>'
-      + '<span class="ns-panel-key" aria-hidden="true"><i class="ns-pick-meter is-even"><i class="ns-pick-fill" style="width:45%"></i><i class="ns-pick-mark" style="left:70%"></i></i>bar = used · mark = time gone</span>'
-      + '<button type="button" class="ns-panel-btn" data-advisor-tab="ranking">Edit models</button></div>';
+      // The early reset form needs the whole line while it is open.
+      + (sharedState.nsAdvisor.earlyDraft ? nsAdvisorEarlyResetHtml(config, depth.toLowerCase(), esc) + '</div>' : '<span class="ns-panel-key" aria-hidden="true"><i class="ns-pick-meter is-even"><i class="ns-pick-fill" style="width:45%"></i><i class="ns-pick-mark" style="left:70%"></i></i>bar = used · mark = time gone</span>'
+      + nsAdvisorEarlyResetHtml(config, depth.toLowerCase(), esc)
+      + '<button type="button" class="ns-panel-btn" data-advisor-tab="ranking">Edit models</button></div>');
+  }
+
+  function nsAdvisorEarlyResetHtml(config, depth, esc) {
+    const attr = sharedState.escapeAttr;
+    const engines = Array.from(new Set((config.rankings?.[depth] || []).map(r => r.engine)));
+    if (!engines.length) return '';
+    const set = engines.filter(e => Date.parse(config.resources?.[e]?.early_reset_at || '') > Date.now());
+    const draft = sharedState.nsAdvisor.earlyDraft;
+    if (!draft) {
+      const text = set.map(e => spawnEngineLabel(e) + ' ' + nsAdvisorResetText({ pace: 0, reset: Date.parse(config.resources[e].early_reset_at) })).join(' · ');
+      return '<button type="button" class="ns-panel-btn" data-early-open>' + esc(text || '+ Early reset') + '</button>';
+    }
+    return '<span class="ns-early-reset"><select data-early-engine aria-label="Account that resets early">'
+      + engines.map(e => '<option value="' + attr(e) + '"' + (e === draft.engine ? ' selected' : '') + '>' + esc(spawnEngineLabel(e) + (e === 'codex' ? ' (Primary)' : '')) + '</option>').join('')
+      + '</select><input type="datetime-local" data-early-at aria-label="Resets at" value="' + attr(draft.at) + '">'
+      + '<button type="button" class="ns-panel-btn" data-early-save>Save</button>'
+      + (set.includes(draft.engine) ? '<button type="button" class="ns-panel-btn" data-early-clear>Clear</button>' : '')
+      + '<button type="button" class="ns-panel-btn" data-early-cancel aria-label="Cancel">&times;</button></span>'
+      + (sharedState.nsAdvisor.earlyError ? '<span class="ns-advisor-error" role="status">' + esc(sharedState.nsAdvisor.earlyError) + '</span>' : '');
+  }
+
+  function nsAdvisorEarlyDraft(config, engine) {
+    return { engine, at: nsAdvisorLocalTime(config.resources?.[engine]?.early_reset_at) };
+  }
+
+  async function saveNsAdvisorEarlyReset(engine, value) {
+    const advisor = sharedState.nsAdvisor;
+    const config = advisor.data?.config;
+    if (!config) return;
+    const next = JSON.parse(JSON.stringify(config));
+    next.resources[engine] = { label: '', kind: 'subscription', priority: 'normal', ...next.resources[engine], early_reset_at: value };
+    try {
+      const response = await fetch('/api/spawn-advisor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || 'Could not save the reset time');
+      advisor.data.config = data.config;
+      advisor.earlyDraft = null;
+      advisor.earlyError = '';
+      // The order just changed on purpose, so let auto pick again.
+      advisor.forget?.(advisor.depth);
+      advisor.manual = false;
+      advisor.applied = null;
+    } catch (error) { advisor.earlyError = error.message; }
+    document.activeElement?.blur?.();
+    renderNsAdvisor();
+  }
+
+  function bindNsAdvisorEarlyReset(host, config) {
+    const advisor = sharedState.nsAdvisor;
+    const repaint = () => { document.activeElement?.blur?.(); renderNsAdvisor(); };
+    host.querySelector('[data-early-open]')?.addEventListener('click', () => {
+      const engines = (config.rankings?.[advisor.depth] || []).map(r => r.engine);
+      const engine = engines.find(e => Date.parse(config.resources?.[e]?.early_reset_at || '') > Date.now())
+        || (engines.includes('codex') ? 'codex' : engines[0]);
+      advisor.earlyDraft = nsAdvisorEarlyDraft(config, engine);
+      advisor.earlyError = '';
+      repaint();
+    });
+    host.querySelector('[data-early-engine]')?.addEventListener('change', event => {
+      advisor.earlyDraft = nsAdvisorEarlyDraft(config, event.target.value);
+      repaint();
+    });
+    host.querySelector('[data-early-at]')?.addEventListener('input', event => { advisor.earlyDraft.at = event.target.value; });
+    host.querySelector('[data-early-save]')?.addEventListener('click', () => {
+      const at = new Date(advisor.earlyDraft.at);
+      if (!(at.getTime() > Date.now())) { advisor.earlyError = 'Pick a time in the future.'; repaint(); return; }
+      saveNsAdvisorEarlyReset(advisor.earlyDraft.engine, at.toISOString());
+    });
+    host.querySelector('[data-early-clear]')?.addEventListener('click', () => saveNsAdvisorEarlyReset(advisor.earlyDraft.engine, ''));
+    host.querySelector('[data-early-cancel]')?.addEventListener('click', () => { advisor.earlyDraft = null; repaint(); });
   }
 
   // Engines and models a ranking can hold: enabled, installed engines and the
@@ -23352,7 +23433,7 @@
     const ordering = !!config?.enabled && !sharedState.nsAdvisor.error && sharedState.nsAdvisor.whyTab === 'ranking';
     panel?.classList.toggle('is-ordering', ordering);
     // A background refresh must not close a list the user has open.
-    const picking = document.activeElement?.matches?.('#nsModelPanelHead select');
+    const picking = document.activeElement?.matches?.('#nsModelPanelHead select, #nsModelPanelHead input');
     if (panelHead && !picking) panelHead.innerHTML = nsAdvisorPanelHeadHtml(config, choices, best, automatic, label);
     host.querySelectorAll('[data-depth]').forEach(button => button.addEventListener('click', () => {
       sharedState.nsAdvisor.depth = button.dataset.depth;
@@ -23373,7 +23454,7 @@
       renderNsAdvisor();
     });
     host.querySelectorAll('[data-advisor-refresh]').forEach(button => button.addEventListener('click', () => loadNsAdvisor(true)));
-    if (panelHead && !picking) bindNsAdvisorTabs(panelHead, config);
+    if (panelHead && !picking) { bindNsAdvisorTabs(panelHead, config); if (config) bindNsAdvisorEarlyReset(panelHead, config); }
     renderNsModelPickerPills();
     host.querySelector('[data-advisor-edit]')?.addEventListener('click', () => {
       if (!config) { loadNsAdvisor(true); return; }

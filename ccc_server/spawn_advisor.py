@@ -115,6 +115,7 @@ def validate(value, engines):
             "other_allowances": string(item, "other_allowances", 600),
             "window_hours": number(item, "window_hours", 2160),
             "plan_ends_at": stamp(item, "plan_ends_at"),
+            "early_reset_at": stamp(item, "early_reset_at"),
             "banked_resets": banked(item),
         }
     return result

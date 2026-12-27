@@ -9131,6 +9131,7 @@ _ENGINE_CURATED_MODELS = {
         {"id": "haiku-4-5", "label": "haiku-4-5", "oneM": False},
     ),
     "codex": (
+        {"id": "gpt-6.3-astra", "label": "6.3 Astra"},
         {"id": "gpt-6-astra", "label": "6 Astra"},
         {"id": "gpt-5.5", "label": "5.5"},
         {"id": "gpt-5.6-sol", "label": "5.6 Sol"},
@@ -9243,6 +9244,7 @@ _ENGINE_CURATED_MODELS = {
     # Freehand's own default applies when the model is blank.
     "freehand": (
         {"id": "claude-opus-5-5", "label": "Claude Opus 5.5"},
+        {"id": "gpt-6.3-astra", "label": "6.3 Astra"},
         {"id": "gpt-6-astra", "label": "6 Astra"},
         {"id": "gpt-5.6-sol", "label": "GPT-5.6 Sol"},
     ),

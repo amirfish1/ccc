@@ -26,13 +26,21 @@ def test_preferences_round_trip_and_private_permissions(tmp_path):
 
 
 @pytest.mark.parametrize("field,value", [("remaining_pct", 101), ("remaining_pct", True),
-                                           ("balance_usd", float("nan")), ("resets_at", "2026-01-01T12:00")])
+                                           ("balance_usd", float("nan")), ("resets_at", "2026-01-01T12:00"),
+                                           ("early_reset_at", "2026-01-01T12:00")])
 def test_rejects_invalid_resource_values(tmp_path, field, value):
     data = config()
     data["resources"]["codex"][field] = value
     with pytest.raises(ValueError):
         advisor.save(tmp_path, data, ENGINES)
     assert not (tmp_path / "spawn-advisor.json").exists()
+
+
+def test_early_reset_round_trips(tmp_path):
+    data = config()
+    data["resources"]["codex"]["early_reset_at"] = "2026-01-02T00:00:00.000Z"
+    saved = advisor.save(tmp_path, data, ENGINES)
+    assert saved["resources"]["codex"]["early_reset_at"] == "2026-01-02T00:00:00+00:00"
 
 
 def test_rejects_unknown_engines_and_duplicate_choices():

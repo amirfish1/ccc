@@ -477,7 +477,7 @@
       F2_LAUNCH_ENGINES() {
         const F2_LAUNCH_ENGINES = [
     { id: 'claude', label: 'Claude', fallback: [{ id: 'sonnet-5', label: 'sonnet-5' }] },
-    { id: 'codex',  label: 'Codex',  fallback: [{ id: 'gpt-6-astra', label: '6 Astra' }] },
+    { id: 'codex',  label: 'Codex',  fallback: [{ id: 'gpt-6.3-astra', label: '6.3 Astra' }] },
     { id: 'kimi',   label: 'Kimi',   fallback: [{ id: 'kimi-code/k3', label: 'K3' }] },
   ];
         return F2_LAUNCH_ENGINES;

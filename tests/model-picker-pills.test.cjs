@@ -5,7 +5,9 @@ const puppeteer = require('../require-puppeteer.js');
 const { findChromePath } = require('../puppeteer-browser-config.js');
 
 const app = require('./legacy-dashboard-source.cjs');
-const picker = app.slice(app.indexOf('  const MODEL_PICKER_ENGINE_GLYPHS ='), app.indexOf('  function enterNewSessionMode()'));
+// The strip's version check lives outside the picker block.
+const familyVersion = app.slice(app.indexOf('  function modelFamilyVersion('), app.indexOf('  function latestModelsOnly('));
+const picker = familyVersion + app.slice(app.indexOf('  const MODEL_PICKER_ENGINE_GLYPHS ='), app.indexOf('  function enterNewSessionMode()'));
 let browser;
 test.before(async () => { browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] }); });
 test.after(async () => { await browser?.close(); });
@@ -101,6 +103,18 @@ test('unnamed picks become a named model or drop; labels never say default', asy
       MODEL_OPTIONS_BY_ENGINE.codex = [{ id: 'auto', label: 'Auto (default)' }];
       return getTopSpawnPicks([{ engine: 'codex', model: 'auto' }, { engine: 'codex', model: '' }]);
     }), []);
+  } finally { await page.close(); }
+});
+
+test('recent suggestions drop a model its family has since replaced', async () => {
+  const page = await pickerPage([]);
+  try {
+    const models = await page.evaluate(() => {
+      MODEL_OPTIONS_BY_ENGINE.codex = [{ id: 'gpt-6.3-astra', label: '6.3 Astra' }, { id: 'gpt-6.2-sol', label: '6.2 Sol' }];
+      return getTopSpawnPicks([{ engine: 'codex', model: 'gpt-6-astra', count: 3 }, { engine: 'codex', model: 'gpt-6.2-sol', count: 1 }])
+        .filter(p => p.engine === 'codex').map(p => p.model);
+    });
+    assert.deepEqual(models, ['gpt-6.2-sol']);
   } finally { await page.close(); }
 });
 

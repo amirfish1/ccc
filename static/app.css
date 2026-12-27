@@ -37756,6 +37756,8 @@ html.ccc-software-keyboard-open.ccc-keyboard-reading body .conv-split .conv-pane
 #nsModelPanel .ns-panel-bar > strong:only-child, #nsModelPanel .ns-panel-bar > strong + .ns-panel-btn { margin-right: auto; }
 #nsModelPanel :is(.ns-panel-btn, .ns-rank-top button) { font: inherit; font-size: 11px; color: var(--text); border: 1px solid var(--border); border-radius: 6px; background: var(--bg); padding: 2px 9px; cursor: pointer; }
 #nsModelPanel .ns-panel-btn:hover { border-color: var(--accent, #58a6ff); }
+#nsModelPanel .ns-early-reset { display: inline-flex; align-items: center; gap: 4px; }
+#nsModelPanel .ns-early-reset :is(select, input) { font: inherit; font-size: 11px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 1px 4px; }
 #nsModelPanel :is(.ns-panel-btn, .ns-rank-top button, .ns-pick-row, .ns-model-manual):focus-visible { outline: 2px solid var(--accent, #58a6ff); outline-offset: 1px; }
 #nsModelPanel .ns-rank-top .ns-advisor-depth { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 #nsModelPanel .ns-rank-top .ns-advisor-depth button { border: 0; border-radius: 0; padding: 3px 12px; font-size: 12px; color: var(--text-muted); }
