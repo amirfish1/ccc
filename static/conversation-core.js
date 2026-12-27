@@ -1416,7 +1416,7 @@
   // exchange, or when something other than the owner started it.
   function sessionOnAutopilot(c, live, outcome, now = Date.now()) {
     if (outcome.kind !== 'working') {
-      // An agent step without a trigger has nobody working on it: keep Active.
+      // An agent step without a trigger has nobody working on it.
       return outcome.kind === 'handoff' || (outcome.kind === 'plan'
         && (outcome.planOwner === 'external' || (outcome.planOwner === 'agent' && outcome.eventDriven)));
     }
@@ -1444,19 +1444,22 @@
     if (!working && (live.needs_approval || live.question_waiting)) return 'needs-you';
     const outcome = rowOutcomeView(c);
     if (working) return sessionOnAutopilot(c, live, outcome) ? 'autopilot' : 'active';
-    if (outcome.kind === 'plan') return sessionOnAutopilot(c, live, outcome) ? 'autopilot' : 'active';
+    // CCC-1065: On autopilot holds working sessions only; a stopped one is
+    // back in Active, whatever it says it is waiting for.
+    if (outcome.kind === 'plan') return 'active';
     if (c.archived) return 'finished';
     if (outcome.kind === 'next') return 'needs-you';
-    if (sessionOnAutopilot(c, live, outcome)) return 'autopilot';
     if (c.session_state?.response_complete === true && outcome.ready) return 'finished';
     return c.idea_ticket?.closed ? 'finished' : 'active';
   }
 
   // A section picked by hand holds until the owner writes to the session, or
-  // until newer activity ends in something for the owner to see.
+  // until newer activity ends in something for the owner to see. A pick of On
+  // autopilot applies only while the session is working.
   function movedSessionSection(c, live, auto) {
     const pick = sharedState._sessionSections.get(c.session_id || c.id);
     if (!pick || auto === 'archived' || sessionIsOptimisticallySending(c.session_id || c.id)) return auto;
+    if (pick.section === 'autopilot' && !sidebarSessionWorking(c, live)) return auto;
     const at = _ultraFreshTime(pick.at);
     const ownerAt = Math.max(_ultraFreshTime(c._ownerInputAt), _ultraFreshTime(c.last_owner_input_at)
       || (live.last_event_type === 'user' ? _ultraFreshTime(live.last_event_ts) : 0));

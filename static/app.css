@@ -38554,3 +38554,37 @@ dialog.project-task {
   dialog.project-task { padding: 14px; }
   .project-task .pt-actions button { flex: 1 0 100%; }
 }
+
+/* CCC-1065: On autopilot needs nothing from the owner, so each session is one
+   line: status dot, title, a snippet of the status line and the row's time and actions. The third id beats
+   the two-id inline-step rules. */
+#convList#convList#convList.session-workspace [data-session-section="autopilot"] .conv-item:not(.is-current-child-row) {
+  --conv-content-left: var(--conv-icon-left);
+  min-height: 0 !important; padding-top: 4px !important; padding-bottom: 4px !important;
+}
+#convList#convList#convList [data-session-section="autopilot"] .conv-item :is(.conv-row-break, .conv-meta-col,
+  .conv-idea-avatar, .conv-session-icon, .conv-auto-switch, .conv-today-star, .conv-pct-badge, .conv-decision-report-btn,
+  .wa-av-col, .wa-line2, .wa-row-footer, .conv-worker-history) { display: none !important; }
+#convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-main-row.conv-main-row {
+  display: flex !important; flex-wrap: nowrap; align-items: center; min-height: 0;
+}
+#convList#convList#convList [data-session-section="autopilot"] .conv-item :is(.conv-title-stack, .conv-main-row > .conv-title) {
+  flex: 0 1 auto; max-width: 52%; min-width: 0;
+}
+#convList#convList#convList [data-session-section="autopilot"] .conv-item :is(.conv-title, .wa-title) {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  -webkit-line-clamp: unset; font-size: 13px !important; line-height: 20px !important;
+}
+#convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-main-row.has-inline-step > .conv-outcome.is-inline {
+  display: block !important; flex: 1 1 0; min-width: 0; margin: 0 0 0 8px !important; height: 20px; overflow: hidden;
+}
+#convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-outcome .conv-outcome-step {
+  display: block; min-height: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--text-muted); font-size: 12px; line-height: 20px;
+}
+#convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-outcome :is(.conv-outcome-step::before, .conv-row-popout),
+#convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-outcome > :not(.conv-outcome-step) { display: none !important; }
+#convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-outcome .conv-outcome-step::before { content: none !important; }
+#convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-main-row.has-inline-step > .conv-working-dot {
+  position: relative; top: 4px !important; flex: none; align-self: center !important; margin: 0 8px 0 0 !important;
+}

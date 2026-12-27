@@ -24870,7 +24870,10 @@
       // The menu equivalent of dragging between sections; the only one on a phone.
       const _moveToSection = _lifecycleGroup === 'autopilot' ? 'active' : 'autopilot';
       const _moveSectionTitle = _moveToSection === 'active' ? 'Move to Active' : 'Move to On autopilot';
+      // Only a working session can be on autopilot (CCC-1065).
+      const _sectionWorking = sidebarSessionWorking(c, _applyLiveOverlayToRow(c));
       const moveSectionBtn = _lifecycleGroup !== 'archived' && !(opts.currentChildDepth > 0) && !opts.evergreenAgent
+        && (_moveToSection === 'active' || _sectionWorking)
         ? '<button type="button" class="conv-lane-btn" data-role="move-section" data-section="' + _moveToSection + '" title="'
           + _moveSectionTitle + '" aria-label="' + _moveSectionTitle + '">' + (_moveToSection === 'active' ? '&#8595;' : '&#8593;') + '</button>'
         : '';
@@ -25403,7 +25406,7 @@
       const _wkRowClass = _wkFacts
         ? ' is-worker-row wk-' + _wkFacts.bucket + (_wkFacts.isHelper ? ' is-worker-helper' : '')
         : '';
-      return '<div class="conv-item' + active + _ctxLevelClass + needsYouRowClass + _wkRowClass + (_readyToCloseRow ? ' is-ready-to-close' : '') + groupedRowClass + evergreenRowClass + evergreenSingleLineClass + currentChildRowClass + subagentCompactClass + subagentBridgeClass + (isCodexRow ? ' is-codex' : '') + (isGeminiRow ? ' is-gemini' : '') + (isCursorRow ? ' is-cursor' : '') + (isAntigravityRow ? ' is-antigravity' : '') + (isHermesRow ? ' is-hermes' : '') + (c.pinned && lifecycleContext !== 'trash' ? ' is-pinned' : '') + (_todayStarred && todayStarHtml ? ' is-today-starred' : '') + (c.archived ? ' is-archived-row' : '') + (c.pinned_repo ? ' is-repo-pinned' : '') + (c._historyMatch ? ' is-history-match' : '') + (_historyIsSemantic ? ' is-semantic-match' : '') + (_historyIsRecall ? ' is-recall-match' : '') + ((c.backlog_type === 'github' || isGithubPrRow) ? ' is-github-issue' : '') + (_briefOpen ? ' is-brief-open' : '') + '"' + currentChildStyle + ' draggable="' + rowDraggableAttr() + '" data-id="' + c.id + '" data-session-id="' + escapeHtml(c.session_id || c.id) + '" data-lifecycle-group="' + _lifecycleGroup + '" data-repo-path="' + rowRepoAttr + '"'
+      return '<div class="conv-item' + active + _ctxLevelClass + needsYouRowClass + _wkRowClass + (_readyToCloseRow ? ' is-ready-to-close' : '') + groupedRowClass + evergreenRowClass + evergreenSingleLineClass + currentChildRowClass + subagentCompactClass + subagentBridgeClass + (isCodexRow ? ' is-codex' : '') + (isGeminiRow ? ' is-gemini' : '') + (isCursorRow ? ' is-cursor' : '') + (isAntigravityRow ? ' is-antigravity' : '') + (isHermesRow ? ' is-hermes' : '') + (c.pinned && lifecycleContext !== 'trash' ? ' is-pinned' : '') + (_todayStarred && todayStarHtml ? ' is-today-starred' : '') + (c.archived ? ' is-archived-row' : '') + (c.pinned_repo ? ' is-repo-pinned' : '') + (c._historyMatch ? ' is-history-match' : '') + (_historyIsSemantic ? ' is-semantic-match' : '') + (_historyIsRecall ? ' is-recall-match' : '') + ((c.backlog_type === 'github' || isGithubPrRow) ? ' is-github-issue' : '') + (_briefOpen ? ' is-brief-open' : '') + '"' + currentChildStyle + ' draggable="' + rowDraggableAttr() + '" data-id="' + c.id + '" data-session-id="' + escapeHtml(c.session_id || c.id) + '" data-lifecycle-group="' + _lifecycleGroup + (_sectionWorking ? '" data-working="1' : '') + '" data-repo-path="' + rowRepoAttr + '"'
         + (_wkFacts ? ' data-worker-role="' + escapeAttr(_wkFacts.role) + '" data-worker-state="' + escapeAttr(_wkFacts.bucket) + '"' : '') + '>'
         + waHtml
         + '<span class="drag-handle" data-role="drag">&#10495;</span>'
@@ -28338,7 +28341,7 @@
           }
         }
         if (!byProject) {
-          _autopilotSessionsHtml = sectionHtml('autopilot', 'On autopilot', 'Working or waiting without you; returns to Active when it needs you or you write to it');
+          _autopilotSessionsHtml = sectionHtml('autopilot', 'On autopilot', 'Working without you; returns to Active when the work stops or you write to it');
           _finishedSessionsHtml = sectionHtml('finished', 'Finished', 'Completed work; a new message returns it to Active');
         }
         _ideaArchivedHtml = sectionHtml('archived', 'Archived', 'Sessions explicitly put away; restore one to resume work');
@@ -32037,7 +32040,7 @@
       const row = $convList.querySelector('[data-session-section] .conv-item[data-id="' + CSS.escape(id) + '"]:not(.is-current-child-row)');
       const from = row && row.closest('[data-session-section]').dataset.sessionSection;
       if (row && row.dataset.sessionId && (target === 'autopilot'
-        ? from === 'active' || from === 'finished' : target === 'active' && from === 'autopilot')) sids.push(row.dataset.sessionId);
+        ? row.dataset.working && (from === 'active' || from === 'finished') : target === 'active' && from === 'autopilot')) sids.push(row.dataset.sessionId);
     }
     return sids;
   }

@@ -197,41 +197,36 @@ test('a new live prompt counts as the owner until the row attributes it', () => 
   assert.equal(section(row('a', { ...base, turn_driver: { kind: 'service', at: ago(30) } })), 'active');
   assert.equal(section(row('a', { ...base, turn_driver: { kind: 'service', at } })), 'autopilot');
 });
-test('an idle session waits On autopilot only for something other than the owner', () => {
+test('a session that stopped working is back in Active, whatever it waits for', () => {
   const { ticketSessionSection: section, stableTicketSessionGroups: groups } = load();
   const plan = (text, next = 'None.') => row('p', { state: 'idle', last_event_type: 'assistant', session_state: {
     next_step_user: next, completion: { valid: true, ready_to_close: false, remaining_actions: [{ text }] } } });
   const waiting = plan('Agent: when TASK-7 closes, check the result');
-  assert.equal(section(waiting), 'autopilot');
-  assert.equal(section(plan('External: vendor sends the file')), 'autopilot');
-  assert.equal(section(plan('Agent: build the importer')), 'active', 'nobody is working on it');
+  assert.equal(section(waiting), 'active');
+  assert.equal(section(plan('External: vendor sends the file')), 'active');
+  assert.equal(section(plan('Agent: build the importer')), 'active');
   assert.equal(section(plan('Agent: when TASK-7 closes, check', 'Choose a region.')), 'needs-you');
   assert.equal(section({ ...waiting, last_event_type: 'user' }), 'active');
   assert.equal(section({ ...waiting, explicitly_archived: true }), 'archived');
-  assert.deepEqual(Array.from(groups([waiting]).autopilot, r => r.session_id), ['p']);
+  assert.deepEqual(Array.from(groups([waiting]).active, r => r.session_id), ['p']);
   const { ticketSessionSection: handed } = load({ rowOutcomeView: () => ({ kind: 'handoff' }) });
-  assert.equal(handed(row('h', { state: 'idle' })), 'autopilot');
+  assert.equal(handed(row('h', { state: 'idle' })), 'active');
 });
 
-test('a section picked by hand holds until the owner writes or something new needs them', () => {
+test('a section picked by hand holds until the owner writes or the work stops', () => {
   const pick = (id, section, minutes) => ({ _sessionSections: new Map([[id, { section, at: ago(minutes) }]]) });
   const { ticketSessionSection: moved } = load(pick('m', 'autopilot', 5));
   const idle = extra => row('m', { state: 'idle', last_event_type: 'assistant', last_event_ts: ago(8), ...extra });
-  const ask = { session_state: { next_step_user: 'Choose a region.' } };
-  const done = { idea_ticket: { closed: true } };
-  assert.equal(load().ticketSessionSection(idle()), 'active');
-  assert.equal(moved(idle()), 'autopilot');
-  assert.equal(moved(idle(ask)), 'autopilot', 'the owner had seen this question when moving it');
-  assert.equal(moved(idle({ ...ask, last_event_ts: ago(1) })), 'needs-you');
-  assert.equal(moved(idle(done)), 'autopilot');
-  assert.equal(moved(idle({ ...done, last_event_ts: ago(1) })), 'finished');
-  assert.equal(moved(idle({ last_event_ts: ago(1) })), 'autopilot');
-  assert.equal(moved(idle({ last_owner_input_at: ago(6) })), 'autopilot');
-  assert.equal(moved(idle({ last_owner_input_at: ago(1) })), 'active');
-  assert.equal(moved(idle({ _ownerInputAt: Date.now() })), 'active');
-  assert.equal(moved(idle({ last_event_type: 'user', last_event_ts: ago(1) })), 'active', 'engines without an owner time');
-  assert.equal(moved(idle({ explicitly_archived: true })), 'archived');
-  assert.equal(moved({ ...idle(), session_id: 'other' }), 'active');
+  const busy = extra => idle({ state: 'working', ...extra });
+  assert.equal(load().ticketSessionSection(busy()), 'active');
+  assert.equal(moved(busy()), 'autopilot');
+  assert.equal(moved(busy({ last_owner_input_at: ago(6) })), 'autopilot');
+  assert.equal(moved(busy({ last_owner_input_at: ago(1) })), 'active');
+  assert.equal(moved(busy({ _ownerInputAt: Date.now() })), 'active');
+  assert.equal(moved(busy({ explicitly_archived: true })), 'archived');
+  assert.equal(moved({ ...busy(), session_id: 'other' }), 'active');
+  assert.equal(moved(idle()), 'active', 'stopped work leaves On autopilot, hand pick or not');
+  assert.equal(moved(idle({ idea_ticket: { closed: true } })), 'finished');
   const running = row('m', { state: 'working', last_event_type: 'assistant', last_owner_input_at: ago(30) });
   assert.equal(load().ticketSessionSection(running), 'autopilot');
   assert.equal(load(pick('m', 'active', 5)).ticketSessionSection(running), 'active');

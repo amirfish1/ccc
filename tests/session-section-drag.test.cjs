@@ -19,7 +19,7 @@ const exposed = app.replace(marker, `
     const now = Date.now() / 1000;
     const rows = Array.from({ length: count }, (_, i) => ({ id: 'topic-' + i, session_id: 'topic-' + i,
       source: 'interactive', engine: 'claude', display_name: 'Topic ' + i, modified: now - 60 - i,
-      last_event_type: 'assistant', cwd: '/workspace/project', folder_path: '/workspace/project',
+      last_event_type: 'assistant', state: 'working', cwd: '/workspace/project', folder_path: '/workspace/project',
       folder_label_chip: 'Example Project', idea_ticket: { ref: 'IDEAS-' + i, queue: 'IDEAS' } }));
     conversationsData = rows; archiveData = rows; archiveLoaded = true; archiveDataWindow = 'all';
     renderConversationList(rows);
