@@ -222,11 +222,13 @@ test('Today stars keep a project together while chronological mode retains its T
 
     await page.setViewport({width:390,height:844});
     await page.evaluate(()=>window.cccMobileNav.back());
+    // The mobile layout can rebuild the sidebar between lookup and click.
+    // Let Puppeteer reacquire the visible control after a redraw.
     const phoneLanes=project+' .wa-lanes[data-subagent-parent-sid="regular-topic"]';
-    await page.click(phoneLanes);
+    await page.locator(phoneLanes).setTimeout(5000).click();
     await page.evaluate(()=>projectGroupTest.seed());
     assert.equal(await page.$(project+' [data-session-id="child-lane"]'),null);
-    await page.click(phoneLanes);
+    await page.locator(phoneLanes).setTimeout(5000).click();
     assert.equal(await page.$eval(phoneLanes,el=>el===document.activeElement),true,
       'phone expansion focuses the visible phone control');
     assert.equal(await page.$eval(project+' [data-session-id="child-lane"]',el=>el.checkVisibility()),true);
