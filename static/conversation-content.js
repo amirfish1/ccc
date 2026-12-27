@@ -2090,7 +2090,7 @@
     const visit = (el) => {
       // Empty reasoning entries have no visible content and must not split
       // consecutive commands into separate Working disclosures.
-      if (el.matches('.activity-run, .thinking-run-source, .thinking-block-silent, .line-num, .msg-ts, .actor-chip, .event-model-meta, .event-token-chips, .assistant-message-actions, .kimi-marker, .kimi-answer-meta')) return;
+      if (el.matches('.activity-run, .thinking-run-source, .thinking-block-silent, .line-num, .msg-ts, .actor-chip, .event-model-meta, .event-token-chips, .assistant-message-actions, .tapback-bar, .kimi-marker, .kimi-answer-meta')) return;
       const needsAttention = _activityNeedsAttention(el);
       if (needsAttention && el.matches('.tool-call-group, .kimi-tool-group')) {
         el.classList.remove('collapsed');
@@ -2308,7 +2308,7 @@
 
   function _syncThinkingRuns(view) {
     const stale = new Set(view.querySelectorAll('.thinking-run'));
-    const chrome = '.line-num, .msg-ts, .actor-chip, .event-model-meta, .event-token-chips, .assistant-message-actions';
+    const chrome = '.line-num, .msg-ts, .actor-chip, .event-model-meta, .event-token-chips, .assistant-message-actions, .tapback-bar';
     let run = null;
     const visit = (source) => {
       if (!source.classList.contains('thinking-run-source')) source.classList.add('thinking-run-source');

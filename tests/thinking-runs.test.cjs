@@ -572,3 +572,46 @@ test('collapsed activity names its tools in purple without opening it (CCC-980)'
     }
   } finally { await browser.close(); }
 });
+
+test('thumbs buttons added on hover do not split an activity block (CCC-1063)', async () => {
+  const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (request.isNavigationRequest()) return request.respond({ status: 200, contentType: 'text/html',
+        body: fs.readFileSync(require.resolve('../static/index.html'), 'utf8') });
+      if (respondConversationAsset(request)) return;
+      if (url.pathname === '/static/app.js') return request.respond({ status: 200, contentType: 'application/javascript', body: exposed });
+      const staticFile = /^\/static\/[\w.-]+\.js$/.test(url.pathname) && require('node:path').join(__dirname, '..', url.pathname);
+      if (staticFile && fs.existsSync(staticFile)) return request.respond({ status: 200, contentType: 'application/javascript', body: fs.readFileSync(staticFile, 'utf8') });
+      return request.respond({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await page.goto('http://ccc-thinking.test/', { waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.thinkingTest);
+    const result = await page.evaluate(() => {
+      const h = window.thinkingTest, paneId = h.activePaneId(), view = h.getConvViewForPane(paneId);
+      h.setConvViewMode('compact');
+      view.replaceChildren();
+      const step = line => ({type:'assistant',line,blocks:[{kind:'thinking',text:'Step ' + line},
+        {kind:'tool_use',name:'Bash',id:'t' + line,detail:'pwd'}]});
+      h.renderConversationEvents([step(1), step(2), step(3)], paneId, {initialLoad:true});
+      const read = () => ({
+        blocks: [...view.querySelectorAll('.activity-run-toggle')].map(el => el.textContent),
+        thoughtOnly: view.querySelectorAll('.event.assistant.thinking-run-event').length,
+      });
+      const before = read();
+      // What the mouseover handler appends as rows pass under the pointer.
+      for (const event of view.querySelectorAll('.event.assistant')) {
+        const bar = document.createElement('div');
+        bar.className = 'tapback-bar';
+        event.append(bar);
+      }
+      h._syncThinkingRuns(view);
+      return {before, after: read()};
+    });
+    assert.deepEqual(result.before.blocks, ['3 actions']);
+    assert.deepEqual(result.after, result.before);
+  } finally { await browser.close(); }
+});

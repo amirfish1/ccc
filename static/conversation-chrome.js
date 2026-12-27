@@ -3002,6 +3002,7 @@
           && !child.classList.contains('line-num')
           && !child.classList.contains('msg-ts')
           && !child.classList.contains('assistant-message-actions')
+          && !child.classList.contains('tapback-bar')
           && !child.classList.contains('event-model-meta')
           && !child.classList.contains('event-token-chips')
         );
