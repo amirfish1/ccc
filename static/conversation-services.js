@@ -1906,7 +1906,11 @@
       (0, sharedState.showOpToast)('Another restart is already running.', 'info');
       return false;
     }
-    if (!window.confirm(sharedState.WORKER_RESTART_CONFIRM)) return false;
+    const force = o.force === true;
+    const prompt = force
+      ? 'Force restart the execution worker?\n\nThis will interrupt any running Codex or other worker-managed agent turns. You may lose unfinished work.'
+      : sharedState.WORKER_RESTART_CONFIRM;
+    if (!window.confirm(prompt)) return false;
     const say = (text, kind) => {
       (0, sharedState.sysRowSay)('worker', text, kind);
       if (typeof o.echo === 'function') o.echo(text, kind);
@@ -1922,14 +1926,36 @@
     try {
       const r = await fetch('/api/restart/worker', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
+        ...(force ? { body: JSON.stringify({ allow_codex_interrupt: true }) } : {}),
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.ok) {
         ok = true;
         say(d.note || 'Worker restarted.', d.worker_reachable ? 'ok' : 'error');
       } else {
-        const msg = (d && (d.error || d.note)) || 'Worker restart failed.';
+        // Only the turn guard accepts this override. Other restart checks still apply.
+        const canForce = !force && r.status === 409 && d && [
+          'codex_turns_running', 'acp_turns_running', 'codex_state_unavailable', 'codex_gate_unsupported',
+        ].includes(d.code);
+        const error = (d && (d.error || d.note)) || 'Worker restart failed.';
+        const msg = canForce
+          ? error.replace(/(?:\. Pass|, or pass) allow_codex_interrupt=true.*$/, '.')
+          : error;
         say(msg, 'error');
+        if (canForce) {
+          const results = [sharedState.SYS_ROWS.worker.result];
+          if (o.echo) results.push('controlPlaneRestartNote');
+          for (const id of results) {
+            const result = document.getElementById(id);
+            if (!result) continue;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'upd-btn';
+            button.textContent = 'Force restart';
+            button.addEventListener('click', () => sysRestartWorker({ ...o, force: true }));
+            result.append(' ', button);
+          }
+        }
         if (o.toastErrors) (0, sharedState.showOpToast)(msg, 'error');
       }
     } catch (e) {
