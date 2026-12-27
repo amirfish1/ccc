@@ -210,28 +210,34 @@ class Job:
         with self._procs_lock:
             self._procs.add(proc)
         # The read loop below only wakes on output; the timer stops a child
-        # that hangs in silence, which ends the loop.
-        watchdog = threading.Timer(timeout_s, _terminate_proc, args=(proc,)) if timeout_s else None
+        # that hangs in silence, which ends the loop. The timer alone decides
+        # that time is up: a second clock can disagree with it under load and
+        # report the killed child as an ordinary exit.
+        timed_out = threading.Event()
+
+        def expire():
+            timed_out.set()
+            _terminate_proc(proc)
+
+        def check_timeout():
+            if timed_out.is_set():
+                raise TimeoutError(f"{argv[0]} timed out after {timeout_s}s")
+
+        watchdog = threading.Timer(timeout_s, expire) if timeout_s else None
         if watchdog:
             watchdog.daemon = True
             watchdog.start()
         try:
-            deadline = time.monotonic() + timeout_s if timeout_s else None
             for raw in proc.stdout:
                 self.check_cancelled()
-                if deadline and time.monotonic() > deadline:
-                    _terminate_proc(proc)
-                    raise TimeoutError(f"{argv[0]} timed out after {timeout_s}s")
+                check_timeout()
                 self.emit(raw)
             while proc.poll() is None:
                 self.check_cancelled()
-                if deadline and time.monotonic() > deadline:
-                    _terminate_proc(proc)
-                    raise TimeoutError(f"{argv[0]} timed out after {timeout_s}s")
+                check_timeout()
                 time.sleep(0.05)
             self.check_cancelled()
-            if deadline and time.monotonic() >= deadline:
-                raise TimeoutError(f"{argv[0]} timed out after {timeout_s}s")
+            check_timeout()
             return proc.returncode or 0
         finally:
             if watchdog:

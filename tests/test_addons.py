@@ -301,6 +301,15 @@ def test_a_silent_installer_still_times_out():
     assert time.monotonic() - started < 8
 
 
+def test_a_timeout_is_reported_even_if_the_child_dies_before_the_clock_agrees(monkeypatch):
+    # OPS-2386: on a loaded host the watchdog killed the child just before a
+    # separately computed deadline, so the timeout came back as an exit code.
+    monkeypatch.setattr(setup_jobs, "time", SimpleNamespace(
+        time=time.time, monotonic=lambda: 0.0, sleep=time.sleep))
+    with pytest.raises(TimeoutError):
+        setup_jobs.Job("t", []).run_cmd(["sleep", "20"], timeout_s=0.2)
+
+
 # --------------------------------------------------------------- dashboards
 
 
