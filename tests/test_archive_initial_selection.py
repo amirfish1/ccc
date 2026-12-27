@@ -49,12 +49,12 @@ def test_window_boundary_clock_rewind_and_ancestor_fallout(window, seconds):
              'parent_session_id': 'parent'},
             {'session_id': 'pinned', 'mtime': 1, 'pinned': True},
             {'session_id': 'hermes', 'mtime': 1, 'engine': 'hermes'}]
-    assert set(ids(select(rows, window=window))) == {'parent', 'child', 'pinned', 'hermes'}
+    assert set(ids(select(rows, window=window))) == {'parent', 'child', 'pinned'}
     assert select(rows, window=window, now=now + .5)[2] is True
     # Equality remains included, but reuse stops at the boundary.
     assert 'child' in ids(select(rows, window=window, now=now + 1))
     after = select(rows, window=window, now=now + 1.01)
-    assert set(ids(after)) == {'pinned', 'hermes'}
+    assert set(ids(after)) == {'pinned'}
     rewind = select(rows, window=window, now=now)
     assert rewind[2] is False
     assert 'child' in ids(rewind) and 'parent' in ids(rewind)

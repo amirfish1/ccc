@@ -221,7 +221,7 @@ def test_archive_list_projection_keeps_renderer_and_lifecycle_contract(monkeypat
     assert len(gzip.compress(slim)) < len(gzip.compress(full)) * 0.75
 
 
-def test_archive_list_window_filters_old_rows_but_keeps_pinned_and_hermes():
+def test_archive_list_window_filters_old_rows_but_keeps_pinned_not_old_hermes():
     now = 2_000_000.0
     rows = [
         {"session_id": "recent", "engine": "claude", "mtime": now - 60},
@@ -231,8 +231,8 @@ def test_archive_list_window_filters_old_rows_but_keeps_pinned_and_hermes():
         {"session_id": "hermes-old", "engine": "hermes", "mtime": now - 8 * 86400},
     ]
 
-    assert [row["session_id"] for row in server._archive_list_project_rows(rows, window="1d", now=now)] == ["recent", "pinned-old", "hermes-old"]
-    assert [row["session_id"] for row in server._archive_list_project_rows(rows, window="7d", now=now)] == ["recent", "week-old", "pinned-old", "hermes-old"]
+    assert [row["session_id"] for row in server._archive_list_project_rows(rows, window="1d", now=now)] == ["recent", "pinned-old"]
+    assert [row["session_id"] for row in server._archive_list_project_rows(rows, window="7d", now=now)] == ["recent", "week-old", "pinned-old"]
     assert [row["session_id"] for row in server._archive_list_project_rows(rows, window="all", now=now)] == ["recent", "week-old", "old", "pinned-old", "hermes-old"]
 
 

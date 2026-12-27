@@ -7053,17 +7053,13 @@ class TestServerImports(unittest.TestCase):
         for field in ("c.source_platform", "c.hermes_source", "c.model", "c.engine"):
             self.assertIn(field, body, f"renderArchiveList search should include {field}")
 
-    def test_hermes_rows_exempt_from_recency_windows(self):
-        """Hermes rows are first-class / always-visible: they must be exempt
-        from every client-side recency window (global recency, In Progress
-        window, archive window) the same way pinned rows are. Otherwise old
-        Hermes conversations silently vanish from the default view even though
-        the API returns them."""
+    def test_hermes_rows_obey_time_window_but_not_recent_only(self):
+        """The 8h/1d/7d window hides old Hermes rows like any other engine
+        (CCC-1060). The separate "recent only" filter still exempts them."""
         app_js = conversation_source()
-        # All three window filters use the hermes exemption clause.
         self.assertIn(
-            "row.pinned || row.source === 'hermes' || row.engine === 'hermes'",
-            app_js, "archive window must exempt Hermes rows")
+            "row.pinned || row.source === 'eve' || row.engine === 'eve'",
+            app_js, "archive window must not exempt Hermes rows")
         self.assertIn(
             "showRecentOnly && !isCurrentlyOpen && c.source !== 'hermes' && c.engine !== 'hermes'",
             app_js, "global recency filter must exempt Hermes rows")

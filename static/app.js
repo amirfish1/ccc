@@ -6401,8 +6401,7 @@
   }
   function _archiveWindowAllowsRow(row, cutoff = _archiveWindowCutoff()) {
     if (!cutoff) return true;
-    if (row && (row.pinned || row.source === 'hermes' || row.engine === 'hermes'
-        || row.source === 'eve' || row.engine === 'eve')) return true;
+    if (row && (row.pinned || row.source === 'eve' || row.engine === 'eve')) return true;
     return _archiveWindowRowTs(row) >= cutoff;
   }
   const OPEN_ASK_RECENT_S = 48 * 3600;
@@ -45278,11 +45277,6 @@
     // `modified` timestamp) is silently unsearchable by title. Bypass the
     // window when `q` is set; the substring filter + history union below
     // narrow it back down.
-    // Hermes rows are exempt from the time window (like pinned rows). A Hermes
-    // session is a conversation, not transient coding work, and is first-class
-    // / always-visible by design (matches the server-side non-repo-scoping).
-    // Without this, old Hermes chats silently vanish in the all-repos view and
-    // the only window control lives in the Archived section header.
     const _windowCandidates = (_arcWindowCutoff && !searchKey)
       ? archiveRows.filter(c => _archiveWindowAllowsRow(c, _arcWindowCutoff)
         || isRecentOpenAskRow(c) || _rowHasApprovalAsk(c))

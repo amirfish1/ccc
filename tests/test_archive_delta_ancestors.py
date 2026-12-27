@@ -35,7 +35,7 @@ def test_delta_resends_only_context_ancestors_and_changed_rows(monkeypatch, wind
 
     monkeypatch.setattr(server, '_archive_list_window_allows_row', counted)
     result = server._archive_list_delta_payload(state, token, rows, window=window, now=now)
-    assert result['ids'] == ['child', 'pinned', 'import', 'moved', 'boundary',
+    assert result['ids'] == ['child', 'pinned', 'moved', 'boundary',
                              'parent', 'grandparent']
     assert [r['session_id'] for r in result['conversations']] == ['child', 'parent', 'grandparent']
     assert calls == [r['session_id'] for r in rows]
@@ -47,7 +47,7 @@ def test_delta_resends_only_context_ancestors_and_changed_rows(monkeypatch, wind
     # Expiry drops direct activity and its context-only ancestors together.
     result = server._archive_list_delta_payload(state, token, rows, window=window,
                                                now=now + seconds + 1)
-    assert result['ids'] == ['pinned', 'import']
+    assert result['ids'] == ['pinned']
 
 
 def test_all_window_does_not_resend_unchanged_ancestors(monkeypatch):
