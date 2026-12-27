@@ -18516,7 +18516,13 @@
     padding: 10px;
     background: var(--bg);
   }
+  .file-viewer-media-stage.is-image {
+    /* Auto margins center small images without pushing overflow past the scroll origin. */
+    justify-content: flex-start;
+    align-items: flex-start;
+  }
   .file-viewer-media-stage.is-image img {
+    flex: none;
     display: block;
     max-width: none;
     max-height: none;

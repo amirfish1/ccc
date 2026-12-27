@@ -141,6 +141,26 @@ test('Artifacts open in the RHS status rail on desktop and fall back to lightbox
     assert.equal(imgCheck.sideBySide, true, 'Session stays on the left while artifact shows on the right');
     assert.equal(imgCheck.expandedCalls, 1);
 
+    // Zoom beyond both dimensions, then pan to each corner.
+    await page.click('[data-fv-zoom="actual"]');
+    await page.click('[data-fv-zoom="in"]');
+    const edges = await page.$eval('.file-viewer-media-stage.is-image', stage => {
+      const img = stage.querySelector('img');
+      const view = stage.getBoundingClientRect();
+      stage.scrollTo(0, 0);
+      const start = img.getBoundingClientRect();
+      stage.scrollTo(stage.scrollWidth, stage.scrollHeight);
+      const end = img.getBoundingClientRect();
+      return { width: start.width, left: start.left - view.left, top: start.top - view.top,
+        right: view.right - end.right, bottom: view.bottom - end.bottom };
+    });
+    assert.equal(edges.width, 1800);
+    assert.ok(edges.left >= 0 && edges.top >= 0 && edges.right >= 0 && edges.bottom >= 0,
+      'All image edges must be reachable: ' + JSON.stringify(edges));
+    await page.click('[data-fv-zoom="fit"]');
+    assert.ok(await page.$eval('.file-viewer-media-stage.is-image', stage =>
+      stage.scrollWidth === stage.clientWidth && stage.scrollHeight === stage.clientHeight));
+
     // 2. HTML / PDF frame opens in RHS bar with iframe.
     await page.evaluate(() => {
       window.ctrl.openArtifactViewer('about:blank', { kind: 'frame', title: 'report.pdf', filePath: '/tmp/report.pdf' });
