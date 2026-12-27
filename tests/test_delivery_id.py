@@ -275,6 +275,30 @@ def test_control_plane_call_carries_the_bound_id(monkeypatch):
     assert "delivery_id" not in seen[2][1]["args"], "no binding, no id"
 
 
+def test_first_worker_call_can_bind_delivery_id(tmp_path):
+    # This module imports server at collection time. Use a fresh interpreter
+    # so a previous test cannot have registered the text normalizer.
+    import os
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [sys.executable, "-c", """
+from types import SimpleNamespace
+from worker_engines import EngineHost
+from ccc_server import delivery
+
+host = EngineHost(SimpleNamespace(ledger=None))
+host._call_unbound = lambda *a, **kw: delivery.adopt("hello")
+assert host._call("codex", "resume", {"text": "hello", "delivery_id": "first"}) == "first"
+assert delivery.bound_id() is None
+"""],
+        cwd=Path(__file__).resolve().parents[1],
+        env=dict(os.environ, CCC_TEST_ISOLATION="1", CCC_STATE_DIR=str(tmp_path)),
+        check=True, timeout=30,
+    )
+
+
 def test_worker_rebinds_the_id_around_the_engine_call(queue_env, monkeypatch):
     from unittest import mock
     from worker_engines import EngineHost

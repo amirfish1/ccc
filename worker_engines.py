@@ -478,6 +478,9 @@ class EngineHost:
         delivery_id = args.pop("delivery_id", None)
         if not delivery_id:
             return self._call_unbound(engine, operation, args, query=query)
+        # A delivery can be the first operation after worker startup.
+        # Binding needs the text normalizer registered by the lazy server import.
+        self._legacy()
         from ccc_server import delivery as _delivery
         return _delivery.within(
             delivery_id, args.get("text") or args.get("prompt") or "",
