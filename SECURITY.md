@@ -93,7 +93,7 @@ files. Reporting never sends a reply to the reported conversation.
 
 ## Reporting a vulnerability
 
-For non-sensitive issues, open a GitHub issue. For anything that could enable arbitrary code execution, credential theft, or escape the localhost boundary, **do not file a public issue**. Email the maintainer (see `LICENSE` for the contact handle) with:
+For non-sensitive issues, open a GitHub issue. For anything that could enable arbitrary code execution, credential theft, or escape the localhost boundary, **do not file a public issue**. [Report it privately on GitHub](https://github.com/amirfish1/ccc/security/advisories/new), where only you and the maintainer can see it, with:
 
 - A description of the issue.
 - Steps to reproduce.
