@@ -102,16 +102,16 @@
       const engine=el('select');for(const id of engines)option(engine,id,api.label(id));if(!engines.includes(entry.engine))option(engine,entry.engine,entry.engine+' · stored, unsupported');engine.value=entry.engine;
       const model=el('select');modelSelect(model,entry.engine,entry.model,false,{engines,disabled:draft.disabled_engines || []});
       const effort=el('select');effortSelect(effort,entry.engine,entry.effort);
-      engine.dataset.cccSlider='engine';model.dataset.cccSlider='model';effort.dataset.cccSlider='effort';
-      for(const [labelText,node] of [['Engine',engine],['Model',model],['Effort',effort]]) { const label=el('label',labelText);label.append(node);row.append(label); }
+      for(const [labelText,node] of [['Engine',engine],['Model',model],['Effort',effort]]) { const label=el('label');label.append(el('span',labelText),node);row.append(label); }
       const routeHint=el('small',null,'routing-engine-hint');engine.after(routeHint);
       window.cccChoiceEligibility?.decorate(engine,{routeHint,kind:'engine',engine:()=>engine.value,context:()=>({engines,disabled:draft.disabled_engines || []})});
       window.cccChoiceEligibility?.decorate(model,{kind:'model',engine:()=>engine.value,context:()=>({engines,disabled:draft.disabled_engines || []})});
       engine.addEventListener('change',()=>{entry.engine=engine.value;entry.model='';entry.effort='';changed();redraw()[index]?.querySelectorAll('select')[1]?.focus();});
       model.addEventListener('change',()=>{entry.model=model.value;changed();});effort.addEventListener('change',()=>{entry.effort=effort.value;changed();});
       const actions=el('div',null,'routing-policy-toolbar');
-      for(const [label,delta] of [['Move up',-1],['Move down',1]])actions.append(button(label,()=>{const other=index+delta;[rows[index],rows[other]]=[rows[other],rows[index]];changed();redraw()[other]?.querySelector('select')?.focus();},index+delta<0||index+delta>=rows.length));
-      actions.append(button('Remove route',()=>{rows.splice(index,1);changed();const left=redraw();(left[Math.min(index,rows.length-1)]?.querySelector('select')||chainNode(name).lastElementChild)?.focus();}));row.append(actions);container.append(row);
+      const icon=(glyph,name,fn,disabled)=>{const node=button(glyph,fn,disabled);node.title=name;node.setAttribute('aria-label',name);actions.append(node);};
+      for(const [label,glyph,delta] of [['Move up','↑',-1],['Move down','↓',1]])icon(glyph,label,()=>{const other=index+delta;[rows[index],rows[other]]=[rows[other],rows[index]];changed();redraw()[other]?.querySelector('select')?.focus();},index+delta<0||index+delta>=rows.length);
+      icon('×','Remove route',()=>{rows.splice(index,1);changed();const left=redraw();(left[Math.min(index,rows.length-1)]?.querySelector('select')||chainNode(name).lastElementChild)?.focus();});row.append(actions);container.append(row);
     });
     if(!rows.length)container.append(el('p',worker?'No replacement candidates configured.':'No route configured for this capability.'));
     container.append(button('Add route',()=>{const engine=engines.find(id=>!worker||!rows.some(row=>row.engine===id))||engines[0];rows.push({engine,model:'',effort:'',origin:null});changed();redraw()[rows.length-1]?.querySelectorAll('select')[1]?.focus();},rows.length>=4));

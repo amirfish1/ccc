@@ -36520,11 +36520,24 @@ body.has-settings-modal-open #cccNotifyStack { z-index: 9998; }
 #routingPolicyEditor { min-width: 0; }
 .routing-policy-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0; }
 .routing-policy-toolbar select { flex: 1 1 170px; min-width: 0; }
-.routing-policy-route { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 16px 0; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; min-width: 0; }
-.routing-policy-route label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.routing-policy-route .routing-policy-toolbar { grid-column: 1 / -1; margin: 4px 0; }
-/* The sliders' widths are flex bases, which a column label turns into height. */
-.routing-policy-route .ccc-slider { flex: 0 0 auto; width: 100%; min-width: 0; flex-wrap: wrap; }
+.routing-policy-chain { container-type: inline-size; }
+.routing-policy-route { border: 0; border-bottom: 1px solid var(--border); padding: 8px 0; margin: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) minmax(0,1fr) auto; align-items: center; gap: 12px; min-width: 0; }
+/* Position already says which route is first; keep the name for screen readers. */
+.routing-policy-route legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.routing-policy-route label { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.routing-policy-route label select { flex: 1 1 0; width: 100%; min-width: 0; }
+.routing-policy-route .routing-engine-hint { display: none; flex: 0 1 auto; min-width: 0; }
+.routing-policy-route label:has(option:checked:disabled) .routing-engine-hint { display: block; }
+.routing-policy-route .routing-policy-toolbar { flex-wrap: nowrap; gap: 4px; margin: 0; }
+/* Too narrow for names beside the values: keep the values, hide the names. */
+@container (min-width: 561px) and (max-width: 760px) {
+  .routing-policy-route { gap: 8px; }
+  .routing-policy-route label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@container (max-width: 560px) {
+  .routing-policy-route { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .routing-policy-route label > span { flex: 0 0 4em; }
+}
 .ao-exception-add { width: auto; }
 /* The capability catalog repeats Voice, Remote access and Free models. */
 .settings-modal #settingsSection-capabilities.is-tucked { display: none !important; }
@@ -36552,7 +36565,6 @@ body.has-settings-modal-open #cccNotifyStack { z-index: 9998; }
 #routingPolicyEditor .eng-tuple .ccc-slider-model { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
 .routing-policy-chain { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 4px; }
 .routing-policy-chain h3 { font-size: 15px; }
-@media (max-width: 600px) { .routing-policy-route { grid-template-columns: 1fr; } }
 
 .settings-modal.is-first-run #routingPolicyEditor .eng-defaults { display: block !important; }
 
