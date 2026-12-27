@@ -92,7 +92,23 @@ def test_open_questions_are_the_sessions_own_unanswered_tags(monkeypatch):
     monkeypatch.setattr(session_brief._qtags, "payload", lambda tickets=None: {"questions": [
         q("[Q1:a]", "me"), q("[Q2:b]", "me", answered=True), q("[Q3:c]", "other")]})
     assert session_brief._open_questions({"me"}) == [
-        {"tag": "[Q1:a]", "question": "[Q1:a] Which colour?", "ticket": ""}]
+        {"tag": "[Q1:a]", "question": "[Q1:a] Which colour?", "ticket": "",
+         "text": "more"}]
+
+
+def test_open_questions_carry_the_explanation_for_the_newest_only(monkeypatch):
+    def q(n):
+        tag = f"[Q{n}:x]"
+        return {"tag": tag, "answered": False, "first": {"sid": "me", "text": (
+            f"intro\n## {tag} Principle\n> the rule\n<!-- Q_ACTION: [] -->\nwhat stays yours\n"
+            "<session-state>\nDID: x\n</session-state>")}}
+
+    monkeypatch.setattr(session_brief._qtags, "payload",
+                        lambda tickets=None: {"questions": [q(n) for n in range(1, 6)]})
+    texts = [o["text"] for o in session_brief._open_questions({"me"})]
+    assert texts[:2] == ["", ""]
+    assert all("the rule" in t and "what stays yours" in t for t in texts[2:])
+    assert not any("Q_ACTION" in t or "DID" in t or "intro" in t for t in texts)
 
 
 def test_branch_prefers_the_transcript_tail(tmp_path):

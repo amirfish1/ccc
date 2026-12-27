@@ -1289,6 +1289,10 @@ def cmd_brief(args):
             ticket = f" ({q['ticket']})" if q.get("ticket") else ""
             text = q.get("question") or q["tag"]
             print(f"    - {text if q['tag'] in text else q['tag'] + ' ' + text}{ticket}")
+            if q.get("text"):
+                print("      as first asked (read this before restating or revising it):")
+                for line in q["text"].splitlines():
+                    print(f"        {line}" if line.strip() else "")
     limits = payload.get("owner_limits") or []
     if limits:
         print("  possible limits (the user's words, matched by phrase):")

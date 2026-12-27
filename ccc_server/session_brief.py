@@ -50,6 +50,10 @@ ASK_CHARS = 400
 # really like" lost the API check the owner asked for).
 LAST_ASK_CHARS = 1500
 OPEN_ITEMS_CAP = 8
+# A heading alone sent a continuation off to invent its own version of an open
+# question, so the newest ones also carry the explanation that was shown.
+QUESTION_TEXT_CHARS = 3000
+QUESTION_TEXT_CAP = 3
 # A CCC session-state footer: the machine JSON sits in an HTML comment that
 # otherwise eats the reply's character budget.
 _FOOTER_COMMENT_RE = re.compile(r"<!--\s*NEXT_ACTION:.*?-->", re.S)
@@ -321,13 +325,20 @@ def _open_questions(sids: set[str]) -> list[dict]:
         asked_by = {q["first"].get("sid"), (q.get("ticket") or {}).get("session_id")}
         if q.get("answered") or not sids & asked_by:
             continue
-        line = next((l for l in (q["first"].get("text") or "").splitlines() if q["tag"] in l), "")
+        asked = q["first"].get("text") or ""
+        line = next((l for l in asked.splitlines() if q["tag"] in l), "")
+        shown = re.sub(r"<!--.*?-->", "", asked.split("<session-state>", 1)[0], flags=re.S)
+        _, found, after = shown.partition(line) if line else ("", "", "")
         out.append({
             "tag": q["tag"],
             "question": _truncate(line.replace("**", "").strip(" #*->"), ASK_CHARS),
             "ticket": (q.get("ticket") or {}).get("ref", ""),
+            "text": _truncate(after.strip(), QUESTION_TEXT_CHARS) if found else "",
         })
-    return out[-_BRIEF_LIST_CAP:]
+    out = out[-_BRIEF_LIST_CAP:]
+    for q in out[:-QUESTION_TEXT_CAP]:
+        q["text"] = ""
+    return out
 
 
 def _branch(path: str, commits: dict) -> str:
