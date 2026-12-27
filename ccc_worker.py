@@ -133,6 +133,13 @@ class WorkerRuntime:
                 # The token is the lease: only its owner renews or lifts it.
                 if params.get("enabled") is False:
                     return codex_restart_gate.release(params.get("token"))
+                # ACP turns (Devin, Kimi, ...) run on this process's pipes and
+                # die with it, so they refuse a restart too (CCC-1067).
+                server_mod = sys.modules.get("server")
+                acp_turns = server_mod._acp_live_turns() if server_mod else []
+                if acp_turns:
+                    return {"ok": True, "frozen": False, "reason": "acp_turns",
+                            "live_turns": len(acp_turns), "threads": acp_turns}
                 return codex_restart_gate.acquire(
                     reason=params.get("reason") or "",
                     ttl_s=params.get("ttl_s") or codex_restart_gate.DEFAULT_TTL_S,

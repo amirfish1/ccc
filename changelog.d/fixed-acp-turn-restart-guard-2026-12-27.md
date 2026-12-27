@@ -1,0 +1,1 @@
+- A worker restart now waits while a Devin, Kimi or other ACP agent turn is running, instead of cutting it off.

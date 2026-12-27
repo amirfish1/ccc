@@ -653,6 +653,27 @@ def _acp_session(harness, sid, create=False, cwd=""):
     return state
 
 
+# A turn older than this no longer holds a restart back, so one stuck turn
+# cannot keep the worker on old code for good.
+_ACP_RESTART_HOLD_S = 3600
+
+
+def _acp_live_turns(now=None):
+    """"harness:sid" for ACP turns a worker restart would cut off (CCC-1067).
+
+    The agent runs over this process's stdio pipe, so losing the process ends
+    its turn. Lock-free: health must stay fast.
+    """
+    cutoff = (time.time() if now is None else now) - _ACP_RESTART_HOLD_S
+    live = []
+    for harness, sessions in list(_core._ACP_SESSION_STATE.items()):
+        for sid, state in list(sessions.items()):
+            turn = state.get("active_turn")
+            if turn and float(turn.get("started_at") or 0) >= cutoff:
+                live.append(f"{harness}:{sid}")
+    return live
+
+
 def _acp_transcript_last_line(harness, sid):
     """Return the highest `line` value in the ACP transcript, or 0.
 

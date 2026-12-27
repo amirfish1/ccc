@@ -26546,6 +26546,17 @@ def _codex_restart_freeze(reason, *, allow_codex_interrupt=False, drain=False):
         }
     if resp.get("ok") and resp.get("frozen"):
         resp = {"ok": False, "error": "worker froze without a lease token"}
+    if resp.get("ok") and resp.get("reason") == "acp_turns":
+        turns = resp.get("threads") or []
+        return False, {
+            "ok": False,
+            "code": "acp_turns_running",
+            "error": (f"{len(turns)} agent turn(s) are running in the worker "
+                      f"({', '.join(turns[:3])}); a worker restart would "
+                      "interrupt them. Retry when they finish, or pass "
+                      "allow_codex_interrupt=true to restart anyway."),
+            "threads": turns,
+        }
     if resp.get("ok") and resp.get("reason") not in (None, "live_turns"):
         reason = str(resp.get("reason") or "unknown")
         detail = ("Codex threads are loaded, so a turn could still start"

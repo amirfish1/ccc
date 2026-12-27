@@ -2110,6 +2110,7 @@ _RESTART_PATHS = {"all": "/api/restart/all", "dashboard": "/api/restart", "worke
 _WORKER_RESTART_REFUSALS = frozenset({
     "codex_gate_unsupported", "codex_restart_in_progress",
     "codex_state_unavailable", "codex_turns_running",
+    "acp_turns_running",
 })
 
 
