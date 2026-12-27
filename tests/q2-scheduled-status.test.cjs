@@ -11,20 +11,20 @@ function fn(name) {
   return source.slice(start, end);
 }
 const helpers = ['esc', 'projectKey', 'hasClaimMetadata', 'hasLiveClaim', 'isStaleClaim',
-  'isUnverifiedClaim', 'statusOf', 'isLiveWip', 'attentionOf', 'isRunQueued', 'ticketRow'];
+  'isUnverifiedClaim', 'statusOf', 'isLiveWip', 'attentionOf', 'isRunQueued', 'ticketChips', 'ticketRow'];
 const state = { workers: [], queues: [], ref: '', viewAll: false };
 const closeAttempts = new Map();
 const { ticketRow, isStaleClaim, isRunQueued, statusOf } = new Function('window', 'state', 'closeAttempts', `
   const titleOf = it => it.title || it.ref;
   const unresolvedNotes = () => [];
   const relTime = () => '1m ago';
-  const statusLabel = st => st;
+  const statusLabel = st => st.replace(/_/g, ' ');
   const withMachine = by => by;
   const ghLabels = () => [];
   const stagesOf = () => null;
   const isNewTicket = () => false;
   const ICON_TINY_STOP = '', ICON_TINY_PLAY = '';
-  const ticketChips = it => '<span>' + (attentionOf(it)?.label || '') + '</span>';
+  const READY_OK = {}, READY_SHORT = {};
   ${helpers.map(fn).join('\n')}
   return { ticketRow, isStaleClaim, isRunQueued, statusOf };
 `)({ QueueAttention: QA }, state, closeAttempts);
@@ -88,4 +88,23 @@ test('a pending close takes precedence over the row run control', () => {
     closeAttempts.delete(it.ref);
   }
   assert.match(ticketRow(it), /data-q2-run=/);
+});
+
+test('answer receipts stay in tooltips while rows show the effective status', () => {
+  for (const phase of ['handed_off', 'queued', 'delivering', 'affinity', 'delivered']) {
+    const it = item({ pending_answer: { state: phase } });
+    const html = ticketRow(it);
+    assert.match(html, /data-attention="answer-[^"]+" title="[^"]+">open<\/span>/);
+    assert.match(html, /class="q2-tstatus">open<\/span>/);
+    if (phase === 'handed_off') assert.match(html, /next worker gets it/);
+  }
+  state.workers = [{ queue: 'DEMO', worker_id: 'active' }];
+  try {
+    const html = ticketRow(item({ status: 'in_progress', claimed_by: 'active',
+      pending_answer: { state: 'delivered' } }));
+    assert.match(html, /data-attention="answer-working"[^>]*>in progress<\/span>/);
+    assert.match(html, /class="q2-tstatus">in progress<\/span>/);
+  } finally {
+    state.workers = [];
+  }
 });

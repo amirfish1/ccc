@@ -37606,8 +37606,10 @@
         if (att && att.key === 'gate') {
           c.push('<span class="fq-chip fq-gated" title="' + escapeAttr(att.title) + '">GATE</span>');
         } else if (att) {
+          // Answer delivery belongs in the tooltip and ticket detail.
+          const label = att.tone === 'answer' ? _effectiveStatus(it).replace(/_/g, ' ') : att.label;
           c.push('<span class="fq-chip fq-att fq-att-' + escapeAttr(att.tone) + (att.owner ? ' fq-blocked' : '')
-            + '" data-attention="' + escapeAttr(att.key) + '" title="' + escapeAttr(att.title) + '">' + escapeHtml(att.label) + '</span>');
+            + '" data-attention="' + escapeAttr(att.key) + '" title="' + escapeAttr(att.title) + '">' + escapeHtml(label) + '</span>');
         }
         const reason = window.QueueAttention?.blockReason(it);
         if (reason) c.push('<span class="fq-chip" title="' + escapeAttr(reason.categorySource + ': ' + reason.text) + '">' + escapeHtml(reason.category) + '</span>');
@@ -37706,7 +37708,7 @@
           : (att && att.key === 'deferred' ? att.label + ' - ' : '')
             + (stageToneTitle ? stageToneTitle + ' - ' : '') + 'Run this ticket';
         const statusTitle = (att && att.key === 'deferred') ? att.title : (blocked && att) ? att.label : blocked ? 'needs input' : hasUnresolved ? 'closed - unresolved follow-up'
-          : (att && att.tone === 'answer') ? att.label
+          : (att && att.tone === 'answer') ? att.title
           : (stageTone && !queuedToRun) ? stageToneTitle
           : unverifiedClaim ? 'claimed by ' + String(it.claimed_by || '') + ', liveness unverified'
           : staleClaim ? 'stale claim - no current live worker'

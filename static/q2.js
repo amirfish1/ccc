@@ -2249,8 +2249,9 @@
     } else {
       var att = attentionOf(it);
       if (att && !att.owner) {
+        var chipLabel = att.tone === 'answer' ? statusLabel(statusOf(it)) : att.label;
         c.push('<span class="q2-tchip q2-att is-att-' + esc(att.tone) + '" data-attention="' + esc(att.key) + '"'
-          + ' title="' + esc(att.title) + '">' + esc(att.label) + '</span>');
+          + ' title="' + esc(att.title) + '">' + esc(chipLabel) + '</span>');
       }
     }
     if (it.type) {
@@ -2482,9 +2483,6 @@
       : (st === 'blocked' && att) ? (att.owner ? statusLabel(st) : att.label)
       // A future defer is a scheduled check, not plain "open" work (CCC-244).
       : (att && att.key === 'deferred') ? att.label
-      // An answer in flight (queued/sending) or received names that state, so
-      // the status word never reads plain "in progress" over an amber chip.
-      : (att && att.tone === 'answer') ? att.label
       : statusLabel(st);
     // Hover-only detail for the stale-claim dot: names the actual source
     // (workers.json + a liveness check) so "stale claim" isn't an opaque
