@@ -20,9 +20,9 @@ function localSearch(q, data = rows, decorate = identity) {
   return vm.runInNewContext(fn + '\nfilterConversations(query);', context);
 }
 function archiveSearch(q) {
-  const start = source.indexOf('    let rows = q ? byFolder.filter(c =>');
+  const start = source.indexOf('    const words = q && sidebarSearchWords(');
   const end = source.indexOf(') : byFolder;', start) + ') : byFolder;'.length;
-  return vm.runInNewContext(source.slice(start, end) + '\nrows;', { q, byFolder: rows, rowMatchesEffortQuery: () => false });
+  return vm.runInNewContext(functions(['sidebarSearchWords', 'splitConversationSearch']) + source.slice(start, end) + '\nrows;', { q, filter: q, byFolder: rows, rowMatchesEffortQuery: () => false });
 }
 for (const [name, search] of [['local', localSearch], ['archive', archiveSearch]]) {
   test(name + ': pinned sessions must match a nonempty query', () => {
@@ -87,14 +87,28 @@ test('history and recall receive the same global positive query', async () => {
       return { ok: true, json: async () => ({ results: [url.pathname] }) };
     },
   };
-  vm.runInNewContext(functions(['splitConversationSearch', '_fetchHistoryAugment']), context);
+  vm.runInNewContext(functions(['splitConversationSearch', 'sidebarSearchWords', '_fetchHistoryAugment']), context);
   await context._fetchHistoryAugment(query);
   assert.deepEqual(requests, [
-    ['/api/search-history', { q: 'Release notes', limit: '50', since: '90d' }],
-    ['/api/search-recall-sessions', { q: 'Release notes', limit: '50' }],
+    ['/api/search-history', { q: '"Release" AND "notes"', limit: '50', since: '90d' }],
+    ['/api/search-recall-sessions', { q: '"Release" AND "notes"', limit: '50' }],
   ]);
   assert.deepEqual(merged.sort(), [
     ['release notes -draft', '/api/search-history'],
     ['release notes -draft', '/api/search-recall-sessions'],
   ]);
+});
+
+test('archive requires all plain words in any order', () => {
+  assert.equal(archiveSearch('notes release')[0].id, 'pinned');
+  assert.equal(archiveSearch('notes indexing').length, 0);
+});
+
+test('advanced queries, ticket refs and single words keep their syntax', () => {
+  const context = {};
+  vm.runInNewContext(functions(['sidebarSearchWords']), context);
+  for (const query of ['one', 'one OR two', 'one NOT two', '"one two"', 'one* two', 'BUG-1 BUG-2']) {
+    assert.equal(context.sidebarSearchWords(query), null);
+  }
+  assert.deepEqual(Array.from(context.sidebarSearchWords('café  東京')), ['café', '東京']);
 });

@@ -23422,7 +23422,7 @@
     }
     return { counts: {alltickets: tickets.alltickets.size, ideas: tickets.ideas.size,
       smallbugs: tickets.smallbugs.size, workers, coding: codingCount}, sessionId: _allTabSessionId, parentId: _allTabParentId,
-      hasClients, byId: _allTabById, laneFor, ticketFor: _ideaTicketFor, parentIds, workerSessionIds: _wtWorkerSessionIds,
+      hasClients, sessionAllowed, byId: _allTabById, laneFor, ticketFor: _ideaTicketFor, parentIds, workerSessionIds: _wtWorkerSessionIds,
       ideaTicketsOn: _ideaTicketsOn, ticketlessInAll, ticketView, ticketViewLane, otherLane, explicitlyOther, matches,
       // Ticket view: the owner's own tickets share the page with the worker
       // fleet, so a busy queue cannot push a Features ticket off it.
@@ -23676,10 +23676,22 @@
       _clientSessionsPresent = _sidebarLanes.hasClients;
       try { if (typeof _syncMobileBottomNav === 'function') _syncMobileBottomNav(); } catch (_) {}
     }
-    if (_ipSearchActive) convs = convs.filter(row => _sidebarLanes.matches(row, _sidebarTab, true));
+    // Keep the selected tab first. A narrow transcript hit may live in a
+    // different lane, even when its subject is the selected client.
+    const otherSearchHits = new Set();
+    if (_ipSearchActive) {
+      const includeOther = ['archived', 'coding', 'inprogress', 'alltickets', 'ideas', 'smallbugs'].includes(_sidebarTab)
+        && sidebarSearchWords(splitConversationSearch(_ipSearchValue).positive);
+      convs = convs.filter(row => {
+        if (_sidebarLanes.matches(row, _sidebarTab, true)) return true;
+        if (!includeOther || !row._historyMatch || row.trashed || !_sidebarLanes.sessionAllowed(row)) return false;
+        otherSearchHits.add(row.session_id || row.id);
+        return true;
+      });
+    }
     const _sidebarFullRows = convs;
     const _sidebarMembership = {
-      matches: row => _sidebarLanes.matches(row, _sidebarTab, _ipSearchActive),
+      matches: row => otherSearchHits.has(row.session_id || row.id) || _sidebarLanes.matches(row, _sidebarTab, _ipSearchActive),
       priority: row => !_ipSearchActive && _sidebarLanes.priority(row, _sidebarTab),
       parentIds: _sidebarLanes.parentIds, search: _ipSearchActive,
     };
@@ -26346,10 +26358,17 @@
     // search too, at the relevance position of its best match. CCC-216: like
     // Features, the row is the ticket's newest session (opening an older leg
     // only showed "Go to newer session"); it borrows the match snippet.
+    const isOtherHit = row => otherSearchHits.has(row.session_id || row.id);
+    // Collapse tickets using the selected lane's newest session only there.
+    // Elsewhere open the matching transcript, in index relevance order.
+    const otherRows = _textSearchConvs.filter(isOtherHit);
+    const hitRank = row => _historyState.map.get(row.session_id || row.id)?.rank ?? Infinity;
+    otherRows.sort((a, b) => hitRank(a) - hitRank(b));
     const _textSearchRows = (() => {
-      if (!ideaTicketsOn()) return _textSearchConvs;
-      const refs = new Set(_textSearchConvs.map(c => c && c.idea_ticket && c.idea_ticket.ref).filter(Boolean));
-      if (!refs.size) return _textSearchConvs;
+      const localRows = _textSearchConvs.filter(row => !isOtherHit(row));
+      if (!ideaTicketsOn()) return localRows;
+      const refs = new Set(localRows.map(c => c && c.idea_ticket && c.idea_ticket.ref).filter(Boolean));
+      if (!refs.size) return localRows;
       const newestByRef = new Map();
       const { excluded } = splitConversationSearch(_qActive);
       const rowTs = r => Number(r.mtime || r.modified || 0);
@@ -26362,7 +26381,7 @@
       }));
       const seenRefs = new Set();
       const out = [];
-      _textSearchConvs.forEach(c => {
+      localRows.forEach(c => {
         const ref = c && c.idea_ticket && c.idea_ticket.ref;
         if (!ref) { out.push(c); return; }
         if (seenRefs.has(ref)) return;
@@ -26379,15 +26398,17 @@
       });
       return out;
     })();
-    const _textSearchRowsHtml = _textSearchRows.length
+    const searchSection = (rows, label, hint) => rows.length
       ? '<div class="conv-repo-search-section" data-role="text-search-section">'
         + '<div class="conv-repo-search-header">'
-        + '<span class="conv-repo-search-label">Search results</span>'
-        + '<span class="conv-repo-search-hint">' + _textSearchRows.length + ' in this tab</span>'
+        + '<span class="conv-repo-search-label">' + label + '</span>'
+        + '<span class="conv-repo-search-hint">' + rows.length + hint + '</span>'
         + '</div><div class="conv-repo-search-list">'
-        + _textSearchRows.map(c => _renderRow(c)).join('')
+        + rows.map(c => _renderRow(c)).join('')
         + '</div></div>'
       : '';
+    const _textSearchRowsHtml = searchSection(_textSearchRows, 'Search results', ' in this tab')
+      + searchSection(otherRows, 'Other tabs', otherRows.length === 1 ? ' match' : ' matches');
     const _repoSearchRowsHtml = (() => {
       if (!_repoSearchActive) return '';
       const cards = _repoSearchActive.order
@@ -41847,10 +41868,13 @@
       _historyState.map = new Map();
     }
     const map = _historyState.map;
+    let rank = 0;
     for (const r of (Array.isArray(results) ? results : [])) {
+      rank++;
       const sid = r && r.session_id;
       if (!sid) continue;
       const hit = {
+        rank,
         snippet: r.snippet || '',
         ts: _historyTsSeconds(r.ts_unix || 0),
         cwd: r.cwd || '',
@@ -41923,6 +41947,16 @@
 
   // Shared conversation-core.js: _decorateWithHistoryMatches.
 
+  // The index normally retrieves sessions matching ANY word for broad
+  // recall. Narrow plain sidebar searches as the user adds words, before
+  // each endpoint caps results. Leave advanced FTS expressions untouched.
+  function sidebarSearchWords(query) {
+    const words = query.trim().split(/\s+/);
+    return words.length > 1 && words.every(word =>
+      /^[\p{L}\p{M}\p{N}]+$/u.test(word) && !/^(AND|OR|NOT|NEAR)$/.test(word))
+      ? words : null;
+  }
+
   function _fetchHistoryAugment(query) {
     const q = (query || '').trim();
     const qLower = q.toLowerCase();
@@ -41947,7 +41981,9 @@
     // Sidebar conversation search is global. There is no visible repo-scope
     // control here, so silently narrowing history search to the active repo
     // hides relevant sessions and makes the search box feel inconsistent.
-    const params = new URLSearchParams({ q: positive, limit: '50', since: '90d' });
+    const words = sidebarSearchWords(positive);
+    const indexQuery = words ? words.map(word => '"' + word + '"').join(' AND ') : positive;
+    const params = new URLSearchParams({ q: indexQuery, limit: '50', since: '90d' });
     // Auto-enable semantic when the local index has embeddings — the user
     // explicitly asked: "use semantic if it's installed." Status is fetched
     // and cached at startup; we just read the flag here.
@@ -41959,7 +41995,7 @@
       fetch('/api/search-history?' + params.toString())
         .then(r => r.ok ? r.json() : { results: [], _failed: true })
         .catch(() => ({ results: [], _failed: true })), countResults);
-    const recallParams = new URLSearchParams({ q: positive, limit: '50' });
+    const recallParams = new URLSearchParams({ q: indexQuery, limit: '50' });
     const recallReq = _trackConvSearchCall('Recall', '/api/search-recall-sessions',
       fetch('/api/search-recall-sessions?' + recallParams.toString())
         .then(r => r.ok ? r.json() : { results: [], _failed: true })
@@ -45380,6 +45416,12 @@
     // active-chip highlight only. Hiding sessions from other repos breaks
     // worktree sessions and "by time" cross-repo views.
     const byFolder = _windowed;
+    const words = q && sidebarSearchWords(splitConversationSearch(filter).positive);
+    const needles = words ? words.map(word => word.toLowerCase()) : [q];
+    const matchesFields = text => {
+      const lower = text.toLowerCase();
+      return needles.every(term => lower.includes(term));
+    };
     let rows = q ? byFolder.filter(c =>
       // session_id + id let users paste a session UUID into the search box
       // and find the conversation directly — useful when CCC tooling, logs
@@ -45389,8 +45431,7 @@
       // source platform ("cli"/"whatsapp"/"cron"/...), and model — the
       // single-repo path alone had this, leaving the default view unable to
       // surface Hermes rows by platform.
-      ((c.display_name || '') + ' ' + (c.first_message || '') + ' ' + (c.folder_label || '') + ' ' + (c.git_branch || '') + ' ' + (c.branch || '') + ' ' + (c.session_id || '') + ' ' + (c.id || '') + ' ' + (c.engine || '') + ' ' + (c.model || '') + ' ' + (c.source_platform || '') + ' ' + (c.hermes_source || '') + ' ' + (c.hermes_origin || '') + ' ' + (c.hermes_profile || '') + ' ' + (c.hermes_chat_type || ''))
-        .toLowerCase().includes(q) ||
+      matchesFields((c.display_name || '') + ' ' + (c.first_message || '') + ' ' + (c.folder_label || '') + ' ' + (c.git_branch || '') + ' ' + (c.branch || '') + ' ' + (c.session_id || '') + ' ' + (c.id || '') + ' ' + (c.engine || '') + ' ' + (c.model || '') + ' ' + (c.source_platform || '') + ' ' + (c.hermes_source || '') + ' ' + (c.hermes_origin || '') + ' ' + (c.hermes_profile || '') + ' ' + (c.hermes_chat_type || '')) ||
       // Effort is matched separately, not folded into the haystack above, so
       // "low"/"high" stay exact-match only (see rowMatchesEffortQuery).
       rowMatchesEffortQuery(c, q)
