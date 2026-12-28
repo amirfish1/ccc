@@ -1,0 +1,1 @@
+Added an annotate mode to `/view/` app pages: select elements, collect local notes with selectors, context and page state, optionally attach cropped screenshots, then insert the numbered draft into the open session composer without sending it.

@@ -161,6 +161,33 @@ def test_with_app_kit_drawer_keeps_the_page_layout():
     assert 'data-app="demo" data-layout="drawer" defer' in out
 
 
+def test_with_app_annotate_adds_one_local_annotation_script():
+    from ccc_server.app_embed import with_app_annotate
+    page = "<html><head><title>P</title></head><body>App</body></html>"
+    out = with_app_annotate(page, "portfolio")
+    assert '<script src="/static/app-annotate.js" data-app="portfolio" defer></script></head>' in out
+    assert with_app_annotate(out, "portfolio") == out
+    dynamic = "<head></head><script>s.src='/static/app-annotate.js'</script>"
+    assert with_app_annotate(dynamic, "portfolio") == dynamic
+    assert with_app_annotate(page, 'bad"id') == page
+
+
+def test_application_html_includes_annotate_for_user_and_static_apps(tmp_path, monkeypatch):
+    import server
+    user = tmp_path / "user-apps"
+    static = tmp_path / "static-apps"
+    for base in (user, static):
+        app = base / "demo"
+        app.mkdir(parents=True)
+        (app / "index.html").write_text("<head><title>Demo</title></head><body>Demo</body>")
+    (user / "demo" / "app.json").write_text("{}")
+    monkeypatch.setattr(server, "USER_APPS_DIR", user)
+    monkeypatch.setattr(server, "STATIC_DIR", static)
+    assert '/static/app-annotate.js' in server._load_application_html("demo")
+    (user / "demo" / "index.html").unlink()
+    assert '/static/app-annotate.js' in server._load_application_html("demo")
+
+
 def test_page_app_gets_an_agent_folder_without_changing_its_page(tmp_path):
     from ccc_server import app_routines
     app = {"id": "savings", "label": "Savings", "icon": "$", "url": "/savings"}

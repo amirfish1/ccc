@@ -163,6 +163,7 @@ def application_json(html, element_id, data):
 
 
 _KIT_REF = re.compile(r'/static/app-kit\.js')
+_ANNOTATE_REF = re.compile(r'/static/app-annotate\.js')
 
 
 def with_app_kit(html, app_id, drawer=False):
@@ -176,6 +177,17 @@ def with_app_kit(html, app_id, drawer=False):
         return html
     layout = ' data-layout="drawer"' if drawer else ""
     tag = f'<script src="/static/app-kit.js" data-app="{app_id}"{layout} defer></script>'
+    close = re.search(r"</head\s*>", html, re.I)
+    if close:
+        return html[:close.start()] + tag + html[close.start():]
+    return tag + html
+
+
+def with_app_annotate(html, app_id):
+    """Give every app page the local annotation composer flow."""
+    if _ANNOTATE_REF.search(html) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", str(app_id)):
+        return html
+    tag = f'<script src="/static/app-annotate.js" data-app="{app_id}" defer></script>'
     close = re.search(r"</head\s*>", html, re.I)
     if close:
         return html[:close.start()] + tag + html[close.start():]
