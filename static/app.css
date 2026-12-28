@@ -2645,6 +2645,14 @@
   }
   .activity-run-message:has(.activity-run-cancel) { grid-template-columns: var(--activity-run-text-column) auto auto; }
   .activity-run-message .activity-run-cancel { align-self: center; }
+  /* Inline notes follow the selected text in the DOM. Lay them out after
+     the timer and cancel button so they never claim a control column. */
+  .activity-run-message > .ccc-annotation-note {
+    order: 1;
+    grid-column: 1 / -1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .activity-run-message:has(> .activity-run-note:empty),
   .activity-run.is-expanded > .activity-run-message:has(> .activity-run-note) { display: none; }
   .activity-run-timer {
