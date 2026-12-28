@@ -185,8 +185,6 @@ def _lifecycle_sidecar(name):
     """Sticky-map path next to the archive list, so tests that redirect
     ARCHIVED_CONVERSATIONS_FILE to a tmp dir also redirect the sticky map."""
     archived = Path(_core.ARCHIVED_CONVERSATIONS_FILE)
-    if archived == ARCHIVED_CONVERSATIONS_FILE:
-        return ARCHIVE_GRACE_FILE
     return archived.with_name(name)
 
 

@@ -222,3 +222,21 @@ def test_dashboard_tick_wakes_without_list_scan(tmp_path, monkeypatch):
     assert server._load_archived_conversations(sweep=False) == []
     assert server._is_recently_unarchived("tick")
     assert not server._is_recently_unarchived("tick", time.time() + 601)
+
+
+def test_default_lifecycle_paths_keep_wake_badges_separate(tmp_path, monkeypatch):
+    # Exercise the normal server layout, where the module and server paths
+    # are identical. Redirecting only server would skip that case.
+    from ccc_server import log_parse
+    _isolate(tmp_path, monkeypatch)
+    sticky = tmp_path / "archive-sticky.json"
+    monkeypatch.setattr(log_parse, "ARCHIVED_CONVERSATIONS_FILE", server.ARCHIVED_CONVERSATIONS_FILE)
+    monkeypatch.setattr(log_parse, "ARCHIVE_GRACE_FILE", sticky)
+    monkeypatch.setattr(log_parse, "_recently_auto_unarchived", {})
+    server._archive_grace.update({"older": 10, "new": 20})
+    server._save_archive_grace()
+    log_parse._publish_recent_wakes(["wake"], time.time())
+    assert set(json.loads(sticky.read_text())) == {"older", "new"}
+    assert set(json.loads((tmp_path / "archive-wakes.json").read_text())) == {"wake"}
+    log_parse._publish_recent_wakes([], time.time(), clear=["wake"])
+    assert set(json.loads(sticky.read_text())) == {"older", "new"}
