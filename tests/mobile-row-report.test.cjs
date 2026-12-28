@@ -5,6 +5,7 @@ const puppeteer = require('../require-puppeteer.js');
 const { findChromePath } = require('../puppeteer-browser-config.js');
 const app = (process.env.ROW_REPORT_APP ? fs.readFileSync(process.env.ROW_REPORT_APP, 'utf8') : require('./legacy-dashboard-source.cjs'));
 const css = fs.readFileSync(process.env.ROW_REPORT_CSS || require.resolve('../static/app.css'), 'utf8');
+const sheet = app.slice(app.indexOf('  const _ROW_SHEET_SKIP_ROLES ='), app.indexOf('  function wireConvListRowSwipe('));
 const taps = app.slice(app.indexOf('  const CONVERSATION_ROW_ACTION_SELECTOR ='),
   app.indexOf('  function wireConversationListScrollPause('));
 const button = app.slice(app.indexOf('  function rowDecisionReportButton('),
@@ -12,7 +13,7 @@ const button = app.slice(app.indexOf('  function rowDecisionReportButton('),
 const editor = app.slice(app.indexOf('  function openRowDecisionReportEditor('),
   app.indexOf('  function sessionQuickAction('));
 
-test('touching the row report icon or target edge opens its editor without opening the session', async () => {
+test('touching the phone actions sheet report or target edge opens its editor without opening the session', async () => {
   const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage();
@@ -21,7 +22,7 @@ test('touching the row report icon or target edge opens its editor without openi
       <div id="convList" style="position:fixed;inset:40px 0 auto;height:300px">
       <div class="conv-item" data-id="test-row" data-session-id="test-row"><div class="wa-row">
       <div class="wa-avatar">C</div><div class="wa-body"><div class="wa-line1"><span class="wa-title">Check the session result</span>
-      <span id="reportSlot"></span><span class="wa-time">2m</span></div>
+      <span hidden><span id="reportSlot"></span></span><span class="wa-time">2m</span></div>
       <div class="wa-line2"><span class="wa-preview">Waiting for your review</span></div></div></div></div></div>`);
     await page.addScriptTag({ content: `
       const $convList=document.querySelector('#convList');
@@ -39,12 +40,21 @@ test('touching the row report icon or target edge opens its editor without openi
       ${button}
       document.querySelector('#reportSlot').outerHTML=rowDecisionReportButton({session_id:'test-row'});
       ${editor}
+      const beginSidebarDrag=()=>{}, endSidebarDrag=()=>{};
+      ${sheet}
       ${taps}
       document.querySelector('.conv-item').addEventListener('click',ev=>{
         if (!shouldSuppressSyntheticRowClick(ev.currentTarget.dataset.id)) activateConversationRowFromTap(ev.currentTarget,ev);
       });
     ` });
-    const trigger = '[data-role="report-decision"]';
+    const trigger = '.row-action-sheet.is-open [data-sheet-role="report-decision"]';
+    const showSheet = async () => {
+      await page.waitForFunction(() => !document.querySelector('.row-action-sheet'));
+      await page.evaluate(() => openRowActionSheet(document.querySelector('.conv-item')));
+      await page.waitForSelector(trigger);
+      await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.target.closest('.row-action-sheet.is-open')).map(a => a.finished)));
+    };
+    await showSheet();
     const box = await page.$eval(trigger, el => {
       const r=el.getBoundingClientRect(); return {x:r.x,y:r.y,width:r.width,height:r.height};
     });
@@ -58,12 +68,14 @@ test('touching the row report icon or target edge opens its editor without openi
     await page.waitForFunction(() => !document.querySelector('.conv-report-editor'));
     assert.equal(await page.evaluate(() => sent[0].payload.reporter_note), 'Wrong status on this row.');
     assert.ok(box.width >= 44 && box.height >= 44, 'phone report target is at least 44 by 44 CSS pixels');
-    await page.touchscreen.tap(box.x+2, box.y+2);
+    await showSheet();
+    await page.touchscreen.tap(box.x+2, box.y+box.height/2);
     await page.waitForSelector('.conv-report-editor');
     await page.click('[data-report-cancel]');
     assert.deepEqual(await page.evaluate(() => opened), [], 'target-edge tap must not open the session');
     assert.equal(await page.evaluate(() => sent.length), 1, 'cancel sends nothing');
-    await page.touchscreen.tap(140, box.y+20);
+    await page.waitForFunction(() => !document.querySelector('.row-action-sheet'));
+    await page.tap('.wa-title');
     assert.deepEqual(await page.evaluate(() => opened), ['test-row'], 'the rest of the row still opens normally');
   } finally { await browser.close(); }
 });

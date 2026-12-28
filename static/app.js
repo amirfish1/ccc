@@ -19858,6 +19858,7 @@
     '[data-role="handoff-takeback"]',
     '[data-role="popout-row-session"]',
     '[data-role="report-decision"]',
+    '[data-role="move-section"]',
     '.conv-row-actions',
     '.conv-kebab-btn',
     '.conv-swipe-tray',
@@ -24943,15 +24944,22 @@
         ? '<button class="conv-pin-btn' + (c.pinned ? ' is-unpin' : '') + '" data-role="pin" title="' + pinTitle + '" aria-label="' + pinTitle + '"><span class="conv-pin-glyph">&#128204;</span></button>'
         : '';
       const _lifecycleGroup = ticketSessionSection(c);
-      // The menu equivalent of dragging between sections; the only one on a phone.
+      // The menu equivalent of dragging between sections.
       const _moveToSection = _lifecycleGroup === 'autopilot' ? 'active' : 'autopilot';
-      const _moveSectionTitle = _moveToSection === 'active' ? 'Move to Active' : 'Move to On autopilot';
+      const _moveSectionTitle = _moveToSection === 'active' ? 'Move to Active' : 'Move to Autopilot';
       // Only a working session can be on autopilot (CCC-1065).
       const _sectionWorking = sidebarSessionWorking(c, _applyLiveOverlayToRow(c));
       const moveSectionBtn = _lifecycleGroup !== 'archived' && !(opts.currentChildDepth > 0) && !opts.evergreenAgent
         && (_moveToSection === 'active' || _sectionWorking)
         ? '<button type="button" class="conv-lane-btn" data-role="move-section" data-section="' + _moveToSection + '" title="'
           + _moveSectionTitle + '" aria-label="' + _moveSectionTitle + '">' + (_moveToSection === 'active' ? '&#8595;' : '&#8593;') + '</button>'
+        : '';
+      // Keep the menu action available even when the sidebar is too narrow for shortcuts.
+      const autopilotShortcut = moveSectionBtn && _moveToSection === 'autopilot'
+        ? '<button type="button" class="conv-autopilot-btn" data-role="move-section" data-section="autopilot"'
+          + ' title="' + _moveSectionTitle + '" aria-label="' + _moveSectionTitle + '">'
+          + '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">'
+          + '<path d="M12 2Q10 2 10 6V9L2 14V16L10 14V19L7 21V22L12 21L17 22V21L14 19V14L22 16V14L14 9V6Q14 2 12 2Z"/></svg></button>'
         : '';
       // CCC-841: the only way to move a session into the Workers tab used to
       // be an undiscoverable drag onto the tiny tab-bar button (see
@@ -25469,7 +25477,7 @@
         + '<div class="wa-body">'
         +   '<div class="wa-line1"><span class="wa-title" dir="auto">' + routeIcon + escapeHtml(_waTitle) + '</span>'
         +     (hasSessionFamily ? sidebarFamilyToggleHtml(familySid, familyExpanded, true) : '')
-        +     decisionReportHtml + '<span class="wa-time">' + escapeHtml(_waTimeLabel(_relTs || c.modified))
+        +     autopilotShortcut + '<span class="wa-time">' + escapeHtml(_waTimeLabel(_relTs || c.modified))
         // Claude is the norm; the engine mark only flags the exceptions.
         +     (_waEngine === 'claude' || ideaAvatarHtml ? '' : '<span class="wa-engine" title="' + escapeAttr(_waEngine) + '">' + getEngineSvg(_waEngine) + '</span>') + '</span></div>'
         // Ticket identity stays inside the avatar.
@@ -25545,7 +25553,7 @@
             // states (CSS uses `position: absolute` for one of them).
             + '<div class="conv-row-end">'
             + (hasSessionFamily ? sidebarFamilyToggleHtml(familySid, familyExpanded, false) : '')
-            + decisionReportHtml
+            + autopilotShortcut
             +   (_wipSinceSec
                   ? '<span class="conv-rel is-working-age" data-role="rel" data-working-since="' + _wipSinceSec + '" title="This turn has been working for this long">'
                     + escapeHtml(_optimisticAgeLabel(Date.now() - _wipSinceSec * 1000)) + '</span>'
@@ -25554,7 +25562,7 @@
             +     quickTrashBtn
             +     '<button type="button" class="conv-kebab-btn" data-role="kebab" title="Actions" aria-label="Row actions" aria-expanded="false"><span class="conv-kebab-dot"></span><span class="conv-kebab-dot"></span><span class="conv-kebab-dot"></span></button>'
             +   '</span>'
-            +   '<div class="conv-row-actions">' + lifecycleButtons + startBtn + pinBtn + sessionIdChipHtml + moveSectionBtn
+            +   '<div class="conv-row-actions">' + lifecycleButtons + startBtn + pinBtn + sessionIdChipHtml + moveSectionBtn + decisionReportHtml
             +     (extraRowActions ? '<details class="conv-row-more-actions"><summary>More actions</summary>' + extraRowActions + '</details>' : '')
             +   '</div>'
             + '</div>'

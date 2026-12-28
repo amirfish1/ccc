@@ -2519,7 +2519,7 @@ document.addEventListener('click', ev => {
       const viewport = window.visualViewport;
       const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
       const width = viewport?.width || innerWidth, height = viewport?.height || innerHeight;
-      const anchor = btn.isConnected ? btn.getBoundingClientRect() : { right: left + width / 2, bottom: top + 12, top: top + 12 };
+      const anchor = btn.getClientRects().length ? btn.getBoundingClientRect() : { right: left + width / 2, bottom: top + 12, top: top + 12 };
       form.style.width = Math.min(340, width - 24) + 'px';
       form.style.maxHeight = Math.max(120, height - 24) + 'px';
       form.style.left = Math.max(left + 12, Math.min(anchor.right - form.offsetWidth, left + width - form.offsetWidth - 12)) + 'px';
@@ -2536,7 +2536,8 @@ document.addEventListener('click', ev => {
       btn.setAttribute('aria-expanded', 'false');
       form.remove();
       const trigger = btn.isConnected ? btn : document.querySelector('.conv-item[data-session-id="' + CSS.escape(sid || '') + '"] [data-role="report-decision"]');
-      trigger?.focus({ preventScroll: true });
+      const target = trigger?.getClientRects().length ? trigger : trigger?.closest('.conv-item')?.querySelector('.conv-kebab-btn');
+      target?.focus({ preventScroll: true });
     };
     cancel.addEventListener('click', close);
     form.addEventListener('toggle', ev => { if (ev.newState === 'closed' && !busy) close(); });
@@ -2585,6 +2586,7 @@ document.addEventListener('click', async ev => {
     if (!sid || sharedState._rowDecisionReportSending.has(sid)) return;
     if (sharedState._rowDecisionReportEditor) { sharedState._rowDecisionReportEditor.querySelector('textarea').focus(); return; }
     const base = (0, sharedState._ultraFreshRow)(sid) || { session_id: sid, row_data_unavailable: true };
+    if (row.classList.contains('is-actions-open')) closeRowActions(row);
     // Stale list data is itself reportable; the DOM still anchors the report.
     // Capture the displayed DOM and its data before any async refresh or send.
     const pending = sharedState._rowDecisionReportPending.get(sid);

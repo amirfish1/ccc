@@ -42,7 +42,7 @@ async function open(browser, viewport) {
     const json = (body, status = 200) => r.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (r.isNavigationRequest()) return r.respond({ contentType: 'text/html', body: fs.readFileSync(require.resolve('../static/index.html'), 'utf8') });
     if (respondConversationAsset(r)) return;
-    if (url.pathname === '/static/app.js') return r.respond({ contentType: 'application/javascript', body: exposed });
+    if (respondConversationAsset.respondPatchedApp(r, () => exposed)) return;
     if (/^\/static\/[\w.-]+\.(css|js)$/.test(url.pathname)) {
       const file = path.join(__dirname, '..', url.pathname);
       if (fs.existsSync(file)) return r.respond({ contentType: file.endsWith('.css') ? 'text/css' : 'application/javascript', body: fs.readFileSync(file, 'utf8') });
@@ -172,6 +172,24 @@ test('the strip stays reachable from far down a long list, in the dark theme too
   } finally { await browser.close(); }
 });
 
+test('working rows offer Autopilot directly and reporting in the actions menu', async () => {
+  const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
+  try {
+    const { page, store } = await open(browser, { width: 1440, height: 900 });
+    await page.evaluate(() => sectionTest.seed());
+    const item = row('active', 1);
+    assert.equal(await page.$(item + ' .conv-row-end > [data-role="report-decision"]'), null);
+    await page.hover(item);
+    await page.click(item + ' .conv-kebab-btn');
+    await page.click(item + ' .conv-row-actions [data-role="report-decision"]');
+    await page.waitForSelector('#rowReportNote', {visible: true});
+    await page.click('[data-report-cancel]');
+    await savedMove(page, () => page.click(item + ' .conv-row-end > .conv-autopilot-btn'));
+    await page.waitForSelector(row('autopilot', 1));
+    assert.deepEqual(store.posts, [{'topic-1': 'autopilot'}]);
+  } finally { await browser.close(); }
+});
+
 test('the phone row sheet moves a session; project folders offer no move', async () => {
   const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
   try {
@@ -191,8 +209,14 @@ test('the phone row sheet moves a session; project folders offer no move', async
       const btn = [...document.querySelectorAll('.row-action-sheet button')].find(b => b.textContent.includes(text));
       btn.click();
     }, label));
+    await savedMove(page, () => page.tap(row('active', 1) + ' .wa-line1 .conv-autopilot-btn'));
+    await page.waitForSelector(row('autopilot', 1));
+    await more(row('autopilot', 1));
+    await pick('Move to Active');
+    await page.waitForSelector(row('active', 1));
+    await page.waitForFunction(() => !document.querySelector('.row-action-sheet'));
     await more(row('active', 1));
-    await pick('Move to On autopilot');
+    await pick('Move to Autopilot');
     await page.waitForSelector(row('autopilot', 1));
     await page.waitForFunction(() => !document.querySelector('.row-action-sheet'));
     await more(row('autopilot', 1));

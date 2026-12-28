@@ -7827,7 +7827,7 @@
   .conv-family-toggle:hover { color: var(--text); background: var(--hover-bg); }
   .conv-family-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .conv-row-end > .conv-family-toggle { margin-inline-end: auto; }
-  .conv-row-end:has(> .conv-family-toggle):not(:has(> .conv-decision-report-btn)) { min-width: 60px; }
+  .conv-row-end:has(> .conv-family-toggle):not(:has(> .conv-autopilot-btn)) { min-width: 60px; }
   .conv-subagent-collapse-footer {
     display: flex;
     justify-content: flex-end;
@@ -36164,7 +36164,7 @@ body.ccc-spawn-cwd-collapsed .conv-input-context.visible.is-new-session { grid-t
     flex-direction: row;
     align-items: baseline;
   }
-  #convList#convList:not(.workers-dense) .conv-item .conv-main-row > .conv-row-end:not(:has(> .conv-decision-report-btn)) {
+  #convList#convList:not(.workers-dense) .conv-item .conv-main-row > .conv-row-end:not(:has(> .conv-autopilot-btn)) {
     min-width: 0;
   }
   #convList#convList:not(.workers-dense) .conv-item:not(.is-current-child-row) .conv-main-row:has(> .conv-auto-switch) {
@@ -36178,7 +36178,7 @@ body.ccc-spawn-cwd-collapsed .conv-input-context.visible.is-new-session { grid-t
     grid-row: 1;
     align-self: start;
   }
-  #convList#convList:not(.workers-dense) .conv-item .conv-main-row.has-inline-step > .conv-row-end:not(:has(> .conv-decision-report-btn)) {
+  #convList#convList:not(.workers-dense) .conv-item .conv-main-row.has-inline-step > .conv-row-end:not(:has(> .conv-autopilot-btn)) {
     min-width: 22px;
   }
   #convList#convList:not(.workers-dense) .conv-item:not(.is-current-child-row) .conv-main-row.has-inline-step > .conv-pct-badge {
@@ -36445,19 +36445,22 @@ body.has-settings-modal-open #cccNotifyStack { z-index: 9998; }
   font-weight: 700;
 }
 
-  /* A quiet, always-available evidence report beside each session row. */
-  .conv-decision-report-btn {
+  /* Move a working session to Autopilot from the row edge. */
+  .conv-item.is-actions-open .conv-row-actions > .conv-decision-report-btn > svg {
+    display: block; flex-shrink: 0; margin-right: 6px;
+  }
+  .conv-autopilot-btn {
     display: inline-flex; align-items: center; justify-content: center;
     flex: 0 0 26px; width: 26px; height: 26px; padding: 0;
     border: 0; border-radius: 5px; background: transparent;
     color: var(--text-muted); opacity: .65; cursor: pointer;
   }
-  .conv-decision-report-btn:hover,
-  .conv-decision-report-btn:focus-visible {
+  .conv-autopilot-btn:hover,
+  .conv-autopilot-btn:focus-visible {
     opacity: 1; color: var(--text); background: var(--surface-2);
   }
-  .conv-decision-report-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .conv-decision-report-btn:disabled { opacity: .35; cursor: progress; }
+  .conv-autopilot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .conv-autopilot-btn:disabled { opacity: .35; cursor: progress; }
   .conv-report-editor {
     position: fixed; inset: auto; margin: 0; box-sizing: border-box;
     padding: 14px; border: 1px solid var(--border); border-radius: 8px;
@@ -36484,41 +36487,41 @@ body.has-settings-modal-open #cccNotifyStack { z-index: 9998; }
   .conv-action-confirm p { margin: 0; }
   .conv-action-confirm [data-confirm-accept] { color: var(--red); }
   .conv-report-error { margin: 8px 0 0; color: var(--red); }
-  .wa-line1 > .conv-decision-report-btn { flex-basis: 32px; width: 32px; height: 32px; margin-block: -4px; }
+  .wa-line1 > .conv-autopilot-btn { flex-basis: 32px; width: 32px; height: 32px; margin-block: -4px; }
   @media (pointer: coarse), (max-width: 700px) {
-    .wa-line1 > .conv-decision-report-btn { flex-basis: 44px; width: 44px; height: 44px; }
+    .wa-line1 > .conv-autopilot-btn { flex-basis: 44px; width: 44px; height: 44px; }
   }
 
-  /* Keep the report inside the existing edge cell in flex and grid rows. */
-  #convList#convList .conv-item .conv-main-row > .conv-row-end:has(> .conv-decision-report-btn) {
+  /* Keep the shortcut inside the existing edge cell in flex and grid rows. */
+  #convList#convList .conv-item .conv-main-row > .conv-row-end:has(> .conv-autopilot-btn) {
     --row-end-width: 64px;
     --row-end-size: calc(var(--row-end-width) + var(--row-family-width, 0px));
     box-sizing: border-box; padding-left: 30px;
     flex-basis: var(--row-end-size); width: var(--row-end-size); min-width: var(--row-end-size); max-width: var(--row-end-size);
   }
   .conv-row-end:has(> .conv-family-toggle) { --row-family-width: 22px; }
-  .conv-row-end > .conv-decision-report-btn {
+  .conv-row-end > .conv-autopilot-btn {
     position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 9;
   }
 
-  /* A row with a pop-out also needs room for the kebab beside the report. */
+  /* A row with a pop-out also needs room for the kebab beside the shortcut. */
   @media (min-width: 1201px), (min-width: 701px) and (pointer: fine), (min-width: 701px) and (pointer: none) {
     @container sidebar (width > 360px) {
-      #convList#convList .conv-item .conv-main-row > .conv-row-end:has(> .conv-decision-report-btn):has(> .conv-row-popout) {
+      #convList#convList .conv-item .conv-main-row > .conv-row-end:has(> .conv-autopilot-btn):has(> .conv-row-popout) {
         --row-end-width: 110px;
       }
-      #convList#convList .conv-item .conv-main-row.has-inline-step > .conv-row-end:has(> .conv-decision-report-btn):has(> .conv-row-popout) {
+      #convList#convList .conv-item .conv-main-row.has-inline-step > .conv-row-end:has(> .conv-autopilot-btn):has(> .conv-row-popout) {
         --row-end-width: 88px;
       }
-      .conv-row-end:has(> .conv-decision-report-btn):has(> .conv-row-popout) .conv-row-hover-slot {
+      .conv-row-end:has(> .conv-autopilot-btn):has(> .conv-row-popout) .conv-row-hover-slot {
         right: 36px;
       }
     }
     @container sidebar (max-width: 360px) {
-      .conv-row-end > :is(.conv-decision-report-btn, .conv-family-toggle) {
+      .conv-row-end > :is(.conv-autopilot-btn, .conv-family-toggle) {
         display: none;
       }
-      #convList#convList .conv-item .conv-main-row > .conv-row-end:has(> :is(.conv-decision-report-btn, .conv-family-toggle)) {
+      #convList#convList .conv-item .conv-main-row > .conv-row-end:has(> :is(.conv-autopilot-btn, .conv-family-toggle)) {
         padding-left: 0;
         flex-basis: auto;
         width: auto;
@@ -36528,7 +36531,7 @@ body.has-settings-modal-open #cccNotifyStack { z-index: 9998; }
     }
   }
 
-  .conv-item.is-actions-open .conv-row-end > .conv-decision-report-btn { visibility: hidden; }
+  .conv-item.is-actions-open .conv-row-end > .conv-autopilot-btn { visibility: hidden; }
 
 /* Task-based settings: six destinations, with specialist controls inline. */
 #settingsRail .settings-legacy-tab { display: none !important; }
@@ -38633,7 +38636,7 @@ dialog.project-task {
   min-height: 0 !important; padding-top: 4px !important; padding-bottom: 4px !important;
 }
 #convList#convList#convList [data-session-section="autopilot"] .conv-item :is(.conv-row-break, .conv-meta-col,
-  .conv-idea-avatar, .conv-session-icon, .conv-auto-switch, .conv-today-star, .conv-pct-badge, .conv-decision-report-btn,
+  .conv-idea-avatar, .conv-session-icon, .conv-auto-switch, .conv-today-star, .conv-pct-badge, .conv-autopilot-btn,
   .wa-av-col, .wa-line2, .wa-row-footer, .conv-worker-history) { display: none !important; }
 #convList#convList#convList [data-session-section="autopilot"] .conv-item .conv-main-row.conv-main-row {
   display: flex !important; flex-wrap: nowrap; align-items: center; min-height: 0;
