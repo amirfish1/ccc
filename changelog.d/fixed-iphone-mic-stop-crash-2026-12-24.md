@@ -1,1 +1,0 @@
-- Dictating with the iPhone app microphone no longer stops itself after a moment, which made the next tap crash the app.

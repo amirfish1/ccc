@@ -1,1 +1,0 @@
-- Claude sessions that run without approvals no longer stop on a surprise "Needs approval" card when a command writes a script containing `$$` and then runs it. The agent is told right away to write the file separately, and nothing is approved on your behalf.

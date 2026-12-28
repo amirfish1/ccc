@@ -1,1 +1,0 @@
-- The slow-app alert no longer blames an app for a slow connection when you open it from the dashboard. It also records connection time, so a wait before the page was requested can be explained.

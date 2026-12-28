@@ -1,1 +1,0 @@
-Moved annotation control for `/view/` apps in the web preview into the preview header row: the framed page no longer shows a floating launch button there, while standalone app pages and lightbox previews keep the floating fallback.

@@ -1,1 +1,0 @@
-- A session status footer written on the same line as its tag now shows as the usual status card instead of raw text and JSON.

@@ -1,1 +1,0 @@
-- Conversations show a purple `desk` chip when an agent uses the `desk` command, including the ticket it names.

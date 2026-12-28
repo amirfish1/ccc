@@ -1,1 +1,0 @@
-- Image file names in a reply are now clickable, and the image shows as a thumbnail under the reply.

@@ -1,1 +1,0 @@
-- The session task list now sits just above the message box instead of inside it.

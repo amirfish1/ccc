@@ -1,1 +1,0 @@
-- Sidebar search no longer lists titles that only contain a short query inside another word ("art" in "restart") above recent sessions that really mention it.

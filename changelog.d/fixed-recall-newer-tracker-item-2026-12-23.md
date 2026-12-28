@@ -1,1 +1,0 @@
-- `ccc recall`: when a tracker holds an old entry and a newer one on the same subject, the newer one is now listed first instead of being left out.

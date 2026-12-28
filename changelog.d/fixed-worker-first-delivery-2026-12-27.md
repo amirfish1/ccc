@@ -1,1 +1,0 @@
-- Fixed a failure that could prevent the first message after a worker restart from reaching its session.

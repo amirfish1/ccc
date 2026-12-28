@@ -1,1 +1,0 @@
-Idea tickets started from Grok sessions now carry the opening message instead of "Untitled session", and tickets again pick up their session's title, close in sync with WatchTower, and get filed for engines without a Stop hook.
