@@ -262,9 +262,22 @@ wt_clone_managed() {
       WT_CLONE_DIR="$WATCHTOWER_INSTALL_DIR"
       return 0
     fi
-  elif wt_bounded "$WT_COMMAND_TIMEOUT" git clone --depth 1 "$WATCHTOWER_REPO_URL" "$WATCHTOWER_INSTALL_DIR"; then
-    WT_CLONE_DIR="$WATCHTOWER_INSTALL_DIR"
-    return 0
+  else
+    # On a minimal Python install neither pip fallback can run. Give a
+    # transient Git failure one more bounded attempt, removing any partial
+    # checkout left by the timeout before starting over.
+    local attempt
+    for attempt in 1 2; do
+      if wt_bounded "$WT_COMMAND_TIMEOUT" git clone --depth 1 "$WATCHTOWER_REPO_URL" "$WATCHTOWER_INSTALL_DIR"; then
+        WT_CLONE_DIR="$WATCHTOWER_INSTALL_DIR"
+        return 0
+      fi
+      rm -rf "$WATCHTOWER_INSTALL_DIR" || return 1
+      if [ "$attempt" = 1 ]; then
+        wt_say "WatchTower clone failed; retrying once"
+      fi
+    done
+    return 1
   fi
   rm -rf "$WATCHTOWER_INSTALL_DIR"
   return 1

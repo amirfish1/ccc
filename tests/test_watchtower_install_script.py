@@ -119,6 +119,14 @@ case "$*" in
   *"clone"*)
     if [ "${WT_FAKE_GIT_CLONE_RC:-0}" != "0" ]; then exit 1; fi
     dest="${!#}"
+    if [ "${WT_FAKE_STALL_ONCE:-0}" = 1 ]; then
+      if [ ! -e "$HOME/attempted" ]; then
+        touch "$HOME/attempted"
+        mkdir -p "$dest/.git"
+        exec sleep 10
+      fi
+      [ ! -e "$dest" ] || exit 1
+    fi
     mkdir -p "$dest/.git"
     mkdir -p "$dest/watchtower"
     : > "$dest/pyproject.toml"
@@ -477,6 +485,20 @@ class TestInstallChain(WatchtowerInstallHarness):
         self.assertEqual(len(clones), 1, clones)
         pth = self.site_packages / "ccc-watchtower.pth"
         self.assertTrue(pth.is_file())
+        self.assertEqual(pth.read_text().strip(), str(managed.resolve()))
+        self.assertIn("watchtower.queue is now available", result.stdout)
+        self.assertFalse(any("main.tar.gz" in p for p in self.pip_targets()))
+
+    def test_interrupted_clone_recovers_without_pip(self):
+        managed = self.home / ".ccc" / "watchtower"
+        result = self.run_script(env_extra={
+            "WT_FAKE_STALL_ONCE": "1",
+            "WT_FAKE_PIP_FAIL": "pip",
+        })
+        clones = [call for call in self.calls() if "clone" in call]
+        self.assertEqual(len(clones), 2, clones)
+        self.assertEqual(clones[0], clones[1])
+        pth = self.site_packages / "ccc-watchtower.pth"
         self.assertEqual(pth.read_text().strip(), str(managed.resolve()))
         self.assertIn("watchtower.queue is now available", result.stdout)
         self.assertFalse(any("main.tar.gz" in p for p in self.pip_targets()))
