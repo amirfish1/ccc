@@ -137,3 +137,21 @@ def test_broken_registry_does_not_break_list(env, monkeypatch):
         raise ValueError('bad pid file')
     monkeypatch.setattr(server, '_load_session_registry', broken)
     assert server._archive_overlay_claude_registry_sessions([]) == []
+
+
+def test_cached_registry_row_tracks_wake_and_expiry(env, monkeypatch):
+    server, *_ = env
+    original, = server._archive_overlay_claude_registry_sessions([])
+    server._ARCHIVE_CLAUDE_REG_CACHE['built_at'] = server.time.monotonic()
+    monkeypatch.setattr(server, '_live_registry_conversation_row',
+                        lambda *a, **kw: pytest.fail('expected cached registry row'))
+    monkeypatch.setattr(server, '_is_recently_unarchived', lambda sid: sid == 'term-session')
+    awake, = server._archive_overlay_claude_registry_sessions([])
+    assert awake['recently_unarchived']
+    assert not original.get('recently_unarchived')
+
+    original['recently_unarchived'] = True
+    monkeypatch.setattr(server, '_is_recently_unarchived', lambda sid: False)
+    expired, = server._archive_overlay_claude_registry_sessions([])
+    assert expired['recently_unarchived'] is False
+    assert original['recently_unarchived']

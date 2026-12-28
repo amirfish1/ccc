@@ -1330,3 +1330,19 @@ def test_history_basis_lock_timeout_is_bounded_and_reported():
     finally:
         release.set()
         holder.join(5)
+
+
+def test_wake_between_snapshots_updates_only_returned_row(monkeypatch):
+    server = importlib.import_module('server')
+    monkeypatch.setattr(server, '_archive_serve_cache', {})
+    monkeypatch.setattr(server, '_load_conversation_lifecycle_sets', lambda: (set(), set()))
+    monkeypatch.setattr(server, '_load_session_lane_overrides', lambda: {})
+    monkeypatch.setattr(server, '_is_recently_unarchived', lambda sid: sid == 'a')
+    rows = [dict(_row(sid, sid, 1), archived=False, trashed=False,
+                 recently_unarchived=False, all_lane_override='') for sid in ('a', 'b')]
+    server._archive_serve_cache_store('k', rows, server._archive_serve_generation)
+    server._restamp_archive_serve_cache_local()
+    entry = server._archive_serve_cache['k']
+    assert entry['row_rev'] == {'a': entry['ver']}
+    assert entry['rows'][0]['recently_unarchived']
+    assert not rows[0]['recently_unarchived']
