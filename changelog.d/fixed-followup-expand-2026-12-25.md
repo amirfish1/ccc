@@ -1,1 +1,0 @@
-- Opening a folded update line now shows its actions straight away, instead of a second closed "N actions" row.

@@ -1,1 +1,0 @@
-- **+ Early reset** in the Optimize usage panel: tell the model picker an account resets sooner than reported, so it spends that allowance first until then.

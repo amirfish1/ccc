@@ -1,1 +1,0 @@
-- Scheduled app routines and other automated sessions no longer occasionally appear in the main All list. The label that files them under Workers could be erased while the session was starting.

@@ -1,1 +1,0 @@
-- Devin CLI sessions already in the list now show their latest activity time instead of the time they were first listed.

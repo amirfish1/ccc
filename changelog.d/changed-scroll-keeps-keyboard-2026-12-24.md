@@ -1,1 +1,0 @@
-- On phones, dragging down in a conversation closes the keyboard. Dragging up with it open hides the title bar and the rows around the message box and shrinks the draft to one line to make room; tap the draft to bring them back.

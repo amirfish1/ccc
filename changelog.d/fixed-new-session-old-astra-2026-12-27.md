@@ -1,1 +1,0 @@
-- New session no longer suggests an older Astra or other Codex model from your history once a newer version of it is available.

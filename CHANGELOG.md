@@ -7,6 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.11.0] - 2026-12-28
+
+### Added
+- **Install popular skills and plugins with one click.** The new Add-ons app offers Superpowers, Agent Skills, Token Optimizer, claude-mem, Context7 and more for Claude, Codex and Antigravity. Each card shows the tokens it adds to every session and how many of your sessions used it, so you can see what is worth keeping. Add-ons with their own dashboard open from the same page.
+- `ccc brief` now shows the session's open `[Q]` questions, limits you set, branch and next step, with no AI call.
+- Claude Code compacts now produce shorter, more current summaries: CCC asks for open questions once, a list of work that is written down nowhere else, and no repeated rules or finished work. Change the wording in `~/.claude/command-center/compact-instructions.md`, or leave that file empty to turn it off.
+- After each compact, CCC records the summary's length and any open question or untracked item that dropped out, in `~/.claude/command-center/compact-checks.jsonl`.
+- Conversations show a purple `desk` chip when an agent uses the `desk` command, including the ticket it names.
+- After more than a day of use, the local dashboard offers a one-time prompt to post feedback as a public GitHub issue. Only the text you submit is shared.
+- **Command rules for one machine.** Add your own command rules for a machine: list shell commands agents must not run there in `~/.claude/command-center/command-rules.json`, with the reason and the safe alternative they should use. See `docs/command-rules.md`.
+- A local-only memory census (`/api/debug/memory`) reports which server caches hold the dashboard's memory, names and sizes only. The dashboard also saves one by itself when its memory grows.
+- **+ Early reset** in the Optimize usage panel: tell the model picker an account resets sooner than reported, so it spends that allowance first until then.
+- **`ccc recall` can read automatic day summaries.** List them under `daily` in `~/.claude/command-center/notes-sources.json`. The best matching one is added after the notes, so summaries never push a written note out of the results.
+- **`ccc recall` answers from your notes first.** It now searches every project's memory notes, WatchTower queue learnings, project trackers and logged decisions, wherever you run it, and shows the matching passage with its date and file. Add your own folders and word aliases in `~/.claude/command-center/notes-sources.json`. If the session search times out, the notes still show, and the message no longer looks like "nothing found".
+- Added an annotate mode to `/view/` app pages: select elements, collect local notes with selectors, context and page state, optionally attach cropped screenshots, then insert the numbered draft into the open session composer without sending it.
+- System status now offers a confirmed Force restart when active agent turns prevent an execution worker restart.
+
+### Changed
+- On autopilot shows each session on one line with a snippet of its status, and holds only working sessions: once the work stops, the session returns to Active.
+- Move a working session to Autopilot with the airplane button on its row. Report a wrong status or missing choices from the row actions menu.
+- `ccc brief` now shows the full explanation of a session's newest open questions, not just their titles, so a session picking up the work reads the original wording.
+- A finished context compaction now takes one line in the conversation: the token numbers and a Summary toggle. The explanation moved to the hover tooltip.
+- The iPhone app hides its Retry / Settings bar while connected, leaving more room for the page. Long-press the app icon to change the server address. Needs a new build of the app.
+- Settings queue exceptions: locked queues now show the × too. A second click confirms, unlocks the queue and returns it to the default setup.
+- Queue settings are easier to read. One row per worker (builder, planner, plan reviewer, verifier, assessor) shows the engine and model it really uses, including older models still saved on the queue. Everything else is a plain switch or choice in one of three groups, with nothing folded away.
+- The daily release now reruns up to three failed tests once and reports any that then pass as flaky, so one timing-sensitive test no longer blocks a release. A repeated failure still stops it.
+- Settings routing editor: each worker fallback and capability profile route is now a single row (engine, model, effort, move and remove).
+- On phones, dragging down in a conversation closes the keyboard. Dragging up with it open hides the title bar and the rows around the message box and shrinks the draft to one line to make room; tap the draft to bring them back.
+- Sidebar search puts matches from the last two days above older sessions, and lists older ones newest day first. An exact title still comes first.
+- Large sub-session families in the sidebar now show running lanes and the 5 newest, with the older finished ones folded behind one "N more finished" line.
+- Sub-agents no longer open as tabs inside a conversation; open them from their rows in the session list. Background command cards drop the "agent transcript" button, which opened an empty view.
+- The task list above the composer now shows which tasks the agent is working on (`ccc tasks start N`), and agents are reminded to update it during long turns.
+- The session task list now sits just above the message box instead of inside it.
+- Moved annotation control for `/view/` apps in the web preview into the preview header row: the framed page no longer shows a floating launch button there, while standalone app pages and lightbox previews keep the floating fallback.
+
+### Fixed
+- A worker restart now waits while a Devin, Kimi or other ACP agent turn is running, instead of cutting it off.
+- Scrolling with the pointer over a conversation no longer breaks a collapsed "N actions" block into separate rows.
+- Sessions spawned by an Antigravity agent are now recorded as its sub-sessions, so they appear in its lane map. `ccc spawn -` also reads the prompt from stdin instead of sending a dash.
+- Sidebar refreshes no longer stall when many sessions pass a week old at the same time. They are now filed a few groups at a time instead of repacking most of the archive at once.
+- Sidebar refreshes stay fast when the computer has dropped the saved session archive from memory. The rows it needs are now read from disk in parallel, and finding recent sessions no longer scans the whole archive.
+- Saving one changed session no longer reads through most of the archive's position index to find it, which took seconds when the archive was not already in memory.
+- Archiving a session right after sending it a message now moves its row at once, instead of leaving it under Active until the send settles.
+- Lower background CPU use on large ticket stores: queue polls no longer copy the whole store, and board updates re-encode only changed tickets.
+- Startup timing no longer counts time a page spent in the background before its main script ran, so a phone that suspends CCC mid-load is not reported as a slow start. Pauses while the page is on screen still count.
+- Claude sessions that run without approvals no longer stop on a surprise "Needs approval" card when a command writes a script containing `$$` and then runs it. The agent is told right away to write the file separately, and nothing is approved on your behalf.
+- A session shown without its parent in the sidebar no longer shows a cut-off "Open parent" box and a clipped reply button. The parent link is now a small arrow, the reply button shows its whole label, and the row is back to one line.
+- **Claude usage shows again on macOS.** CCC now reads the Claude Code login from the current Keychain format, so the header no longer says "No reading" while you are signed in.
+- Pictures a Claude session opens or screenshots now show under the tool call, even after the temporary file is gone.
+- Clients: a note the agent adds after a client's message no longer shows as part of the topic.
+- Updating the session list stays quick on a busy machine: it no longer rereads every Codex prompt from disk each time.
+- Refreshing the session list after Codex activity no longer rereads every Codex prompt or every archived session, so it takes a few seconds instead of up to half a minute on a busy machine.
+- The after-compact check no longer logs sub-agent compacts as the session's own, compares against the right previous summary, and marks which missing items the session never dealt with.
+- The after-compact check no longer reports a question that was only referred to or already answered, or an untracked item that already has a ticket, as lost.
+- **`ccc decisions` quotes what you said, not what agents were told.** Messages typed in the dashboard were being skipped, while instruction files, worker briefs and compaction summaries were stored as "user quotes". Existing transcripts are re-read automatically over the next hours. Answers to numbered questions are now recorded, logged decisions are listed too, and reversed ones are left out.
+- When a session's folder has been deleted, the failed send now offers **Recreate folder and send**, which makes an empty folder at the same path and resumes the session.
+- A Devin turn that is cut off (Stop, or its process lost) now shows "Turn interrupted" instead of leaving the last tool timer running.
+- Devin CLI sessions already in the list now show their latest activity time instead of the time they were first listed.
+- Opening a folded update line now shows its actions straight away, instead of a second closed "N actions" row.
+- The 8h, 1d and 7d session filters now hide older Hermes sessions too. Search, pins and All still reach them.
+- Idea tickets started from Grok sessions now carry the opening message instead of "Untitled session", and tickets again pick up their session's title, close in sync with WatchTower, and get filed for engines without a Stop hook.
+- An idea ticket title you change in WatchTower is no longer replaced by the session title, and a failed retitle is now logged.
+- Zoomed images in the desktop file preview can now be scrolled all the way to the left edge.
+- A session status footer written on the same line as its tag now shows as the usual status card instead of raw text and JSON.
+- Fixed a setup or add-on install that ran out of time sometimes being reported as an ordinary failure instead of a timeout.
+- The iPhone app builds with current Xcode again (iOS 15 or later), and scrolling onto the keyboard no longer closes it.
+- The microphone button in the iPhone app now works in conversations opened inside another app, and a blocked microphone points to iPhone Settings instead of a browser address bar.
+- Dictating with the iPhone app microphone no longer stops itself after a moment, which made the next tap crash the app.
+- The iPhone app has its own dictation code, so starting and stopping the microphone quickly cannot crash it, and pauses no longer end a dictation. Needs a new build of the app.
+- After a phone loses its connection while the saved session list is showing, the list now retries within a second instead of waiting up to 30 seconds. The slow-list alert no longer counts time before a request was sent.
+- New session no longer suggests an older Astra or other Codex model from your history once a newer version of it is available.
+- "Optimize usage" lists can now be edited in place: change a row's model or thinking level, remove it, or add another model. Ranked Claude and Codex models also move to the newest version of their family, instead of staying on a retired version that auto-pick skipped.
+- Dashboard starts faster on a busy machine. A session store with only a few pages missing from memory was treated as fully cached and then loaded one slow read at a time; it is now read ahead in one go, and a restart re-reads anything the system dropped while it was warming up.
+- A question you answer by typing its tag in its own chat now leaves Decisions on its own, and nothing is sent to the session a second time.
+- Queue rows show Open or In progress after a reply. Hover over the badge or open the ticket for delivery details.
+- `ccc recall`: when a tracker holds an old entry and a newer one on the same subject, the newer one is now listed first instead of being left out.
+- Searching sessions for a common word now finds the ones from the last two days, instead of losing them behind older matches.
+- Image file names in a reply are now clickable, and the image shows as a thumbnail under the reply.
+- The per-repo session list (`/api/sessions?repo_path=`) answers right away after a dashboard restart: the last list is kept on disk and shown while a fresh one is built, instead of leaving the caller waiting up to a minute. Rebuilding it is also faster, because unchanged Hermes chats are no longer re-read and WatchTower ticket titles load in the background.
+- Worker restarts are no longer refused forever when a Codex turn failed (for example on a usage limit) and left its thread loaded.
+- Scheduled app routines and other automated sessions no longer occasionally appear in the main All list. The label that files them under Workers could be erased while the session was starting.
+- A scheduled app routine that starts while CCC is restarting now stays under Workers, and its card opens that run instead of the previous one.
+- The menu on a session row now stays open until you use it or click away. Live status updates and a scrolling transcript no longer close it.
+- Sidebar search no longer lists titles that only contain a short query inside another word ("art" in "restart") above recent sessions that really mention it.
+- `ccc send` and `ccc ask` accept options between the target and the message (`ccc send ID --queue "msg"`), instead of failing with "unrecognized arguments".
+- Setup, engine install and add-on progress requests no longer get a second "not found" reply after the real one.
+- Keep the sidebar lane button in place when pressed on touch devices so expanding a group does not open the parent session.
+- Session cards no longer jump back and forth between Active and On autopilot when an automated message wakes a session.
+- The slow-app alert no longer blames an app for a slow connection when you open it from the dashboard. It also records connection time, so a wait before the page was requested can be explained.
+- In split view, the focused pane's row in the session list is now clearly more highlighted than the other pane's row.
+- Yes / Change it buttons in the sidebar no longer collapse into one letter per line when a row also has long progress or PR chips.
+- Live subagent tool rows keep the tool name on one line instead of stacking it one letter per line.
+- Fixed a failure that could prevent the first message after a worker restart from reaching its session.
+
+### Security
+- Session search results no longer drift to the right or overlap after a match that contains a piece of HTML. Matched conversation text is now always shown as plain text, so markup in a transcript cannot run in the dashboard.
+
 ## [7.10.0] - 2026-12-23
 
 ### Added
@@ -6531,7 +6628,8 @@ Initial public release.
 - `/api/repo/switch` validates targets against the picker allow-list.
 - See [`SECURITY.md`](SECURITY.md) for the full threat model.
 
-[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.10.0...HEAD
+[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.11.0...HEAD
+[7.11.0]: https://github.com/amirfish1/ccc/releases/tag/v7.11.0
 [7.10.0]: https://github.com/amirfish1/ccc/releases/tag/v7.10.0
 [7.9.0]: https://github.com/amirfish1/ccc/releases/tag/v7.9.0
 [7.8.0]: https://github.com/amirfish1/ccc/releases/tag/v7.8.0

@@ -1,1 +1,0 @@
-- Sidebar search puts matches from the last two days above older sessions, and lists older ones newest day first. An exact title still comes first.

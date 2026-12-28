@@ -1,1 +1,0 @@
-- Updating the session list stays quick on a busy machine: it no longer rereads every Codex prompt from disk each time.
