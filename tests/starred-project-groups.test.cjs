@@ -97,6 +97,11 @@ test('Today stars keep a project together while chronological mode retains its T
       await (await page.$(parent)).screenshot({path:process.env.CCC_SESSION_FAMILY_SCREENSHOTS+'/desktop-collapsed.png'});
     }
     const selectedBefore=await page.evaluate(()=>projectGroupTest.openSelection());
+    const laneX=await page.$eval(lanes, el=>el.getBoundingClientRect().x);
+    await page.focus(lanes);
+    assert.equal(await page.$eval(lanes, el=>el.getBoundingClientRect().x),laneX,
+      'focus must not move the lane button between pointer down and release');
+    await page.$eval(lanes, el=>el.blur());
     await page.click(lanes);
     assert.equal(await page.evaluate(()=>projectGroupTest.openSelection()),selectedBefore);
     assert.equal(await page.$eval(earlierToggle, el=>el.checkVisibility()),true,

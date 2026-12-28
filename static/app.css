@@ -9002,9 +9002,9 @@
      the row end grows and pushes the chip left instead of sitting on it. */
   @media (hover: none) {
     .conv-item.active .conv-row-hover-slot,
-    /* Pressing the parent arrow focuses it; growing the row end then would
-       move the arrow out from under the finger and open this row instead. */
-    .conv-item:focus-within:not(:has(.conv-meta-col > .conv-family-link:focus)) .conv-row-hover-slot {
+    /* Pressing a family control focuses it; growing the row end then would
+       move the control out from under the finger and open this row instead. */
+    .conv-item:focus-within:not(:has(.conv-meta-col > .conv-family-link:focus, .conv-family-toggle:focus)) .conv-row-hover-slot {
       position: static;
       transform: none;
     }
