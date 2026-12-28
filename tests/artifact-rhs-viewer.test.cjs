@@ -6,8 +6,10 @@ const { findChromePath } = require('../puppeteer-browser-config.js');
 
 const chromeJs = fs.readFileSync(require.resolve('../static/conversation-chrome.js'), 'utf8');
 const appKit = fs.readFileSync(require.resolve('../static/app-kit.js'), 'utf8');
+const annotateJs = fs.readFileSync(require.resolve('../static/app-annotate.js'), 'utf8');
 const css = fs.readFileSync(require.resolve('../static/app.css'), 'utf8');
 const indexHtml = fs.readFileSync(require.resolve('../static/index.html'), 'utf8');
+const fileViewerHeader = indexHtml.match(/<div class="file-viewer-header">[\s\S]*?<\/div>\s*(?=<form class="file-viewer-address")/)[0];
 const addressForm = indexHtml.match(/<form[^>]*id="fileViewerAddressForm"[\s\S]*?<\/form>/)[0];
 const sampleSvg = 'data:image/svg+xml,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="#1f6feb"/><text x="40" y="100" fill="#fff" font-size="48">Artifact preview</text></svg>'
@@ -31,22 +33,12 @@ test('Artifacts open in the RHS status rail on desktop and fall back to lightbox
               #statusRail { width: var(--status-rail-width, 280px); display: flex; flex-direction: column; border-left: 1px solid #30363d; }
             </style>
             <body class="status-pos-right">
-              <main id="sessionLeft">Active session</main>
+              <main id="sessionLeft">Active session<textarea id="convInput" aria-label="composer" style="width:120px;height:40px"></textarea></main>
               <aside id="statusRail" class="status-rail">
                 <div id="statusRailResizer"></div>
                 <div id="statusRailShell">Rail tabs</div>
                 <div class="status-rail-file-viewer" id="statusRailFileViewer" style="display: none;">
-                  <div class="file-viewer-header">
-                    <div class="file-viewer-title-group">
-                      <span class="file-viewer-title" id="fileViewerTitle">File Preview</span>
-                      <span class="file-viewer-filename" id="fileViewerFilename"></span>
-                    </div>
-                    <button id="fileViewerRefreshBtn" class="file-viewer-refresh" type="button">R</button>
-                    <a id="fileViewerDownloadBtn" class="file-viewer-action" download hidden>D</a>
-                    <button id="fileViewerFullscreenBtn" class="file-viewer-action" type="button" hidden>F</button>
-                    <button id="fileViewerOpenExternalBtn" class="file-viewer-open-external" type="button">Open</button>
-                    <button id="fileViewerCloseBtn" class="file-viewer-close" type="button">&times;</button>
-                  </div>
+                  ${fileViewerHeader}
                   ${addressForm}
                   <div class="file-viewer-body markdown-body assistant-text" id="fileViewerBody"></div>
                 </div>
@@ -57,11 +49,14 @@ test('Artifacts open in the RHS status rail on desktop and fall back to lightbox
         req.respond({
           status: 200,
           contentType: 'text/html',
-          body: '<!doctype html><main><h1>Demo report</h1><input aria-label="Filter report"></main>'
-            + '<script src="/static/app-kit.js" data-app="demo" defer></script>',
+          body: '<!doctype html><main><h1>Demo report</h1><input aria-label="Filter report"><button id="demoAction" type="button">Demo action</button></main>'
+            + '<script src="/static/app-kit.js" data-app="demo" defer></script>'
+            + '<script src="/static/app-annotate.js" data-app="demo" defer></script>',
         });
       } else if (req.url() === 'http://ccc-artifact.test/static/app-kit.js') {
         req.respond({ status: 200, contentType: 'application/javascript', body: appKit });
+      } else if (req.url() === 'http://ccc-artifact.test/static/app-annotate.js') {
+        req.respond({ status: 200, contentType: 'application/javascript', body: annotateJs });
       } else if (req.url().includes('/api/browser/github-pdf?') && req.url().includes('&probe=1')) {
         req.respond({ status: 200, contentType: 'application/json', body: '{"available":true}' });
       } else if (req.url().endsWith('/api/browser/open')) {
@@ -105,6 +100,7 @@ test('Artifacts open in the RHS status rail on desktop and fall back to lightbox
         };
         window.ctrl = window.CCCConversationChrome.createController({ state });
         window.previewState = state;
+        window.cccWorkspaceContext = () => ({ input: document.getElementById('convInput') });
       `,
     });
 
@@ -220,6 +216,36 @@ test('Artifacts open in the RHS status rail on desktop and fall back to lightbox
     await preview.waitForSelector('main input', { visible: true });
     assert.match(preview.url(), /\/view\/demo\?tab=report#section$/);
     assert.ok(await preview.evaluate(() => innerWidth <= 900));
+
+    await page.waitForSelector('#fileViewerAnnotateBtn', { visible: true });
+    assert.equal(await preview.$('.ccca-launch'), null, 'managed preview hides the floating launch button');
+    assert.equal(await preview.evaluate(() => window.CCCAppAnnotate?.isPreviewManaged()), true);
+    await page.click('#fileViewerAnnotateBtn');
+    await preview.waitForSelector('.ccca-overlay', { visible: true });
+    assert.equal(await page.$eval('#fileViewerAnnotateBtn', (btn) => btn.getAttribute('aria-pressed')), 'true');
+    await preview.click('#demoAction');
+    await preview.waitForSelector('.ccca-editor textarea', { visible: true });
+    await preview.type('.ccca-editor textarea', 'Row control opens annotate mode.');
+    await preview.click('.ccca-editor [data-act=save]');
+    await preview.waitForFunction(() => document.querySelector('[data-k=count]')?.textContent === '1 note');
+    await page.click('#fileViewerAnnotateBtn');
+    await preview.waitForFunction(() => !document.querySelector('.ccca-overlay'));
+    assert.equal(await page.$eval('#fileViewerAnnotateBtn', (btn) => btn.getAttribute('aria-pressed')), 'false');
+    await page.click('#fileViewerAnnotateBtn');
+    await preview.waitForSelector('.ccca-overlay', { visible: true });
+    await preview.click('.ccca-hud [data-act=exit]');
+    await page.waitForFunction(() => document.getElementById('fileViewerAnnotateBtn')?.getAttribute('aria-pressed') === 'false');
+    await page.click('#fileViewerAnnotateBtn');
+    await preview.waitForSelector('.ccca-overlay', { visible: true });
+    await preview.click('.ccca-hud [data-act=insert]');
+    await page.waitForFunction(() => document.getElementById('convInput')?.value.includes('Row control opens annotate mode.'));
+    const previewInserted = await page.$eval('#convInput', (input) => input.value);
+    assert.match(previewInserted, /^Page: http:\/\/ccc-artifact\.test\/view\/demo\?tab=report#section/m);
+    assert.match(previewInserted, /1\) comment: Row control opens annotate mode\./);
+    assert.match(previewInserted, /el: #demoAction/);
+    await preview.waitForFunction(() => !document.querySelector('.ccca-overlay'));
+    assert.equal(await page.$eval('#fileViewerAnnotateBtn', (btn) => btn.getAttribute('aria-pressed')), 'false');
+
     await preview.type('main input', 'kept through resize');
     await page.evaluate(() => document.documentElement.style.setProperty('--status-rail-width', '980px'));
     await preview.waitForFunction(() => innerWidth > 900);
@@ -300,9 +326,11 @@ test('Artifacts open in the RHS status rail on desktop and fall back to lightbox
     const lightboxFrame = await (await page.waitForSelector('.img-lightbox.open iframe')).contentFrame();
     await lightboxFrame.waitForSelector('main input', { visible: true });
     assert.equal(await lightboxFrame.$('.ccck-shell'), null, 'lightbox preview is also content-only');
+    await lightboxFrame.waitForSelector('.ccca-launch', { visible: true });
 
     await page.goto('http://ccc-artifact.test/view/demo?tab=report');
     await page.waitForSelector('.ccck-side', { visible: true });
+    await page.waitForSelector('.ccca-launch', { visible: true });
   } finally {
     await browser.close();
   }

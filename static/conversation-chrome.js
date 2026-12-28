@@ -386,6 +386,12 @@
     if (!bodyEl) return;
     const addressForm = document.getElementById('fileViewerAddressForm');
     if (addressForm) addressForm.hidden = true;
+    const annotateBtn = document.getElementById('fileViewerAnnotateBtn');
+    if (annotateBtn) {
+      annotateBtn.hidden = true;
+      annotateBtn.classList.remove('is-active');
+      annotateBtn.setAttribute('aria-pressed', 'false');
+    }
     bodyEl._fvbPendingOpen = null;
     if (bodyEl._fvResizeObserver) {
       try { bodyEl._fvResizeObserver.disconnect(); } catch (_) {}
@@ -528,6 +534,65 @@
     return input;
   }
 
+  let fileViewerAnnotateControlWired = false;
+
+  function _fileViewerAnnotateContext() {
+    const bodyEl = document.getElementById('fileViewerBody');
+    const frame = bodyEl && bodyEl.querySelector('iframe.file-viewer-frame[data-ccc-content-preview]');
+    if (!frame) return { frame: null, api: null };
+    let api = null;
+    try {
+      const candidate = frame.contentWindow && frame.contentWindow.CCCAppAnnotate;
+      if (candidate
+          && typeof candidate.toggle === 'function'
+          && typeof candidate.isActive === 'function') {
+        api = candidate;
+      }
+    } catch (_) { api = null; }
+    return { frame, api };
+  }
+
+  function _syncFileViewerAnnotateButton() {
+    const btn = document.getElementById('fileViewerAnnotateBtn');
+    if (!btn) return null;
+    const ctx = _fileViewerAnnotateContext();
+    const active = !!(ctx.api && ctx.api.isActive());
+    btn.hidden = !ctx.api;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    const label = active ? 'Stop annotating this preview' : 'Annotate this preview';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    return ctx.api ? ctx : null;
+  }
+
+  function _watchFileViewerAnnotateFrame(frame) {
+    if (!frame || frame._cccAnnotateWatched) return;
+    frame._cccAnnotateWatched = true;
+    frame.addEventListener('load', () => {
+      _syncFileViewerAnnotateButton();
+      try {
+        frame.contentWindow.addEventListener('ccc-app-annotate-state', _syncFileViewerAnnotateButton);
+      } catch (_) {}
+      window.setTimeout(_syncFileViewerAnnotateButton, 0);
+    });
+  }
+
+  function _ensureFileViewerAnnotateControl() {
+    const btn = document.getElementById('fileViewerAnnotateBtn');
+    if (!btn || fileViewerAnnotateControlWired) return;
+    fileViewerAnnotateControlWired = true;
+    btn.addEventListener('click', () => {
+      const ctx = _syncFileViewerAnnotateButton();
+      if (!ctx || !ctx.api) return;
+      ctx.api.toggle();
+      _syncFileViewerAnnotateButton();
+      if (ctx.api.isActive() && ctx.frame) {
+        try { ctx.frame.contentWindow.focus(); } catch (_) {}
+      }
+    });
+  }
+
   function openArtifactInStatusRail(src, opts) {
     if (!src) return false;
     const rail = document.getElementById('statusRail');
@@ -597,7 +662,12 @@
     } else if (kind === 'frame') {
       bodyEl.innerHTML = '<iframe class="file-viewer-frame" data-ccc-content-preview title="' + (0, sharedState.escapeAttr)(title || 'Artifact preview') + '"></iframe>';
       const frame = bodyEl.querySelector('iframe');
-      if (frame) frame.src = displaySrc;
+      if (frame) {
+        _ensureFileViewerAnnotateControl();
+        _watchFileViewerAnnotateFrame(frame);
+        frame.src = displaySrc;
+      }
+      _syncFileViewerAnnotateButton();
       if (isLiveWebsite && /^https?:\/\//i.test(externalUrl)) _showFileViewerAddress(externalUrl);
     } else {
       const hasFullUpgrade = displaySrc !== fullSrc;

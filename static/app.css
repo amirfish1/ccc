@@ -18459,6 +18459,14 @@
     color: var(--text, #c9d1d9);
     border-color: rgba(255,255,255,0.18);
   }
+  .file-viewer-annotate.is-active {
+    background: #1f6feb;
+    border-color: #1f6feb;
+    color: #fff;
+  }
+  @media (max-width: 1100px) {
+    .file-viewer-annotate-label { display: none; }
+  }
   .file-viewer-action svg { display: block; }
   .file-viewer-open-external[hidden] { display: none; }
   .file-viewer-body {

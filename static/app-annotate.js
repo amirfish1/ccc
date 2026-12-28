@@ -19,6 +19,15 @@
   var selectedEl = null;
   var statusTimer = 0;
   var storageKey = 'ccc-app-annotate-notes:' + location.pathname;
+  var previewManaged = false;
+  try {
+    previewManaged = window.parent !== window
+      && !!window.frameElement
+      && window.frameElement.hasAttribute('data-ccc-content-preview')
+      && window.frameElement.classList.contains('file-viewer-frame');
+  } catch (_) {
+    previewManaged = false;
+  }
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -82,6 +91,14 @@
     } catch (_) {
       /* Session storage can be full or disabled; the in-memory notes still work. */
     }
+  }
+
+  function emitState() {
+    try {
+      window.dispatchEvent(new CustomEvent('ccc-app-annotate-state', {
+        detail: { active: active, count: notes.length }
+      }));
+    } catch (_) {}
   }
 
   function cssEscape(value) {
@@ -709,12 +726,14 @@
         notes.push(info);
         persistNotes();
         updateHudCount();
+        emitState();
         closeEditor();
         setStatus(check.checked && !path ? 'Note saved; screenshot unavailable.' : 'Note ' + notes.length + ' saved.');
       }).catch(function () {
         notes.push(info);
         persistNotes();
         updateHudCount();
+        emitState();
         closeEditor();
         setStatus('Note saved without screenshot.');
       });
@@ -766,6 +785,7 @@
     notes = [];
     persistNotes();
     updateHudCount();
+    emitState();
     setStatus('Notes discarded.');
   }
 
@@ -842,9 +862,11 @@
     buildOverlay();
     buildHud();
     setStatus(notes.length ? 'Existing notes kept locally.' : 'Tap an element to annotate it.');
+    emitState();
   }
 
   function stopAnnotating() {
+    if (!active) return;
     active = false;
     closeEditor();
     if (overlay) overlay.remove();
@@ -854,6 +876,7 @@
     selection = null;
     selectionLabel = null;
     if (launch) launch.hidden = false;
+    emitState();
   }
 
   function trapEditorTab(event) {
@@ -900,7 +923,7 @@
     launch.type = 'button';
     launch.setAttribute('aria-label', 'Annotate this app page');
     launch.addEventListener('click', startAnnotating);
-    document.body.appendChild(launch);
+    if (!previewManaged) document.body.appendChild(launch);
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', function () {
       if (selectedEl) placeSelection(selectedEl);
@@ -909,6 +932,19 @@
       if (selectedEl) placeSelection(selectedEl);
     }, true);
   }
+
+  window.CCCAppAnnotate = {
+    start: startAnnotating,
+    stop: stopAnnotating,
+    toggle: function () {
+      if (active) stopAnnotating();
+      else startAnnotating();
+    },
+    insert: finishNotes,
+    isActive: function () { return active; },
+    count: function () { return notes.length; },
+    isPreviewManaged: function () { return previewManaged; }
+  };
 
   boot();
 }());
