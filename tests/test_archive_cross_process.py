@@ -195,3 +195,30 @@ def test_other_process_wake_and_rearchive_survive_stale_writer(tmp_path, monkeyp
     server._archive_grace["other"] = 5
     server._save_archive_grace()
     assert json.loads(sticky.read_text()) == {"rearchived": 4, "other": 5}
+
+
+def test_dashboard_tick_wakes_without_list_scan(tmp_path, monkeypatch):
+    from ccc_server import log_parse, idea_tickets
+    _isolate(tmp_path, monkeypatch)
+    monkeypatch.setattr(idea_tickets, "_enabled", lambda: False)
+    monkeypatch.setattr(server, "_archive_auto_sweep_last", 0.0)
+    monkeypatch.setattr(server, "_discover_live_session_ids", lambda: {"tick"})
+    monkeypatch.setattr(server, "_codex_pool_candidate_sids", lambda now: set())
+    monkeypatch.setattr(server, "_archive_session_is_live", lambda sid: True)
+    transcript = tmp_path / "tick.jsonl"
+    transcript.write_text(json.dumps(dict(type="user", timestamp="2026-01-01T00:00:00Z",
+                                          message=dict(content="hello"))))
+    monkeypatch.setattr(server, "_resolve_conversation_reader", lambda sid: (transcript, None))
+    updates = []
+    monkeypatch.setattr(server, "_restamp_archive_serve_cache_after_mutation", lambda: updates.append("rows"))
+    monkeypatch.setattr(server, "_invalidate_dashboard", lambda topic, reason: updates.append(topic))
+    server._save_archived_conversations(["tick"])
+    server._archive_grace["tick"] = 1
+    server._save_archive_grace()
+    log_parse._archive_wake_tick()
+    assert updates == ["rows", "archive"]
+    log_parse._recently_auto_unarchived.pop("tick")
+    monkeypatch.setattr(log_parse, "_recent_wake_sig", None)
+    assert server._load_archived_conversations(sweep=False) == []
+    assert server._is_recently_unarchived("tick")
+    assert not server._is_recently_unarchived("tick", time.time() + 601)

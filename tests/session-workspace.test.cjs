@@ -259,3 +259,13 @@ test('Active puts today-starred clusters in a Today group', () => {
   assert.ok(body.includes('todayStarActive(cl.rows[0] && cl.rows[0].card)'));
   assert.ok(source.includes("renderSectionRows(rows, { todayFirst: key === 'active' || key === 'autopilot' })"));
 });
+
+test('new turns surface in Active even with stale completion metadata', () => {
+  const { ticketSessionSection: section } = load();
+  const c = row('wake', { recently_unarchived: true, idea_ticket: { closed: true } });
+  assert.equal(section(c), 'active');
+  assert.equal(section({ ...c, explicitly_archived: true }), 'archived');
+  assert.equal(section({ ...c, trashed: true }), 'archived');
+  assert.equal(section({ ...c, needs_approval: true }), 'needs-you');
+  assert.equal(section({ ...c, recently_unarchived: false }), 'finished');
+});

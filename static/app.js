@@ -45603,6 +45603,7 @@
         display_name: c.display_name || '',
         ai_title: c.ai_title || null,
         task_title: c.task_title || '',
+        recently_unarchived: !!c.recently_unarchived,
         // Only ticket rows use archive membership for automatic completion.
         explicitly_archived: c.explicitly_archived ?? c.idea_ticket?.explicitly_archived ?? (!c.idea_ticket && !!c.archived),
         name_overridden: !!c.name_overridden,

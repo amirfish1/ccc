@@ -2357,6 +2357,46 @@ _recently_auto_unarchived: dict = {}  # sid -> epoch dropped from Archived; driv
 _RECENTLY_UNARCHIVED_WINDOW_S = 600  # 10 min — long enough to notice across a few polls, short enough to not become permanent chrome
 
 
+_recent_wake_sig = None
+_recent_wake_snapshot = {}
+
+
+def _refresh_recent_wakes():
+    """Share the short-lived badge with the separate sidebar reader."""
+    global _recent_wake_sig
+    path = _lifecycle_sidecar("archive-wakes.json")
+    try:
+        st = path.stat()
+    except OSError:
+        return
+    sig = (path, st.st_mtime_ns, st.st_ino)
+    if sig != _recent_wake_sig:
+        disk = _read_archive_grace_file(path)
+        if disk is not None:
+            for sid, ts in _recent_wake_snapshot.items():
+                if _recently_auto_unarchived.get(sid) == ts:
+                    _recently_auto_unarchived.pop(sid, None)
+            _recent_wake_snapshot.clear()
+            _recent_wake_snapshot.update(disk)
+            _recently_auto_unarchived.update(disk)
+            _recent_wake_sig = sig
+
+
+def _publish_recent_wakes(sids, now, *, clear=()):
+    # Called under the lifecycle file lock. Badges are best effort.
+    try:
+        _refresh_recent_wakes()
+        for sid in clear:
+            _recently_auto_unarchived.pop(sid, None)
+        _recently_auto_unarchived.update(dict.fromkeys(sids, now))
+        _atomic_write_json(_lifecycle_sidecar("archive-wakes.json"), {
+            sid: ts for sid, ts in _recently_auto_unarchived.items()
+            if now - ts < _RECENTLY_UNARCHIVED_WINDOW_S
+        })
+    except OSError:
+        pass
+
+
 def _is_recently_unarchived(sid, now=None) -> bool:
     ts = _recently_auto_unarchived.get(sid)
     if ts is None:
@@ -2608,6 +2648,7 @@ def _auto_unarchive_live_sessions(archived, *, trashed=()):
                         _archive_grace_removed.add(sid)
                     if manual:
                         _core._save_archive_grace()
+                        _publish_recent_wakes(manual, now)
                 else:
                     resumed = manual = []
         except (OSError, ValueError):
@@ -2631,9 +2672,44 @@ _archived_conversations_cache = {"mtime": 0.0, "size": -1, "data": []}
 _trashed_conversations_cache = {"mtime": 0.0, "size": -1, "data": []}
 
 
+def _archive_membership(path, cache):
+    """Index only on file replacement, including writes from other processes."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return frozenset()
+    sig = (str(path), st.st_mtime_ns, st.st_size, st.st_ino)
+    if cache.get("index_sig") != sig:
+        cache["index"] = frozenset(_read_lifecycle_list(path, cache))
+        cache["index_sig"] = sig
+    return cache["index"]
+
+
+def _archive_wake_tick():
+    # Cached sidebar reads may never invoke find_conversations. Do not wait
+    # for a second archive click or a full transcript scan to discover wakes.
+    with _conversation_lifecycle_lock:
+        archived = _archive_membership(_core.ARCHIVED_CONVERSATIONS_FILE, _archived_conversations_cache)
+        trashed = _archive_membership(_core.TRASHED_CONVERSATIONS_FILE, _trashed_conversations_cache)
+        kept = _core._auto_unarchive_live_sessions(archived, trashed=trashed)
+    if kept is not archived:
+        _core._restamp_archive_serve_cache_after_mutation()
+        _core._invalidate_dashboard("archive", reason="new-turn")
+
+
+def _archive_wake_loop():
+    while True:
+        time.sleep(30)
+        try:
+            _archive_wake_tick()
+        except Exception as exc:
+            _core._log_archive_event("sweep-error", "-", type(exc).__name__)
+
+
 def _load_archived_conversations(*, sweep=True):
     """Load list of archived session_ids from the side-car file."""
     with _conversation_lifecycle_lock:
+        _refresh_recent_wakes()
         try:
             st = _core.ARCHIVED_CONVERSATIONS_FILE.stat()
             sig = (str(_core.ARCHIVED_CONVERSATIONS_FILE), st.st_mtime_ns, st.st_size, st.st_ino)
@@ -2889,6 +2965,8 @@ def _set_conversations_archived(session_ids, want_archived, *, source="bulk"):
             with _lifecycle_file_lock():
                 _core._update_archived_conversations(add=to_add, remove=to_remove, reason=source)
                 _core._save_archive_grace()
+                if to_add and _lifecycle_sidecar("archive-wakes.json").exists():
+                    _publish_recent_wakes([], now, clear=to_add)
             for sid in to_add:
                 _idea_tickets_on_archive(sid, True)
             for sid in to_remove:

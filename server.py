@@ -20135,6 +20135,11 @@ def _restamp_archive_serve_cache_local(archived_set=None, trashed_set=None, muta
                                  and type(old_lane) is str and type(lane) is str
                                  and old_lane == lane)
                     row.update(archived=archived, trashed=trashed, all_lane_override=lane)
+                    if original.get("recently_unarchived") or original.get("archived") != archived:
+                        recent = not archived and _is_recently_unarchived(sid)
+                        if recent or "recently_unarchived" in original:
+                            unchanged = unchanged and original.get("recently_unarchived") is recent
+                            row["recently_unarchived"] = recent
                     # CCC-142: only rows whose lifecycle/lane actually moved
                     # ride the next ?since= delta.
                     if tracked and row != original:
@@ -57140,6 +57145,8 @@ def main():
     # Resume waiting on any backgrounded / stop-after-turn archives.
     from ccc_server import archive_deferred as _archive_deferred_boot
     _archive_deferred_boot.ensure_running()
+    if not os.environ.get("CCC_EPHEMERAL"):
+        threading.Thread(target=_archive_wake_loop, daemon=True, name="ccc-archive-wakes").start()
     # Next.js and Claude/Agy detached background scanner
     threading.Thread(target=_system_processes_scanner_loop, daemon=True, name="ccc-system-processes-scanner").start()
     # iMessage relay: when ~/.claude/command-center/imessage-relay.json names

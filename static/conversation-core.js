@@ -1443,6 +1443,7 @@
           && _ultraFreshTime(live.last_event_ts) > _ultraFreshTime(c.modified || c.mtime)))) return 'active';
     if (!working && (live.needs_approval || live.question_waiting)) return 'needs-you';
     const outcome = rowOutcomeView(c);
+    if (c.recently_unarchived && !c.archived && outcome.kind !== 'next') return 'active';
     if (working) return sessionOnAutopilot(c, live, outcome) ? 'autopilot' : 'active';
     // CCC-1065: On autopilot holds working sessions only; a stopped one is
     // back in Active, whatever it says it is waiting for.
