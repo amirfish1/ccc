@@ -165,7 +165,7 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
     _archiveBootstrapFetchPromise:Promise.resolve(response),ARCHIVE_ALL_FETCH_TIMEOUT_MS:45000};
   const nav={responseStart:0,responseEnd:3800,domContentLoadedEventEnd:0,transferSize:300,
     responseStatus:304,workerStart:20,fetchStart:420,requestStart:550,connectStart:30,connectEnd:530,
-    serverTiming:[{name:'app',duration:4.4},{name:'cache',description:'html-304'}]};
+    serverTiming:[{name:'req_wait',duration:12},{name:'t0',description:'1700'},{name:'app',duration:4.4},{name:'cache',description:'html-304'}]};
   const scripts=[
     {initiatorType:'script',startTime:3900,transferSize:0,responseEnd:3950},
     {initiatorType:'script',startTime:3900,transferSize:310,responseEnd:4100},
@@ -181,7 +181,7 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
   const context={sharedState:state,window:win,
     navigator:{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',maxTouchPoints:5,
       serviceWorker:{controller:null}},
-    performance:{now:()=>now+=100,getEntriesByType:t=>t==='navigation'?[nav]:scripts,
+    performance:{timeOrigin:1000,now:()=>now+=100,getEntriesByType:t=>t==='navigation'?[nav]:scripts,
       getEntriesByName:name=>({'ccc-document-parser-start':[{startTime:3804}],
         'ccc-storage-read-start':[{startTime:3810}],'ccc-storage-read-end':[{startTime:4180}]})[name]||[]},
     URLSearchParams,AbortController,setTimeout:()=>0,clearTimeout(){},
@@ -197,6 +197,9 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
   assert.equal(d.html_parser_ms,3804);
   assert.deepEqual([d.storage_start_ms,d.storage_read_ms],[3810,370]);
   assert.equal(d.html_server_ms,4); assert.equal(d.html_server_cache,'html-304');
+  assert.equal(d.html_accept_wait_ms,12);
+  assert.equal(d.html_pre_handler_ms,undefined);
+  assert.equal(d.html_post_handler_ms,undefined);
   assert.equal(d.html_kb,0); assert.equal(d.html_status,304);
   assert.equal(d.sw_ms,400); assert.equal(d.conn_ms,500);
   assert.equal(d.scripts,4,'include script preloads and disregard requests after the list call');
@@ -204,6 +207,16 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
   assert.equal(d.scripts_end_ms,4700);
   assert.equal(d.client,'ios'); assert.equal(d.standalone,true);
   assert.equal(d.sw_controlled,false); assert.equal(d.framed,undefined);
+
+  nav.responseStatus=200;
+  nav.responseStart=3500;
+  nav.serverTiming.find(t=>t.name==='cache').description='html-hit';
+  state._dashBootSent=false;
+  vm.runInContext('_sendDashBoot(4900)',context);
+  const next=events.filter(e=>e.kind==='dash_boot')[1].detail;
+  assert.equal(next.html_pre_handler_ms,150);
+  assert.equal(next.html_post_handler_ms,2796);
+  assert.equal(next.wall_ms,4900);
 });
 
 test('dash_boot measures top-level dashboard and Flow startup, excluding readers and frames',async()=>{

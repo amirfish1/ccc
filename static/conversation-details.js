@@ -4934,13 +4934,28 @@
           if (nav.responseStatus) detail.html_status = nav.responseStatus;
           // A cache revalidation can leave responseStart unavailable. Keep
           // server-reported timing as evidence alongside the parser mark.
+          let handlerStart;
           for (const timing of nav.serverTiming || []) {
+            if (timing.name === 'req_wait' && Number.isFinite(timing.duration) && timing.duration >= 0) {
+              detail.html_accept_wait_ms = Math.round(timing.duration);
+            }
+            if (timing.name === 't0') handlerStart = Number(timing.description);
             if (timing.name === 'app' && Number.isFinite(timing.duration) && timing.duration >= 0) {
               detail.html_server_ms = Math.round(timing.duration);
             }
             if (timing.name === 'cache' && /^html-(304|hit|miss)$/.test(timing.description)) {
               detail.html_server_cache = timing.description;
             }
+          }
+          // Like _convResourceTiming, these two estimates depend on clock
+          // alignment. Keep signed values for diagnosis only. Accept wait
+          // is already part of the pre-handler interval.
+          if (Number.isFinite(handlerStart) && handlerStart > 0 && performance.timeOrigin
+              && nav.requestStart > 0 && nav.responseStart >= nav.requestStart
+              && detail.html_server_ms != null && detail.html_server_cache !== 'html-304') {
+            const start = handlerStart - performance.timeOrigin;
+            detail.html_pre_handler_ms = Math.round(start - nav.requestStart);
+            detail.html_post_handler_ms = Math.round(nav.responseStart - start - detail.html_server_ms);
           }
           if (nav.workerStart > 0) detail.sw_ms = Math.round(Math.max(0, nav.fetchStart - nav.workerStart));
           if (nav.connectEnd > nav.connectStart) detail.conn_ms = Math.round(nav.connectEnd - nav.connectStart);

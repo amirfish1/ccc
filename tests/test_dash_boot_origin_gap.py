@@ -44,11 +44,14 @@ def _boot(boot_id, ms, **detail):
 def test_kesplo_shape_fails(tmp_path):
     path = _write(tmp_path, [_boot(
         'kesplo', 5481, client='desktop', ttfb_ms=2695, html_request_ms=7, html_server_ms=42,
+        html_accept_wait_ms=18, html_pre_handler_ms=-20, html_post_handler_ms=2666,
     )])
     result = check.check(path, now=NOW)
     assert result['status'] == 'fail'
     assert result['real_data']
-    assert result['evidence']['stalls'][0]['gap_ms'] == 2646
+    stall = result['evidence']['stalls'][0]
+    assert stall['gap_ms'] == 2646
+    assert (stall['accept_wait_ms'], stall['pre_handler_ms'], stall['post_handler_ms']) == (18, -20, 2666)
 
 
 def test_healthy_instrumented_boot_passes(tmp_path):

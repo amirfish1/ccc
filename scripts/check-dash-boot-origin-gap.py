@@ -48,6 +48,11 @@ def _brief(row, gap):
         'ttfb_ms': detail.get('ttfb_ms'),
         'html_request_ms': detail.get('html_request_ms'),
         'html_server_ms': detail.get('html_server_ms'),
+        # Diagnostic only. Client/server clock skew shifts time between
+        # the two legs, so only the original combined gap gates startup.
+        'accept_wait_ms': detail.get('html_accept_wait_ms'),
+        'pre_handler_ms': detail.get('html_pre_handler_ms'),
+        'post_handler_ms': detail.get('html_post_handler_ms'),
         'gap_ms': None if gap is None else round(gap),
         'cache': detail.get('html_server_cache'),
     }
