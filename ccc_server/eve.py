@@ -21,6 +21,8 @@ secret (read at send time, never logged) in ``x-pilot-gateway-secret``. Only
 loopback URLs are accepted, and redirects are not followed. What the
 deployment does with the message (for example a private note to the agent) is
 up to it; it rewrites the export afterwards, and CCC shows the result.
+A ``note`` row's ``eve.body`` starts with ``<sender>: ``; CCC drops that prefix
+when it matches the row to the message typed in the composer.
 An export may also show what each model call was sent. A ``model_call`` record
 marks the call's place in the transcript and lists its saved calls (id, tokens,
 duration); the header's ``model_calls_dir`` names the private folder holding

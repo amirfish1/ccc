@@ -4394,6 +4394,9 @@
   function settleStaleOptimisticAgentIndicator($view) {
     const el = ($view || document).querySelector('.conv-live-tool-inline.optimistic.is-thinking');
     if (!el || !sharedState._optimisticAgentStart) return false;
+    // eve runs in its own server: there is never a local process to find, so
+    // its absence says nothing about the turn.
+    if (sharedState.currentSession && sharedState.currentSession.source === 'eve') return false;
     // 10s -> 15s: the liveStatus poll runs every 5s (startLiveStatusPolling),
     // so even after delivery there can be up to one full cycle of lag before
     // a just-registered headless spawn shows up here. 10s left too small a
@@ -6222,6 +6225,7 @@
       : engine === 'cursor' ? 'Cursor'
       : engine === 'antigravity' ? 'Antigravity'
       : engine === 'hermes' ? 'Hermes'
+      : engine === 'eve' ? 'the agent'
       : engine.indexOf('devin') === 0 ? 'Devin'
       : 'Claude';
     const steered = !!(data && data.via === 'codex-steer');

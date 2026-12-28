@@ -1454,8 +1454,12 @@
         let textHtml;
         let trailingImagesHtml = _isPinned ? '' : imagesHtml;
         if (ev.eve) {
+          // A note typed in CCC comes back as "<sender>: <text>". Keep the typed
+          // words as the raw text, so a rebuilt pane recognizes its own send
+          // instead of restoring a "Delivered - waiting" copy under the reply.
+          const sentText = ev.eve.kind === 'note' ? ev.text.replace(/^[^:\n]{1,60}: /, '') : ev.text;
           textHtml = eveMessage(ev.eve, '<div class="user-msg" dir="auto" data-raw-text="'
-            + escapeAttr(ev.text) + '">' + escapeHtml(ev.text) + '</div>');
+            + escapeAttr(sentText) + '">' + escapeHtml(ev.text) + '</div>');
         } else if (notification) {
           textHtml = renderTaskNotificationBlock(notification, cleanedText, true);
         } else if (ev.skill) {

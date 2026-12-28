@@ -535,6 +535,46 @@ test('one rendered durable occurrence clears one pending send across repeated sw
   assert.deepEqual(result, { first: false, second: true, tracked: 1 });
 });
 
+// An eve export rewrite resets the stream: the pane redraws from the transcript,
+// then restores its saved sends. Eve stores a typed note as "<sender>: <text>".
+for (const [name, body, left] of [['its own note', 'Sam: Open a ticket: check it', 0], ['another note', 'Sam: Something else', 1]]) {
+  test('a rebuilt eve chat compares a delivered send with ' + name, async () => {
+    const start = source.indexOf('if (ev.eve) {', source.indexOf('let trailingImagesHtml'));
+    const branch = source.slice(start, source.indexOf('} else if (notification)', start)) + '}';
+    const result = await fixture(({ branch, body }) => {
+      const ts = Date.now();
+      const row = document.createElement('div');
+      row.className = 'event user_text';
+      row.dataset.tsEpoch = String(ts + 400);
+      row.innerHTML = new Function('ev', 'eveMessage', 'let textHtml;' + branch + 'return textHtml;')(
+        { text: body, eve: { kind: 'note' } }, (view, html) => html);
+      getConvView().append(row);
+      fixturePane.pendingSendsByConv.conversation = [{ text: 'Open a ticket: check it', ts, delivered: true }];
+      restorePendingSendEchoes('conversation', 'main');
+      return { rows: getConvView().querySelectorAll('.event.user_text').length, shown: row.textContent };
+    }, { branch, body });
+    assert.deepEqual(result, { rows: 1 + left, shown: body });
+  });
+}
+
+test('an eve chat never reports a missing local process', async () => {
+  const code = functions(['settleStaleOptimisticAgentIndicator']);
+  const settled = await fixture(code => {
+    (0, eval)(code);
+    window._optimisticAgentStart = Date.now() - 60000;
+    window._optimisticAgentTimer = null;
+    window.liveStatusMatchesOpenConv = () => true;
+    window._stopOptimisticAgeTicker = () => {};
+    window.liveStatus = {};
+    return ['eve', 'interactive'].map(source => {
+      window.currentSession = { id: 'session', source };
+      getConvView().innerHTML = '<div class="conv-live-tool-inline optimistic is-thinking"></div>';
+      return settleStaleOptimisticAgentIndicator(getConvView());
+    });
+  }, code);
+  assert.deepEqual(settled, [false, true]);
+});
+
 test('identical earlier history does not swallow a new queued send on restore', async () => {
   const result = await fixture(() => {
     const row = document.createElement('div');

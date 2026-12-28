@@ -1,0 +1,1 @@
+- Notes typed into a client agent's chat no longer reappear under the reply as "Delivered - waiting for Claude", and these chats no longer show "No active agent process".
