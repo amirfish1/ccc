@@ -1157,6 +1157,8 @@ def _retire_wedged_control_plane_worker():
 
 def _start_control_plane_worker():
     """Start the persistent worker when Maintenance finds it unavailable."""
+    if not hasattr(socket, "AF_UNIX"):
+        return {"ok": False, "available": False, "error": "Unix sockets unavailable"}
     with _CONTROL_PLANE_START_LOCK:
         current = _control_plane_request("health")
         if current.get("ok"):
@@ -55725,9 +55727,13 @@ def _get_onboarding_status():
                 "available": antigravity_available,
                 "bin_path": antigravity_bin,
                 "logged_in": antigravity_logged_in,
+                # A keyring login leaves no token file to check.
+                "login_unknown": antigravity_available and not antigravity_logged_in,
                 "email": antigravity_email,
                 "signup_url": "https://antigravity.google",
-                "install_instruction": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+                "install_instruction": ("irm https://antigravity.google/cli/install.ps1 | iex"
+                                        if sys.platform == "win32" else
+                                        "curl -fsSL https://antigravity.google/cli/install.sh | bash"),
                 "login_instruction": "agy login"
             },
             "codex": {
@@ -55803,6 +55809,8 @@ def _doctor_auth_present(engine, onboarding_clis):
     has no real auth signal for."""
     cli_info = onboarding_clis.get(engine)
     if cli_info is not None:
+        if cli_info.get("login_unknown"):
+            return None, "login-unchecked"
         return bool(cli_info.get("logged_in")), "cli-login-check"
     if engine == "freehand":
         return _freehand_auth_present()

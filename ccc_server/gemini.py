@@ -24,6 +24,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 import subprocess
 import threading
 import time
@@ -262,12 +263,25 @@ def _resolve_antigravity_bin():
             "code": "antigravity_unavailable",
             "reason": f"CCC_ANTIGRAVITY_BIN is set to {env_bin!r} but it isn't an executable file",
         }
+
+    def is_editor(path):
+        # The IDE also ships an "antigravity" command, including symlinks.
+        resolved = Path(path).resolve().as_posix().lower()
+        return ("/antigravity.app/contents/" in resolved or
+                resolved.endswith(("/antigravity/bin/antigravity.cmd",
+                                   "/antigravity/bin/antigravity")))
+
     for cmd in ("agy", "antigravity"):
         which_bin = shutil.which(cmd)
-        if which_bin:
+        if which_bin and not is_editor(which_bin):
             return {"available": True, "bin": which_bin, "source": "path", "command": cmd}
+        local = os.environ.get("LOCALAPPDATA")
+        if cmd == "agy" and sys.platform == "win32" and local:
+            exe = Path(local) / "agy" / "bin" / "agy.exe"
+            if exe.is_file():
+                return {"available": True, "bin": str(exe), "source": "candidate", "command": cmd}
         for candidate in _core._iter_common_cli_candidates(cmd):
-            if candidate.is_file() and os.access(candidate, os.X_OK):
+            if candidate.is_file() and os.access(candidate, os.X_OK) and not is_editor(candidate):
                 return {"available": True, "bin": str(candidate), "source": "candidate", "command": cmd}
     return {
         "available": False,

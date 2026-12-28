@@ -57259,6 +57259,8 @@
       let statusBadge = '';
       if (cli.available && cli.logged_in) {
         statusBadge = `<span class="onb-badge onb-badge-green">✓ Installed &amp; Active</span>`;
+      } else if (cli.login_unknown) {
+        statusBadge = '<span class="onb-badge onb-badge-gray">Installed, sign-in unchecked</span>';
       } else if (cli.available) {
         statusBadge = `<span class="onb-badge onb-badge-orange">⚠ Installed, Needs Login</span>`;
       } else {
@@ -57426,7 +57428,7 @@
 
       const opt = document.createElement('option');
       opt.value = key;
-      opt.textContent = cli.name + (cli.available && cli.logged_in ? ' (Active)' : ' (Not configured)');
+      opt.textContent = cli.name + (cli.login_unknown ? ' (Sign-in unchecked)' : cli.available && cli.logged_in ? ' (Active)' : ' (Not configured)');
       select.appendChild(opt);
 
       if (cli.available && cli.logged_in && addedCount === 0) {

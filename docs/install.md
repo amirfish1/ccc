@@ -147,6 +147,14 @@ cd ccc
 Open [http://localhost:8090](http://localhost:8090) and pick a repo. To use a
 Chromium app window, run `.\run.ps1 --app`.
 
+If your Python build lacks Unix sockets, CCC skips the background helpers
+and the separate control-plane worker. The health check will show that
+worker as unavailable. Use WSL2 if you need the separate worker.
+
+For Antigravity, run `agy` in PowerShell once to sign in. CCC can start a
+session even when it shows **Sign-in unchecked** because the login may
+be stored in the Windows keyring.
+
 Native Windows service installation is not implemented. Keep PowerShell open
 or use your own process manager. Screenshots, jump-to-terminal, the native
 folder picker, Finder reveal, and desktop deep links are hidden on Windows.

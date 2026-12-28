@@ -4972,6 +4972,24 @@ def _antigravity_auth_prompt_seen(proc, log_path, wait_seconds=4.0):
 _ANTIGRAVITY_AUTH_CODE_WAIT_S = 60
 
 
+def _antigravity_sign_in_hint(proc, log_path):
+    """Without a terminal the CLI cannot finish an interactive login."""
+    if not _antigravity_auth_prompt_seen(proc, log_path):
+        return
+    try:
+        # A normal response can quote the words "Authentication required".
+        with open(log_path, errors="replace") as output:
+            if not re.match(r"^Authentication required(?:\. Please visit|\s*$)",
+                            output.read(4000).lstrip()):
+                return
+        if proc.poll() is None:
+            proc.terminate()
+        with open(log_path, "a", encoding="utf-8") as log:
+            log.write("\nRun `agy` once in a terminal to sign in, then retry.\n")
+    except OSError:
+        pass
+
+
 def _antigravity_popen(cmd, cwd, log_fh, log_path, session_id="", env=None):
     """Start a headless agy run with a pseudo-terminal as stdin.
 
@@ -4982,7 +5000,11 @@ def _antigravity_popen(cmd, cwd, log_fh, log_path, session_id="", env=None):
     pty closes once no sign-in is needed, so normal runs see no input.
     """
     if pty is None:
-        raise OSError("pseudo-terminals are not available on this platform")
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log_fh,
+                                stderr=subprocess.STDOUT, cwd=cwd, env=env)
+        threading.Thread(target=_antigravity_sign_in_hint, args=(proc, log_path),
+                         name="agy-sign-in-hint", daemon=True).start()
+        return proc
     master, slave = pty.openpty()
     try:
         proc = subprocess.Popen(

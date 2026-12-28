@@ -1806,6 +1806,8 @@ def _raise_open_file_limit(min_soft=2048):
         if target > soft:
             resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
             print(f"  [limits] max open files: {soft} -> {target}")
+    except ImportError:
+        return  # Native Windows has no resource module.
     except Exception as e:
         print(f"  [limits] could not raise max open files ({e})")
 

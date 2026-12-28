@@ -84,6 +84,9 @@ function Sync-Repo {
 function Install-Watchtower {
     param([string]$Python)
 
+    # Windows PowerShell 5.1 treats redirected native stderr as errors.
+    # Keep this local to the function and check native exit codes below.
+    $ErrorActionPreference = "Continue"
     & $Python -c "import watchtower" 2>$null
     if ($LASTEXITCODE -eq 0) {
         Write-Output "install: WatchTower already installed - skipping."

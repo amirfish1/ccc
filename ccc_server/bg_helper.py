@@ -84,6 +84,8 @@ LIVE_CALL_TIMEOUT_S = float(os.environ.get("CCC_LIVE_HELPER_TIMEOUT_S", "20") or
 
 
 def enabled():
+    if not hasattr(socket, "AF_UNIX"):
+        return False
     return (os.environ.get("CCC_BG_HELPER", "1").strip().lower()
             not in ("0", "false", "no", "off"))
 
@@ -117,6 +119,8 @@ def start():
 
 
 def live_enabled():
+    if not hasattr(socket, "AF_UNIX"):
+        return False
     return (os.environ.get("CCC_LIVE_HELPER", "1").strip().lower()
             not in ("0", "false", "no", "off"))
 

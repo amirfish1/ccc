@@ -725,6 +725,8 @@ class ControlPlaneClient:
         self.timeout = float(timeout)
 
     def request(self, method, params=None):
+        if not hasattr(socket, "AF_UNIX"):
+            return {"ok": False, "available": False, "error": "Unix sockets unavailable"}
         try:
             token = self.token_file.read_text(encoding="utf-8").strip()
         except OSError as exc:

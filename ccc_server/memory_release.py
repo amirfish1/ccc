@@ -32,7 +32,7 @@ def _load_libc():
         _libc_loaded = True
         try:
             _libc = ctypes.CDLL(None)
-        except OSError:
+        except (OSError, TypeError):
             _libc = None
     return _libc
 

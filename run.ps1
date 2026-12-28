@@ -137,19 +137,24 @@ $python = Resolve-Python
 
 # server.py hard-requires `import watchtower.queue` (no standalone fallback).
 # A from-source clone has not run install.ps1, so install it here if missing.
-& $python -c "import watchtower.queue" 2>$null
-if ($LASTEXITCODE -ne 0) {
-    Write-Output "run: WatchTower (CCC's queue engine) is missing - installing it..."
-    & $python -m pip install --user --quiet "https://github.com/amirfish1/watchtower/archive/refs/heads/main.tar.gz" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        & $python -m pip install --user --quiet watchtower-cli 2>$null
-    }
+function Ensure-Watchtower {
+    # PowerShell 5.1 can turn an expected probe failure into a terminating error.
+    $ErrorActionPreference = "Continue"
     & $python -c "import watchtower.queue" 2>$null
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "WatchTower could not be installed. Run: $python -m pip install --user watchtower-cli (needs Python 3.11+), then re-run .\run.ps1."
-        exit 1
+        Write-Output "run: WatchTower (CCC's queue engine) is missing - installing it..."
+        & $python -m pip install --user --quiet "https://github.com/amirfish1/watchtower/archive/refs/heads/main.tar.gz" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            & $python -m pip install --user --quiet watchtower-cli 2>$null
+        }
+        & $python -c "import watchtower.queue" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "WatchTower could not be installed. Run: $python -m pip install --user watchtower-cli (needs Python 3.11+), then re-run .\run.ps1."
+            exit 1
+        }
     }
 }
+Ensure-Watchtower
 
 Write-Output "-> Command Center"
 Write-Output "  port     : $env:PORT"

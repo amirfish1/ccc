@@ -93,6 +93,8 @@ def decode_conversation_id(segment):
 
 
 def enabled():
+    if not hasattr(socket, "AF_UNIX"):
+        return False
     return (os.environ.get("CCC_CONV_READER", "1").strip().lower()
             not in ("0", "false", "no", "off"))
 
