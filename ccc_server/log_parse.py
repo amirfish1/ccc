@@ -2235,8 +2235,8 @@ def _save_conversation_order(order):
 def _load_archive_grace() -> dict:
     """Load the sticky manual-archive map (sid → archived-at epoch).
 
-    A session in this map was deliberately archived by the user and must NOT
-    be auto-unarchived even while it's live and streaming. Persisted so the
+    A session in this map was deliberately archived by the user and stays
+    archived until a subsequent turn starts. Persisted so the
     stickiness survives a server restart ("archive refuses to work" on live
     rows — CCC-149 follow-up).
     """
@@ -2265,11 +2265,17 @@ def _save_archive_grace() -> None:
     try:
         with _lifecycle_file_lock():
             merged = _read_archive_grace_file(path) or {}
-            merged.update(_core._archive_grace)
+            for sid, ts in _core._archive_grace.items():
+                # Another process may already have re-archived this session.
+                if ts != _archive_grace_snapshot.get(sid):
+                    merged[sid] = max(ts, merged.get(sid, ts))
             for sid in _archive_grace_removed:
                 merged.pop(sid, None)
-            _archive_grace_removed.clear()
             st = _atomic_write_json(path, merged)
+            _archive_grace_removed.clear()
+            _archive_grace_snapshot.clear()
+            _archive_grace_snapshot.update(merged)
+            _core._archive_grace.clear()
             _core._archive_grace.update(merged)
             _archive_grace_file_sig[path] = (st.st_mtime_ns, st.st_size, st.st_ino)
     except OSError:
@@ -2288,13 +2294,20 @@ def _refresh_archive_grace() -> None:
         return
     _archive_grace_file_sig[path] = sig
     disk = _read_archive_grace_file(path)
-    if disk:
+    if disk is not None:
+        # Drop only unchanged local copies of another writer's removals.
+        for sid in _archive_grace_snapshot.keys() - disk.keys():
+            if _core._archive_grace.get(sid) == _archive_grace_snapshot[sid]:
+                _core._archive_grace.pop(sid, None)
+        _archive_grace_snapshot.clear()
+        _archive_grace_snapshot.update(disk)
         for sid, ts in disk.items():
             if sid not in _archive_grace_removed:
-                _core._archive_grace.setdefault(sid, ts)
+                _core._archive_grace[sid] = max(ts, _core._archive_grace.get(sid, ts))
 
 
 _archive_grace: dict = _load_archive_grace()  # sid → epoch; manual archives, sticky vs auto-unarchive
+_archive_grace_snapshot = _archive_grace.copy()  # last disk values, not pending local edits
 _archive_grace_removed: set = set()  # popped since the last save; never re-merged from disk
 _archive_grace_file_sig: dict = {}  # path → (mtime_ns, size, ino) last seen/written
 
@@ -2362,13 +2375,8 @@ def _iso_epoch(value):
         return None
 
 
-def _last_user_turn_epoch(path):
-    """Epoch of the newest real user prompt in a Claude/Codex JSONL tail.
-
-    Tool results, meta/command records and compaction summaries don't count:
-    only a new prompt proves someone resumed the session. Engines with other
-    transcript formats return None (no resume evidence).
-    """
+def _resume_records(path):
+    """Bound transcript work even on long-running sessions."""
     from ccc_server import restart_recovery
     try:
         size = path.stat().st_size
@@ -2380,9 +2388,86 @@ def _last_user_turn_epoch(path):
             else:
                 raw = fh.read()
     except OSError:
+        return ()
+    return restart_recovery._records(raw)
+
+
+def _archive_turn_epoch(rec, parser):
+    """Count actual inputs, including automation hidden by the trash policy."""
+    from ccc_server import restart_recovery
+    if rec.get("isSidechain") or rec.get("isCompactSummary"):
+        return None
+    ts = rec.get("timestamp")
+    kind = rec.get("type")
+    if parser in (_core._parse_cursor_event, _core._parse_antigravity_event):
+        event = parser(rec, 0) or {}
+        if event.get("type") != "user_text":
+            return None
+        text, ts = event["text"], event.get("ts")
+    elif kind == "event_msg":
+        payload = rec.get("payload") or {}
+        if payload.get("type") != "user_message":
+            return None
+        text = payload.get("message", "")
+    elif kind in ("user", "attachment"):
+        source = rec
+        if kind == "attachment":
+            source = rec.get("attachment") or {}
+            if source.get("type") != "queued_command":
+                return None
+            text = _core._extract_text_from_content(source.get("prompt", ""))
+        else:
+            if is_compaction_bookkeeping(rec):
+                return None
+            blocks = restart_recovery._blocks(rec)
+            if any(b.get("type") == "tool_result" for b in blocks):
+                return None
+            text = _core._extract_text_from_content(blocks)
+        origin = source.get("origin") or {}
+        wake = (isinstance(origin, dict) and origin.get("kind") in
+                ("peer", "task-notification", "scheduled", "cron"))
+        wake = (wake or rec.get("turnOrigin") in ("peer", "task_notification", "scheduled")
+                or rec.get("wakeupSource") or source.get("commandMode") == "task-notification"
+                or text.lstrip().startswith(("<task-notification", "Another Claude session sent a message:")))
+        if not wake:
+            if kind == "attachment":
+                if not _core._extract_queued_command_prompt(rec):
+                    return None
+            elif not text.strip() or restart_recovery._is_bookkeeping_user(rec):
+                return None
+    else:
+        return None
+    # Utility jobs and queue startup polls are not a reason to repopulate
+    # Active. A later real prompt in the same session still counts.
+    if _core._is_generated_helper_session(text) or _core._is_wt_drain_prompt(text):
+        return None
+    return _iso_epoch(ts)
+
+
+def _last_archive_turn_epoch(path, parser):
+    if "subagents" in path.parts:
         return None
     latest = None
-    for rec in restart_recovery._records(raw):
+    for rec in _resume_records(path):
+        try:
+            ts = _archive_turn_epoch(rec, parser)
+        except (AttributeError, TypeError, ValueError, KeyError):
+            continue
+        if ts is not None and (latest is None or ts > latest):
+            latest = ts
+    return latest
+
+
+def _last_user_turn_epoch(path):
+    """Epoch of the newest real user prompt in a Claude/Codex JSONL tail.
+
+    Tool results, meta/command records and compaction summaries don't count:
+    only a new prompt proves someone resumed the session. Engines with other
+    transcript formats return None (no resume evidence).
+    """
+    from ccc_server import restart_recovery
+    latest = None
+    for rec in _resume_records(path):
         ts = None
         if rec.get("type") == "user" and not rec.get("isSidechain"):
             blocks = restart_recovery._blocks(rec)
@@ -2474,54 +2559,72 @@ def _auto_unarchive_live_sessions(archived, *, trashed=()):
     #     resume-arg scan can never see (CCC-435), via one cached bulk query.
     candidates = _core._discover_live_session_ids() | _core._codex_pool_candidate_sids(now)
     _refresh_archive_grace()
-    trashed = set(trashed)
-    untrashed = set(_auto_untrash_resumed(
-        [sid for sid in archived if sid in trashed], candidates, now,
+    # The loader passes its existing membership index. Only materialize
+    # a filtered archive list when a session actually changed state.
+    eligible = [sid for sid in candidates if sid in archived]
+    removed = set(_auto_untrash_resumed(
+        [sid for sid in eligible if sid in trashed], candidates, now,
     )) if trashed else set()
-    keep = []
-    unarchived = []
-    for sid in archived:
+    wakes = {}
+    for sid in eligible:
         if sid in trashed:
-            if sid not in untrashed:
-                keep.append(sid)
             continue
-        fresh = False
-        # Sticky manual archives are exempt: a session the user deliberately
-        # archived stays archived even while it streams (CCC-149 follow-up).
-        # Only sessions that entered the archive WITHOUT a manual marker (none
-        # today, but kept for CCC-117's resume-brings-back intent) can bounce.
-        if sid not in _core._archive_grace and sid in candidates:
-            try:
-                live = _core._archive_session_is_live(sid)
-            except Exception:
-                live = False
-            if live:
-                try:
-                    path, _parser = _core._resolve_conversation_reader(sid)
-                    fresh = path and path.is_file() and now - path.stat().st_mtime < 300
-                except (OSError, Exception):
-                    fresh = False
-        if fresh:
-            unarchived.append(sid)
+        try:
+            if not _core._archive_session_is_live(sid):
+                continue
+            path, parser = _core._resolve_conversation_reader(sid)
+            if not path or not path.is_file():
+                continue
+            modified = path.stat().st_mtime
+            if now - modified >= 300:
+                continue
+            stamp = _core._archive_grace.get(sid)
+            reason = f"live+fresh transcript (mtime age {now - modified:.0f}s)"
+            if stamp is not None:
+                if modified <= stamp:
+                    continue
+                turn = _last_archive_turn_epoch(path, parser)
+                if turn is None or turn <= stamp:
+                    continue
+                reason = f"new turn {turn - stamp:.3f}s after archive"
+            wakes[sid] = (stamp, reason)
+        except Exception:
+            continue
+    if wakes:
+        # Recheck the archive generation under the same lock as manual
+        # writes. A re-archive during transcript I/O wins over this sweep.
+        try:
+            with _lifecycle_file_lock():
+                _refresh_archive_grace()
+                ready = [sid for sid, (stamp, _) in wakes.items()
+                         if _core._archive_grace.get(sid) == stamp]
+                if ready:
+                    remaining = set(_core._update_archived_conversations(
+                        remove=ready, reason="auto-unarchive"))
+                    resumed = [sid for sid in ready if sid not in remaining]
+                    manual = [sid for sid in resumed if wakes[sid][0] is not None]
+                    for sid in manual:
+                        _core._archive_grace.pop(sid, None)
+                        _archive_grace_removed.add(sid)
+                    if manual:
+                        _core._save_archive_grace()
+                else:
+                    resumed = manual = []
+        except (OSError, ValueError):
+            return archived
+        for sid in resumed:
+            removed.add(sid)
             _recently_auto_unarchived[sid] = now
-            _core._log_archive_event(
-                "auto-unarchive", sid,
-                f"live+fresh transcript (mtime age {now - path.stat().st_mtime:.0f}s)",
-            )
-            continue
-        keep.append(sid)
-    if unarchived:
+            _core._log_archive_event("auto-unarchive", sid, wakes[sid][1])
+        if manual:
+            from ccc_server import idea_tickets
+            idea_tickets.note_explicit_archive(manual, False)
+            for sid in manual:
+                _idea_tickets_on_archive(sid, False)
         for stale_sid, ts in list(_recently_auto_unarchived.items()):
             if now - ts >= _RECENTLY_UNARCHIVED_WINDOW_S:
                 del _recently_auto_unarchived[stale_sid]
-        try:
-            # Remove only what this sweep un-archived from a fresh, locked
-            # read: `archived` may predate archives other processes made
-            # while the candidacy probes ran (CCC-156).
-            _core._update_archived_conversations(remove=unarchived, reason="auto-unarchive")
-        except Exception:
-            return archived
-    return keep
+    return [sid for sid in archived if sid not in removed] if removed else archived
 
 
 _archived_conversations_cache = {"mtime": 0.0, "size": -1, "data": []}
@@ -2549,7 +2652,7 @@ def _load_archived_conversations(*, sweep=True):
         # observes the invariant even if a previous concurrent write lost the
         # archive entry while preserving the trash marker.
         trashed = _core._load_trashed_conversations(sweep=False)
-        archived_set = set(archived)
+        archived_set = dict.fromkeys(archived)
         missing = [sid for sid in trashed if sid not in archived_set]
         if missing:
             try:
@@ -2558,8 +2661,10 @@ def _load_archived_conversations(*, sweep=True):
                 archived = archived + missing
         if not sweep:
             return archived
-        swept_set = set(_core._auto_unarchive_live_sessions(archived, trashed=trashed))
-        return [sid for sid in archived if sid in swept_set]
+        if missing:
+            archived_set = dict.fromkeys(archived)
+        swept = _core._auto_unarchive_live_sessions(archived_set, trashed=set(trashed))
+        return archived if swept is archived_set else list(swept)
 
 
 def _write_archived_conversations(archived, *, before=None, reason=""):
@@ -2773,6 +2878,7 @@ def _set_conversations_archived(session_ids, want_archived, *, source="bulk"):
         if changed:
             now = time.time()
             for sid in to_add:
+                _recently_auto_unarchived.pop(sid, None)
                 _core._archive_grace[sid] = now
                 _archive_grace_removed.discard(sid)
                 _core._log_archive_event("archive", sid, source)
@@ -2780,8 +2886,9 @@ def _set_conversations_archived(session_ids, want_archived, *, source="bulk"):
                 _core._archive_grace.pop(sid, None)
                 _archive_grace_removed.add(sid)
                 _core._log_archive_event("unarchive", sid, source)
-            _core._update_archived_conversations(add=to_add, remove=to_remove, reason=source)
-            _core._save_archive_grace()
+            with _lifecycle_file_lock():
+                _core._update_archived_conversations(add=to_add, remove=to_remove, reason=source)
+                _core._save_archive_grace()
             for sid in to_add:
                 _idea_tickets_on_archive(sid, True)
             for sid in to_remove:

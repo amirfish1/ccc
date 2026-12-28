@@ -124,3 +124,74 @@ def test_corrupt_archive_file_is_never_overwritten_with_a_delta(tmp_path, monkey
     else:
         raise AssertionError("delta write over a corrupt file must refuse")
     assert (tmp_path / "archived.json").read_text() == '["a", "b"'
+
+
+def test_manual_archive_only_wakes_member_with_new_input(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from ccc_server import idea_tickets
+    events = _isolate(tmp_path, monkeypatch)
+    monkeypatch.setattr(idea_tickets, "_enabled", lambda: False)
+    monkeypatch.setattr(server, "_find_descendant_sessions", lambda sid: ["lane"])
+    monkeypatch.setattr(server, "_discover_live_session_ids", lambda: {"parent", "lane"})
+    monkeypatch.setattr(server, "_codex_pool_candidate_sids", lambda now: set())
+    monkeypatch.setattr(server, "_archive_session_is_live", lambda sid: True)
+    monkeypatch.setattr(server, "_resolve_conversation_reader", lambda sid: (tmp_path / sid, None))
+
+    def append(sid, kind, content, **fields):
+        with (tmp_path / sid).open("a") as out:
+            out.write(json.dumps(dict(type=kind, message={"content": content},
+                                      timestamp=datetime.now(timezone.utc).isoformat(), **fields)) + "\n")
+
+    def sweep():
+        monkeypatch.setattr(server, "_archive_auto_sweep_last", 0.0)
+        return server._load_archived_conversations()
+
+    append("parent", "user", "start")
+    append("lane", "user", "help")
+    server._set_conversations_archived(["parent"], True)
+    append("parent", "assistant", "done")
+    append("lane", "user", [{"type": "tool_result", "content": "ok"}])
+    append("lane", "user", "internal", isSidechain=True)
+    append("lane", "user", "Drain the test WatchTower queue and keep it empty.")
+    append("lane", "user", "summary", isCompactSummary=True)
+    assert sweep() == ["parent", "lane"]
+    append("parent", "user", "peer", isMeta=True, origin={"kind": "peer"})
+    assert sweep() == ["lane"]
+    assert server._is_recently_unarchived("parent")
+    assert any(e[:2] == ("auto-unarchive", "parent") and "new turn" in e[2] for e in events)
+    assert set(json.loads((tmp_path / "archive-sticky.json").read_text())) == {"lane"}
+    server._set_conversations_archived(["parent"], True)
+    append("parent", "assistant", "done again")
+    assert set(sweep()) == {"lane", "parent"}
+    assert not server._is_recently_unarchived("parent")
+    append("parent", "user", "again")
+    assert sweep() == ["lane"]
+
+
+def test_archive_wake_evidence(tmp_path):
+    from ccc_server import log_parse
+    path = tmp_path / "turn.jsonl"
+    for record in [
+        dict(type="attachment", attachment=dict(type="queued_command", commandMode="prompt", prompt="hi")),
+        dict(type="attachment", attachment=dict(type="queued_command", commandMode="task-notification",
+                                                prompt="<task-notification>done</task-notification>")),
+        dict(type="user", isMeta=True, message=dict(content="<task-notification>done</task-notification>")),
+        dict(type="user", isMeta=True, turnOrigin="scheduled", message=dict(content="wake")),
+        dict(type="event_msg", payload=dict(type="user_message", message="wake")),
+    ]:
+        record["timestamp"] = "2026-01-01T00:00:01Z"
+        path.write_text(json.dumps(record))
+        assert log_parse._last_archive_turn_epoch(path, None) == 1767225601
+        if record["type"] != "event_msg":
+            assert log_parse._last_user_turn_epoch(path) is None
+
+
+def test_other_process_wake_and_rearchive_survive_stale_writer(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    sticky = tmp_path / "archive-sticky.json"
+    server._archive_grace.update({"woken": 1, "rearchived": 2})
+    server._save_archive_grace()
+    sticky.write_text(json.dumps({"rearchived": 4}))
+    server._archive_grace["other"] = 5
+    server._save_archive_grace()
+    assert json.loads(sticky.read_text()) == {"rearchived": 4, "other": 5}

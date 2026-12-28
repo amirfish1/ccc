@@ -7591,3 +7591,22 @@ def test_addons_page_reads_small_files_only(tmp_path, monkeypatch):
     row = next(t for t in data["tools"] if t["id"] == "superpowers")
     assert row["uses"]["sessions"] == 5000
     assert len(reads) == 1
+
+
+def test_sticky_archive_probes_only_live_candidates_once_per_sweep(tmp_path, monkeypatch):
+    from ccc_server import log_parse
+    archived = dict.fromkeys(map(str, range(6100)))
+    monkeypatch.setattr(server, "ARCHIVED_CONVERSATIONS_FILE", tmp_path / "archive.json")
+    monkeypatch.setattr(server, "_archive_auto_sweep_last", 0.0)
+    monkeypatch.setattr(server, "_archive_grace", dict.fromkeys(archived, time.time() - 60))
+    monkeypatch.setattr(server, "_discover_live_session_ids", lambda: {"1", "missing"})
+    monkeypatch.setattr(server, "_codex_pool_candidate_sids", lambda now: {"2"})
+    live = _count_calls(monkeypatch, "_archive_session_is_live", passthrough_return=True)
+    path = tmp_path / "tail.jsonl"
+    path.write_text("{}\n")
+    readers = _count_calls(monkeypatch, "_resolve_conversation_reader", passthrough_return=(path, None))
+    reads = []
+    monkeypatch.setattr(log_parse, "_resume_records", lambda p: reads.append(p) or ())
+    for _ in range(2):
+        assert server._auto_unarchive_live_sessions(archived) is archived
+    assert len(live) == len(readers) == len(reads) == 2
