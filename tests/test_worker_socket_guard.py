@@ -7,6 +7,7 @@ first worker stayed alive on an orphaned socket and the dashboard reported
 """
 
 import os
+import select
 import subprocess
 import sys
 import tempfile
@@ -35,23 +36,26 @@ class WorkerPidAliveTests(unittest.TestCase):
         proc.wait()
         self.assertFalse(ccc_worker._worker_pid_alive(self._pidfile(f"{proc.pid}\n")))
 
+    def _live_pidfile(self, *args):
+        # Popen can return while /proc/<pid>/cmdline is still empty. Like
+        # the real worker, publish the PID only after Python has started.
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.read()", *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        self.addCleanup(proc.communicate, timeout=5)
+        self.assertTrue(select.select([proc.stdout], [], [], 5)[0], "child startup timed out")
+        self.assertEqual(proc.stdout.readline(), b"ready\n")
+        return self._pidfile(f"{proc.pid}\n")
+
     @unittest.skipUnless(os.path.isdir("/proc"), "needs /proc")
     def test_unrelated_live_process_is_not_a_worker(self):
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-        try:
-            self.assertFalse(ccc_worker._worker_pid_alive(self._pidfile(f"{proc.pid}\n")))
-        finally:
-            proc.kill()
-            proc.wait()
+        self.assertFalse(ccc_worker._worker_pid_alive(self._live_pidfile()))
 
     @unittest.skipUnless(os.path.isdir("/proc"), "needs /proc")
     def test_live_ccc_worker_process_is_alive(self):
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "ccc_worker.py"])
-        try:
-            self.assertTrue(ccc_worker._worker_pid_alive(self._pidfile(f"{proc.pid}\n")))
-        finally:
-            proc.kill()
-            proc.wait()
+        self.assertTrue(ccc_worker._worker_pid_alive(self._live_pidfile("ccc_worker.py")))
 
 
 if __name__ == "__main__":
