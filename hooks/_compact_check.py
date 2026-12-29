@@ -31,20 +31,22 @@ SEARCH_BYTES = 64_000_000
 MAX_ITEMS = 40
 MAX_ITEM_CHARS = 200
 # Separate samples collected under different summary policies.
-RECORD_VERSION = 4
+RECORD_VERSION = 5
 
 DEFAULT_INSTRUCTIONS = """\
 Keep this summary short and current. Where these points conflict with the section guidance above, follow these points.
-- Start with the current goal in one sentence. Skip the request history, timeline, completed work and empty sections except the two required below.
-- Spend at most 2,000 characters on the active task and its exact next step. For all other tracked work, use a compact index (up to 1,000 characters total). Keep only the reference and the dependency or blocker. Omit details recoverable from the ticket.
-- Write each fact once. Before returning, shorten background and the index first. These budgets never apply to user limits, open questions or untracked work.
+Use only five headings: Now, Tracked, User limits, Open questions, Untracked.
+- Now: one sentence for the goal, then ONE executable next step. Include only the paths, branch, commands and ids needed for that step. Six short lines total.
+- Tracked: a compact index of pending references and blockers, one line each, 1,000 characters total. Skip completed work.
+- No separate reference list, history, numbered implementation plan or test inventory. For recoverable detail give one precise lookup (ticket, file and heading, or transcript search phrase) instead of copying it. Keep unique unfinished details under Untracked.
+- These budgets never apply to user limits, open questions or untracked work.
 - If the conversation starts from an earlier summary, do not copy that summary forward. Keep an item only if it is still true and still needed.
 - Do not repeat rules that are written in CLAUDE.md, AGENTS.md, the repository's rule files or memory. If a rule file loads only on demand and the next step needs it, name the file.
 - Always keep every limit, approval and refusal the user gave in this conversation that still applies, in the user's words. List other user messages only if they still affect the work.
 - Add a section headed "Open questions": each question still waiting for the user, once, with its tag if it has one. Elsewhere refer to it by tag only.
 - Check every old Untracked bullet. Carry it forward unless resolved or recorded elsewhere. Preserve warnings against repeating one-time actions even when the underlying task is finished.
 - Add a section headed "Untracked": one bullet for each piece of unfinished work, problem or decision that has no ticket and is written down nowhere else. Never drop such an item silently. Write "None" if there are none. Otherwise start the section with: "Written down only here. Record these where this project tracks work."
-- Keep the exact next step, and the paths, branches, commands and ids it needs.
+- Write each fact once. Before returning, remove repeated details outside the protected sections.
 - Aim for under 9,000 characters. Go over that rather than lose a user limit, an open question or an untracked item."""
 
 TAG_RE = re.compile(r"\bQ(\d{1,6})\b")
@@ -58,16 +60,42 @@ TICKET_ITEM_RE = re.compile(r"^[*_`\[]*[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\d{1,6}[*_`\]]
 SUMMARY_MARK = b'"isCompactSummary":true'
 
 
-def instructions(state_dir=None):
+def _recent_size(state_dir, session_id):
+    """Read only a bounded log tail. Never put logged text into the prompt."""
+    if not session_id:
+        return 0
+    try:
+        with open(os.path.join(state_dir, LOG_NAME), "rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - 65536))
+            lines = f.read(65536).splitlines()
+    except OSError:
+        return 0
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("session_id") == session_id:
+            size = row.get("chars")
+            return size if type(size) is int else 0
+    return 0
+
+
+def instructions(state_dir=None, *, session_id=None):
     """Text to add to the summary prompt; "" means add nothing."""
     path = os.path.join(state_dir or STATE_DIR, OVERRIDE_NAME)
     try:
         with open(path, encoding="utf-8") as f:
             return f.read().strip()
-    except FileNotFoundError:
-        return DEFAULT_INSTRUCTIONS
     except Exception:
-        return DEFAULT_INSTRUCTIONS
+        pass
+    size = _recent_size(state_dir or STATE_DIR, session_id)
+    if size > 13_000:
+        return (f"Last summary was {size:,} characters. Rebuild Now and Tracked "
+                "from scratch. Replace multi-step plans with a lookup and the first "
+                "step. Preserve every user limit, open question and untracked item.\n"
+                + DEFAULT_INSTRUCTIONS)
+    return DEFAULT_INSTRUCTIONS
 
 
 def section(text, name):

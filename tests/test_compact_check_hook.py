@@ -168,3 +168,19 @@ def test_compact_budget_keeps_safeguards(tmp_path):
     prompt = _run("pre-compact.py", tmp_path, {"session_id": "test-session"}).stdout
     assert "compact index" in prompt and "Check every old Untracked bullet" in prompt
     assert "never apply to user limits, open questions or untracked work" in prompt
+
+
+def test_large_compact_feedback_is_local_and_respects_override(tmp_path):
+    state = tmp_path / ".claude" / "command-center"
+    state.mkdir(parents=True)
+    log = state / cc.LOG_NAME
+    log.write_text('{"session_id":"a","chars":19891,"missing_untracked":["private"]}\n'
+                   '{"session_id":"b","chars":13000}\npartial')
+    payload = {"session_id": "a"}
+    prompt = _run("pre-compact.py", tmp_path, payload).stdout
+    assert "19,891 characters" in prompt and "ONE executable next step" in prompt
+    assert "private" not in prompt
+    assert cc.instructions(state, session_id="b") == cc.DEFAULT_INSTRUCTIONS
+    assert cc.instructions(state, session_id="unknown") == cc.DEFAULT_INSTRUCTIONS
+    (state / cc.OVERRIDE_NAME).write_text("")
+    assert not _run("pre-compact.py", tmp_path, payload).stdout
