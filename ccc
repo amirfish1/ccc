@@ -100,7 +100,7 @@ PORT_FILE = os.path.expanduser("~/.claude/command-center/port.txt")
 SUBCOMMANDS = ("sessions", "session", "list-sessions", "spawn", "run", "models", "doctor", "send", "ask", "quota", "restart",
                "rebind-report-to", "recall", "shipped", "history", "decisions", "question", "brief", "where-were-we", "where",
                "recap", "brain", "consent", "jobs", "next-release", "vault", "secret", "remind", "oncall", "service", "uxlab",
-               "installed", "uninstall")
+               "installed", "uninstall", "move")
 
 RUN_SH_FLAGS = ("--install-service", "--uninstall-service", "--service-status", "--app")
 
@@ -3065,6 +3065,52 @@ def _rebind_wt_counts(old_sid):
     return {"open_tickets": open_tickets, "queue_subscriptions": subscriptions}
 
 
+def cmd_move(args):
+    """Move a session, with its conversation, to another folder."""
+    if len(args.args) > 2:
+        print("ccc move: expected [SESSION] FOLDER (quote names with spaces)", file=sys.stderr)
+        return 2
+    folder = os.path.realpath(os.path.expanduser(args.args[-1]))
+    if not os.path.isdir(folder):
+        print(f"ccc move: not a folder: {folder}", file=sys.stderr)
+        return 2
+    base = _resolve_server(args.server)
+    if not base:
+        print("ccc: no server found. Is CCC running?", file=sys.stderr)
+        return 1
+    if len(args.args) == 2:
+        sid, err = _resolve_target(base, args.args[0])
+        if err:
+            print(err, file=sys.stderr)
+            return 1
+    else:
+        sid = _own_session_id()
+        if not sid:
+            print("ccc move: not inside a session; name the one to move", file=sys.stderr)
+            return 2
+    payload = {"repo_path": folder}
+    if args.notes:
+        payload["notes"] = args.notes
+    _status, data = _post_json(
+        base, f"/api/sessions/{urllib.parse.quote(sid, safe='')}/move", payload)
+    if args.json:
+        print(json.dumps(data, indent=2))
+        return 0 if data.get("ok") else 1
+    if not data.get("ok"):
+        print(f"ccc move: {data.get('message') or data.get('error') or 'failed'}", file=sys.stderr)
+        return 1
+    print(f"moved {sid[:8]} to {data.get('folder')}")
+    if data.get("from_folder"):
+        print(f"  from {data['from_folder']}")
+    if data.get("live"):
+        print("  still running: this process keeps its old working folder; the next start uses the new one")
+    notes = data.get("notes")
+    if notes:
+        print(f"  notes copied: {len(notes['copied'])}"
+              + (f", already there: {', '.join(notes['skipped'])}" if notes["skipped"] else ""))
+    return 0
+
+
 def cmd_rebind_report_to(args):
     base = _resolve_server(args.server)
     if not base:
@@ -4366,6 +4412,26 @@ def main(argv=None):
                    help="only this child (session id/prefix/name, or its rr_ route id)")
     p.add_argument("--json", action="store_true", help="raw rebind result JSON")
     p.set_defaults(func=cmd_rebind_report_to)
+
+    p = sub.add_parser(
+        "move",
+        help="move a session to another folder, conversation included",
+        description="Move a session's conversation to another folder. It is "
+                    "listed there, and its next start runs there. Safe while "
+                    "the session is working. Run it again with the old folder "
+                    "to undo.",
+        epilog="examples:\n"
+               "  ccc move ~/Apps/other-project              move this session\n"
+               "  ccc move \"weekly report\" ~/Apps/reports   move a session by name\n"
+               "  ccc move ~/Apps/reports --notes 'report*'  bring matching memory notes",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("args", nargs="+", metavar="[SESSION] FOLDER",
+                   help="session id, id prefix or name (default: the calling session), then the folder")
+    p.add_argument("--notes", metavar="GLOB",
+                   help="also copy project memory notes matching GLOB; never overwrites")
+    p.add_argument("--json", action="store_true", help="raw result JSON")
+    p.set_defaults(func=cmd_move)
 
     # Listed here so `ccc --help` shows it; main() hands it off before parsing.
     sub.add_parser("service", add_help=False,

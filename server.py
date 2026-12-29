@@ -49571,12 +49571,8 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             self.send_json({"ok": True, "session_id": sid, "cwd": resolved})
             return
         elif re.match(r"^/api/sessions/[a-zA-Z0-9-]+/move$", path):
-            # Re-bucket a session into a different repo's project dir.
-            # Just an `os.rename` of the JSONL — historical `cwd` fields
-            # inside stay (they're a record of where each event ran). On
-            # resume, Claude Code uses the cwd you launch from, so the
-            # move makes the session appear in the target repo's CCC
-            # view immediately and resumes naturally there.
+            # Move a session to another folder: transcript, side files,
+            # resume folder and grouping. See ccc_server/session_move.py.
             sid = path.rsplit("/", 2)[-2]
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length) if length > 0 else b""
@@ -49593,43 +49589,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             except RepoContextError as e:
                 self.send_json(e.as_payload(), e.status)
                 return
-            # Locate the session JSONL across every project dir under
-            # ~/.claude/projects/. Both the modern and legacy slug
-            # variants are tried via _candidate_conversation_dirs;
-            # iterating the whole projects/ tree as a final fallback
-            # catches sessions that ended up under a slug for a repo
-            # CCC isn't currently watching.
-            src = None
-            projects_root = Path.home() / ".claude" / "projects"
-            if projects_root.is_dir():
-                for d in projects_root.iterdir():
-                    cand = d / (sid + ".jsonl")
-                    if cand.is_file():
-                        src = cand
-                        break
-            if not src:
-                self.send_json({"ok": False, "error": f"session jsonl not found for {sid}"})
-                return
-            # Use the modern encoder so target dirs match what current
-            # Claude Code writes (handles `+`, `.`, `_`, spaces — the
-            # regression that 8216fae fixed).
-            target_slug = _encode_project_slug(target_path)
-            target_dir = projects_root / target_slug
-            try:
-                target_dir.mkdir(parents=True, exist_ok=True)
-                dest = target_dir / (sid + ".jsonl")
-                if dest.exists() and dest.resolve() == src.resolve():
-                    # Already there — nothing to do.
-                    self.send_json({"ok": True, "moved": False, "path": str(dest)})
-                    return
-                if dest.exists():
-                    self.send_json({"ok": False, "error": f"destination already exists: {dest}"})
-                    return
-                os.rename(src, dest)
-            except OSError as e:
-                self.send_json({"ok": False, "error": f"rename failed: {e}"})
-                return
-            self.send_json({"ok": True, "moved": True, "from": str(src), "to": str(dest)})
+            notes = payload.get("notes")
+            from ccc_server import session_move
+            self.send_json(session_move.move_session(
+                sid, target_path, notes=notes if isinstance(notes, str) else None))
         elif re.match(r"^/api/issues/\d+/add-label$", path):
             num = path.split("/")[3]
             length = int(self.headers.get("Content-Length", "0"))
@@ -57001,6 +56964,8 @@ def main():
         _INTERRUPT_EVENTS_ENABLED = True
     _load_cwd_relocation_cache()
     _load_session_cwd_overrides()
+    from ccc_server import session_move
+    session_move.start_link_sweeper()
     _prepare_scratch_dir()
     _gc_scratch_jsonls()
     _sweep_stale_archive_refresh_results()

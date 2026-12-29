@@ -6369,6 +6369,10 @@ def _relocate_missing_session_cwd(session_id, cwd):
 
 
 def _resolve_session_cwd(session_id, cwd):
+    # A folder the user chose wins over the one recorded in the transcript.
+    override = _core._session_cwd_override.get(session_id)
+    if override:
+        return override
     if not cwd:
         return cwd
     try:

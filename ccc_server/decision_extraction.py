@@ -539,6 +539,8 @@ def _candidate_files(cfg=None):
     p_dir = _get_projects_dir()
     if p_dir.exists():
         for p in p_dir.glob("*/*.jsonl"):
+            if p.is_symlink():  # left by a session move; same file
+                continue
             try:
                 st = p.stat()
             except OSError:

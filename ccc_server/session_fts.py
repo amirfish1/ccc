@@ -876,6 +876,8 @@ def _candidate_files(days: float | None = None) -> list[tuple[str, str, float, i
     projects_dir = _get_projects_dir()
     if projects_dir.exists():
         for p in projects_dir.glob("*/*.jsonl"):
+            if p.is_symlink():  # left by a session move; same file
+                continue
             try:
                 st = p.stat()
             except OSError:

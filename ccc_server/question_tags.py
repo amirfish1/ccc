@@ -359,6 +359,8 @@ def _sources_walk(home: Path) -> list[tuple[str, str, str]]:
     def glob(root: Path, pattern: str, kind: str):
         try:
             for fp in root.glob(pattern):
+                if fp.is_symlink():  # left by a session move; same file
+                    continue
                 out.append((f"{kind}:{fp}", kind, str(fp)))
         except OSError:
             pass
