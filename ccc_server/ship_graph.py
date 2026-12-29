@@ -666,6 +666,10 @@ def _init_db(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_tickets_commit ON tickets(commit_sha);
         CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 
+        CREATE TABLE IF NOT EXISTS ticket_sessions (
+            sid TEXT, ref TEXT, PRIMARY KEY (sid, ref)
+        ) WITHOUT ROWID;
+
         CREATE VIRTUAL TABLE IF NOT EXISTS tickets_fts USING fts5(
             ref UNINDEXED,
             project UNINDEXED,
@@ -1102,6 +1106,42 @@ def _clean_ticket_title(title: str, text: str) -> str:
     return t
 
 
+def _ticket_sessions(item: dict) -> set[str]:
+    """Explicit participants only. Filing or commenting alone is not a claim."""
+    ids = [item.get("claimed_session_id"), item.get("dispatch_session_id")]
+    if item.get("submitter_subscribed"):
+        ids.append(item.get("submitter"))
+    subscribers = item.get("ticket_subscribers")
+    for sid, record in (subscribers.items() if isinstance(subscribers, dict) else ()):
+        if isinstance(record, dict) and record.get("enabled"):
+            ids.append(sid)
+    for event in item.get("history") or []:
+        if not isinstance(event, dict) or event.get("event") not in ("claim", "dispatch"):
+            continue
+        ids.append(event.get("session_id"))
+        actor = event.get("by")
+        if event["event"] == "claim" and isinstance(actor, dict):
+            ids.append(actor.get("session_id"))
+    return {sid for sid in ids if isinstance(sid, str) and sid}
+
+
+def attached_ticket_refs(conn, sid: str) -> list[str]:
+    """Keep transcript mentions available for recall, outside attribution."""
+    # Read-only consumers may open the old graph before its first refresh.
+    refs = set()
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ticket_sessions'").fetchone():
+        refs.update(row[0] for row in conn.execute(
+            "SELECT ref FROM ticket_sessions WHERE sid = ?", (sid,)))
+    rows = conn.execute("""
+        SELECT substr(t.src, 8) FROM edges AS made
+        JOIN edges AS t ON t.dst = made.dst
+        WHERE made.src = ? AND made.kind = 'made'
+          AND t.kind = 'mentioned' AND t.src LIKE 'ticket:%'
+    """, (sid,))
+    refs.update(row[0] for row in rows)
+    return sorted(refs)
+
+
 def _sync_watchtower(conn: sqlite3.Connection) -> None:
     wt_db = _get_wt_db_path()
     if not wt_db.exists():
@@ -1114,7 +1154,7 @@ def _sync_watchtower(conn: sqlite3.Connection) -> None:
 
     cur = conn.execute("SELECT val FROM meta WHERE key = 'wt_db_mtime'")
     row = cur.fetchone()
-    cur_v = conn.execute("SELECT val FROM meta WHERE key = 'wt_clean_v2'")
+    cur_v = conn.execute("SELECT val FROM meta WHERE key = 'wt_clean_v3'")
     row_v = cur_v.fetchone()
     if row and row[0] == current_mtime and row_v and row_v[0] == "1":
         return
@@ -1127,6 +1167,7 @@ def _sync_watchtower(conn: sqlite3.Connection) -> None:
         return
 
     tickets_rows = []
+    participants = []
     fts_rows = []
     edges_rows = []
 
@@ -1163,12 +1204,15 @@ def _sync_watchtower(conn: sqlite3.Connection) -> None:
                             commit_sha = m.group(1)
                             break
 
+        participants.extend((sid, ref) for sid in _ticket_sessions(d))
         tickets_rows.append((ref, project, number, status, title, text, commit_sha, repo_path, updated_at))
         fts_rows.append((ref, project, status, commit_sha, title, text))
         if commit_sha:
             edges_rows.append((f"ticket:{ref}", f"commit:{commit_sha}", "resolves", 1.0))
 
     with conn:
+        conn.execute("DELETE FROM ticket_sessions")
+        conn.executemany("INSERT INTO ticket_sessions VALUES (?,?)", participants)
         conn.execute("DELETE FROM tickets")
         conn.execute("DELETE FROM tickets_fts")
         # Build once in the ticket writer. The shared edge table can contain
@@ -1180,7 +1224,7 @@ def _sync_watchtower(conn: sqlite3.Connection) -> None:
         conn.executemany("INSERT INTO tickets_fts VALUES (?,?,?,?,?,?)", fts_rows)
         conn.executemany("INSERT INTO edges VALUES (?,?,?,?)", edges_rows)
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('wt_db_mtime', ?)", (current_mtime,))
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('wt_clean_v2', '1')")
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('wt_clean_v3', '1')")
 
 
 def _text_of(content: Any) -> str:

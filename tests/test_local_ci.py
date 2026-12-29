@@ -263,10 +263,11 @@ def test_push_origin_is_private_and_timing_does_not_assign_an_agent(tmp_path, mo
     assert origin['pusher']['worker'] is True
     assert origin['pusher']['engine'] == 'codex'
     with sqlite3.connect(graph) as db:
-        db.executescript('CREATE TABLE edges(src,dst,kind); CREATE TABLE session_meta(sid,tickets); CREATE TABLE tickets(ref,commit_sha);')
+        db.executescript('CREATE TABLE edges(src,dst,kind); CREATE TABLE session_meta(sid,tickets); CREATE TABLE ticket_sessions(sid,ref); CREATE TABLE tickets(ref,commit_sha);')
         db.execute('INSERT INTO session_meta VALUES (?,?)', ('unrelated', '["TEST-1"]'))
         db.execute('INSERT INTO edges VALUES (?,?,?)', ('unrelated', 'commit:' + sha, 'window'))
-        db.execute('INSERT INTO session_meta VALUES (?,?)', ('author', '["TEST-2"]'))
+        db.execute('INSERT INTO session_meta VALUES (?,?)', ('author', '["TEST-1"]'))
+        db.execute('INSERT INTO edges VALUES (?,?,?)', ('ticket:TEST-2', 'commit:' + sha, 'mentioned'))
         db.execute('INSERT INTO edges VALUES (?,?,?)', ('author', 'commit:' + sha, 'made'))
     origin = local_ci._commit_origin(sha)
     assert origin['sessions'] == ['author']

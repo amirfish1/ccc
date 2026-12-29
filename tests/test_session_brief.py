@@ -62,7 +62,7 @@ def mock_brief_env(tmp_path, monkeypatch):
             """INSERT INTO items (ref, project, number, status, updated_at, item_json)
                VALUES (?, ?, ?, ?, datetime('now'), ?)""",
             ("AUTH-101", "AUTH", 101, "in_progress",
-             json.dumps({"title": "Add login endpoint", "text": "in flight"})),
+             json.dumps({"title": "Add login endpoint", "text": "in flight", "claimed_session_id": "session-brief-1"})),
         )
         wt_conn.commit()
 
@@ -133,7 +133,7 @@ def mock_brief_env(tmp_path, monkeypatch):
     false_positive_lines = [
         {
             "type": "user", "cwd": str(repo_dir), "timestamp": "2026-09-21T10:00:00Z",
-            "message": {"role": "user", "content": "file ADS-1 and ADS-2 under the ads-workspace doc"},
+            "message": {"role": "user", "content": "wt show AUTH-101 and file ADS-1 and ADS-2 under the ads-workspace doc"},
         },
         {
             "type": "assistant", "cwd": str(repo_dir), "timestamp": "2026-09-21T10:01:00Z",
@@ -269,7 +269,32 @@ def test_brief_ticket_status_from_watchtower(mock_brief_env):
     assert tickets["AUTH-101"]["title"]
 
 
-def test_brief_drops_ticket_refs_for_unknown_projects(mock_brief_env):
+def test_ticket_participation_requires_explicit_evidence():
+    item = {
+        "history": [
+            {"event": "claim", "by": {"session_id": "former"}},
+            {"event": "comment", "by": {"session_id": "reader"}},
+            {"event": "dispatch", "session_id": "target", "by": {"session_id": "sender"}},
+        ],
+        "ticket_subscribers": {"active": {"enabled": True}, "past": {"enabled": False}},
+        "submitter": "filer",
+    }
+    assert ship_graph._ticket_sessions(item) == {"former", "target", "active"}
+    item["submitter_subscribed"] = True
+    assert "filer" in ship_graph._ticket_sessions(item)
+
+
+def test_brief_uses_commit_subject_before_git_sync(mock_brief_env):
+    sid = mock_brief_env["false_positive_sid"]
+    assert session_brief.brief(sid)["tickets"] == []
+    conn = ship_graph._get_connection()
+    with conn:
+        conn.execute("UPDATE session_meta SET commits=? WHERE sid=?",
+                     (json.dumps({"abcdef1": {"subject": "fix AUTH-101"}}), sid))
+    assert [t["ref"] for t in session_brief.brief(sid)["tickets"]] == ["AUTH-101"]
+
+
+def test_brief_drops_lookup_and_unknown_projects(mock_brief_env):
     res = session_brief.brief(mock_brief_env["false_positive_sid"])
     assert res["found"] is True
     assert res["tickets"] == []

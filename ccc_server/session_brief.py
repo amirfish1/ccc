@@ -5,7 +5,7 @@ answers "where did this work stop and how do I resume?" for one session.
 
 No new transcript scanning lives here. Everything is read from state two
 other modules already sync in the background:
-  - ccc_server.ship_graph's session_meta table (repo/cwd/dates/tickets/
+  - ccc_server.ship_graph's session_meta table (repo/cwd/dates/
     commits/files, from a full per-transcript parse) and tickets table
     (WatchTower status, synced off queues.db's own mtime).
   - ccc_server.session_fts's sdoc table (title, last-3-user-asks in
@@ -117,13 +117,13 @@ def _engine_of_path(path: str) -> str:
 
 def _session_meta_row(conn, sid: str) -> dict:
     row = conn.execute(
-        "SELECT repo, cwd, start_ts, end_ts, tickets, commits, files "
+        "SELECT repo, cwd, start_ts, end_ts, commits, files "
         "FROM session_meta WHERE sid = ?",
         (sid,),
     ).fetchone()
     if not row:
         return {}
-    repo, cwd, start_ts, end_ts, tickets_json, commits_json, files_json = row
+    repo, cwd, start_ts, end_ts, commits_json, files_json = row
 
     def _load(raw, default):
         try:
@@ -136,7 +136,6 @@ def _session_meta_row(conn, sid: str) -> dict:
         "cwd": cwd or "",
         "start_ts": start_ts,
         "end_ts": end_ts,
-        "tickets": _load(tickets_json, []),
         "commits": _load(commits_json, {}),
         "files": _load(files_json, []),
     }
@@ -357,12 +356,7 @@ def _branch(path: str, commits: dict) -> str:
 
 
 def _ticket_info(conn, refs: list[str]) -> list[dict]:
-    """Ticket refs come from a bare regex scan of transcript text (any
-    'WORD-N' token), so a session that just talks about e.g. an internal doc's
-    own 'ADS-1, ADS-2, ...' numbering scheme produces refs that were never a
-    real WatchTower ticket -- not a queue whose status lookup is failing.
-    Drop refs whose project prefix doesn't match any project WatchTower has
-    ever synced, instead of showing them with an unhelpful '[?]' status."""
+    """Drop document numbering in commits when the project is unknown."""
     out = []
     known_projects: set[str] | None = None
     for ref in refs:
@@ -594,6 +588,13 @@ def brief(query: str) -> dict:
     def _date(ts):
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
 
+    # The commit may be newer than the repository index.
+    refs = set(_sg.attached_ticket_refs(conn, sid))
+    for commit in (meta.get("commits") or {}).values():
+        if isinstance(commit, dict):
+            refs.update(t for t in _sg.TICKET_RE.findall(commit.get("subject") or "")
+                        if not _sg.TICKET_STOP.match(t))
+
     return {
         "query": query,
         "session_id": sid,
@@ -605,7 +606,7 @@ def brief(query: str) -> dict:
         "engine": engine,
         "start_date": _date(meta.get("start_ts")),
         "end_date": _date(meta.get("end_ts")),
-        "tickets": _ticket_info(conn, (meta.get("tickets") or [])[:_BRIEF_LIST_CAP]),
+        "tickets": _ticket_info(conn, sorted(refs)[:_BRIEF_LIST_CAP]),
         "last_user_asks": _last_user_asks(sdoc.get("prompts", "")),
         "last_assistant_reply": _last_reply(sdoc.get("report", "")),
         "first_user_ask": _first_user_ask(sdoc.get("prompts", "")),

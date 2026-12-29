@@ -152,21 +152,20 @@ def _commit_origin(sha):
         except sqlite3.OperationalError:
             pass
     # Read an existing index only: CI polling must never rebuild transcripts.
+    from ccc_server.ship_graph import attached_ticket_refs
     graph = Path(os.environ.get("CCC_SHIP_GRAPH_DB") or COMMAND_CENTER_STATE_DIR / "ship_graph.sqlite")
     if not graph.is_file():
         return origin
     try:
         with closing(sqlite3.connect(graph.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-            rows = db.execute("SELECT DISTINCT m.sid, m.tickets FROM edges e JOIN session_meta m ON m.sid=e.src WHERE e.dst IN (?,?) AND e.kind='made' LIMIT 10",
+            rows = db.execute("SELECT DISTINCT m.sid FROM edges e JOIN session_meta m ON m.sid=e.src WHERE e.dst IN (?,?) AND e.kind='made' LIMIT 10",
                               ("commit:" + sha, "commit:" + sha[:7])).fetchall()
-            for sid, tickets in rows:
+            for (sid,) in rows:
                 origin["sessions"].append(sid)
-                origin["tickets"].extend(json.loads(tickets or "[]"))
+                origin["tickets"].extend(attached_ticket_refs(db, sid))
             origin["tickets"].extend(row[0] for row in db.execute("SELECT ref FROM tickets WHERE commit_sha=?", (sha,)))
             if origin.get("pusher"):
-                row = db.execute("SELECT tickets FROM session_meta WHERE sid=?", (origin["pusher"]["session_id"],)).fetchone()
-                if row:
-                    origin["pusher"]["tickets"] = json.loads(row[0] or "[]")
+                origin["pusher"]["tickets"] = attached_ticket_refs(db, origin["pusher"]["session_id"])
             origin["tickets"] = sorted(set(origin["tickets"]))
     except (sqlite3.Error, ValueError, TypeError):
         pass
