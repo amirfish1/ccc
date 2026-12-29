@@ -193,7 +193,7 @@ async function pairSetup({ fits = true, railOpen = false, review = null } = {}) 
     demo: { total: 2, sessions: sessions(2) }, other: { total: 1, sessions: [{ session_id: 'x0' }] } } };
   const ctx = { document: { hidden: false }, localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
     addEventListener: (name, fn) => { heard[name] = fn; },
-    fetch: async url => ({ ok: true, json: async () => url.includes("client-review?") ? review : related }) };
+    fetch: async url => ({ ok: true, json: async () => url.includes('client-review?') ? (typeof review === 'function' ? review() : review) : related }) };
   ctx.window = ctx;
   vm.runInNewContext(code.replace(/\}\)\(window\);\s*$/, '})(this);'), ctx);
   const ui = { panes: [{ id: 'p1', conversationId: 'plain' }], active: 'p1', trashed: [], rail: railOpen, selects: [] };
@@ -313,4 +313,18 @@ test('review text and excerpts are inert', () => {
   const html = load()._reviewMarkup({status:'Current',reviews:[{rating:'Mixed',reason:'<script>',lesson:'<img>',excerpt:'<input>'}]});
   assert.doesNotMatch(html, /<(script|img|input)>/);
   assert.match(html, /&lt;input&gt;/);
+});
+
+test('a transient review failure retries before selecting a task and reuses only that chat', async () => {
+  let calls = 0;
+  const t = await pairSetup({ review: () => {
+    if (++calls === 1) throw new Error('timeout');
+    return {chat:'a1',client:'demo',manager:'w1',reviews:[]};
+  } });
+  await t.open('a1');
+  assert.equal(t.shown(), 'a1|w1 @p1');
+  await t.open('a1');
+  assert.equal(calls, 2);
+  await t.open('b1');
+  assert.equal(calls, 3);
 });

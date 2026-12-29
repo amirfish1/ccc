@@ -393,15 +393,22 @@
 
   // A configured account manager takes precedence over a recently opened
   // task. Only trust a pairing registered for this exact chat and client.
-  async function reviewFor(chat) {
+  let recentReview;
+  async function reviewFor(chat, retry = true) {
+    if (recentReview?.data.chat === chat && recentReview.data.client === related?.chats[chat]
+        && Date.now() - recentReview.at < 10000) return recentReview.data;
     try {
       const response = await fetch('/proxy/client-inbox-history/api/client-review?chat=' + encodeURIComponent(chat),
-        { cache: 'no-store', signal: root.AbortSignal?.timeout(2500) });
+        { cache: 'no-store', cccPriority: 'user', signal: root.AbortSignal?.timeout(4000) });
+      if (response.status >= 500) throw new Error('review unavailable');
       const data = response.ok && await response.json();
       if (data?.chat === chat && data.client && related?.chats[chat] === data.client &&
-          data.manager && data.manager !== chat && Array.isArray(data.reviews)) return data;
+          data.manager && data.manager !== chat && Array.isArray(data.reviews)) {
+        recentReview = {data, at:Date.now()};
+        return data;
+      }
       return null;
-    } catch (_) { return null; }
+    } catch (_) { return retry ? reviewFor(chat, false) : null; }
   }
 
   function reviewMarkup(data) {
@@ -491,9 +498,12 @@
       const data = await reviewFor(chat);
       if (visibleKey === key && data?.manager === sid) mountReview(data);
     };
-    new MutationObserver(sync).observe(watchedSplit, {
+    const observer = new MutationObserver(sync);
+    observer.observe(watchedSplit, {
       attributes:true, attributeFilter:['data-conv-id','data-orientation'], subtree:true
     });
+    // A restored pane can already have its conversation ID before insertion.
+    new MutationObserver(sync).observe(watchedSplit, { childList:true });
     sync();
   }
 
@@ -540,6 +550,7 @@
       if (current()) {
         host.focus(host.panes()[picked ? 1 : 0]?.id);
         watchReviewPair();
+        if (data && !watchedSplit?.querySelector('.client-review-pane')) mountReview(data);
       }
     }
     return {
