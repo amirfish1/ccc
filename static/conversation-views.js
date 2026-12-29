@@ -355,6 +355,9 @@ if (sharedState.CONV_POPOUT_MODE && sharedState.CONV_POPOUT_TARGET) {
 document.addEventListener('mouseover', (ev) => {
     const evEl = ev.target && ev.target.closest ? ev.target.closest('.event.assistant[data-jsonl-line]') : null;
     if (!evEl || evEl.querySelector(':scope > .tapback-bar')) return;
+    // iOS synthesizes mouseover before click. Inserting visible reactions
+    // during that hover can consume the first tap on a nested control.
+    if (ev.target.closest('button, a, [role="button"], input, select, textarea, summary')) return;
     const paneEl = evEl.closest('.conv-pane[data-pane-id]');
     const pane = paneEl ? (0, sharedState.paneByPaneId)(paneEl.dataset.paneId) : null;
     const line = evEl.getAttribute('data-jsonl-line');
