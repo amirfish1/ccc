@@ -535,3 +535,14 @@ def test_eve_attachments_reach_the_view(tmp_path, monkeypatch):
     (tmp_path / (SID + ".jsonl")).write_text("".join(json.dumps(r) + "\n" for r in records))
     events = server._parse_eve_conversation(SID)["events"]
     assert events[0]["eve"]["attachments"] == [{"name": "homepage-v19.jpg", "kind": "image"}, {"name": "file", "kind": "file"}]
+
+
+def test_eve_preview_is_scoped_to_the_open_session():
+    server = _fresh_server()
+    preview = "a" * 64 + ".png"
+    files = [{"name": "guide.png", "kind": "image", "preview": value}
+             for value in (preview, "../" + preview, "https://example.org/a.png", "b" * 64 + ".svg")]
+    files.append({"kind": "file", "preview": preview})
+    attachments = server._eve_attachments(files, SID)
+    assert attachments[0]["src"] == f"/image-cache/{SID}/{preview}"
+    assert all("src" not in attachment for attachment in attachments[1:])

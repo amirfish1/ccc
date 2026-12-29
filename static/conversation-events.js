@@ -311,7 +311,9 @@
     const files = Array.isArray(view.attachments) ? view.attachments : [];
     const icons = { image: '🖼️', video: '🎬', file: '📎' };
     const attached = files.length ? '<div class="eve-attachments">' + files.map(f =>
-      '<span class="eve-attachment" title="' + escapeAttr((f.kind === 'image' ? 'Image' : f.kind === 'video' ? 'Video' : 'File') + ' attached: ' + (f.name || 'file')) + '">'
+      f.kind === 'image' && f.src
+        ? '<img class="msg-image" loading="lazy" src="' + escapeAttr(f.src) + '" alt="' + escapeAttr(f.name || 'Image') + '">'
+        : '<span class="eve-attachment" title="' + escapeAttr((f.kind === 'image' ? 'Image' : f.kind === 'video' ? 'Video' : 'File') + ' attached: ' + (f.name || 'file')) + '">'
       + (icons[f.kind] || icons.file) + ' ' + escapeHtml(f.name || 'file') + '</span>').join('') + '</div>' : '';
     return '<div class="eve-message eve-' + kind + '"' + held + '><div class="eve-direction">'
       + labels[kind] + (files.length ? ' · ' + (files.length === 1 ? (files[0].kind === 'image' ? 'with image' : 'with attachment') : 'with ' + files.length + ' attachments') : '')

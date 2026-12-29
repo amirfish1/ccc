@@ -380,8 +380,8 @@ def _eve_model_call_event(record, line):
             "model": str(info.get("model") or ""), "calls": calls}
 
 
-def _eve_attachments(raw):
-    """Files the chat message carried, as the exporter lists them: [{name, kind}]."""
+def _eve_attachments(raw, session_id):
+    """Accept optional content-addressed image filenames in this session’s cache."""
     if not isinstance(raw, list):
         return []
     out = []
@@ -390,7 +390,13 @@ def _eve_attachments(raw):
             continue
         name = str(item.get("name") or "file")[:200]
         kind = item.get("kind") if item.get("kind") in ("image", "video", "file") else "file"
-        out.append({"name": name, "kind": kind})
+        attachment = {"name": name, "kind": kind}
+        preview = item.get("preview")
+        if kind == "image" and isinstance(preview, str) and re.fullmatch(
+            r"[0-9a-f]{64}\.(?:png|jpe?g|webp|gif)", preview
+        ):
+            attachment["src"] = f"/image-cache/{uuid.UUID(str(session_id))}/{preview}"
+        out.append(attachment)
     return out
 
 
@@ -408,7 +414,7 @@ def _eve_display_record(record):
     return {**record, "message": {**message, "content": [{"type": "text", "text": text}]}}
 
 
-def _eve_events(records, after_line=0):
+def _eve_events(records, session_id, after_line=0):
     events = []
     line = 0
     labels = _eve_ticket_labels(records, _eve_ticket_tools(_eve_metadata(records)))
@@ -427,7 +433,7 @@ def _eve_events(records, after_line=0):
             view = record.get("eve")
             if isinstance(view, dict):
                 parsed["eve"] = {k: view[k] for k in ("kind", "guidance") if isinstance(view.get(k), str)}
-                files = _eve_attachments(view.get("attachments"))
+                files = _eve_attachments(view.get("attachments"), session_id)
                 if files:
                     parsed["eve"]["attachments"] = files
             for block in parsed.get("blocks") or ():
@@ -447,7 +453,7 @@ def _parse_eve_conversation(session_id, after_line=0):
     if path is None or not path.is_file():
         return {"events": [], "last_line": 0}
     records = _eve_read_records(path)
-    events, last = _eve_events(records, after_line)
+    events, last = _eve_events(records, session_id, after_line)
     # Authoritative composer mode for the open pane (the sidebar's startup
     # projections don't carry it).
     writable = _eve_send_block(_eve_metadata(records)) is not None
