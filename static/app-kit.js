@@ -375,17 +375,17 @@
     if (e.origin !== location.origin || !d || d.type !== 'ccc:embed-ready' || !f || e.source !== f.contentWindow) return;
     if (ready.agentAt == null) { ready.agentCached = !!d.cached; ready.agentAt = performance.now(); sendReady(); }
   });
-  function publishPreviewSession(id) {
+  function publishPreviewSession(id, related) {
     if (window.frameElement?.id === 'cccMobileAppFrame') {
       window.frameElement.dataset.previewApp = APP;
       window.frameElement.dataset.previewSession = id;
       window.parent.dispatchEvent(new CustomEvent('ccc:app-attachment', {
-        detail: {frame: window.frameElement, app: APP, session: id}
+        detail: {frame: window.frameElement, app: APP, session: id, related: related}
       }));
     }
   }
-  function rememberAgent(id) {
-    publishPreviewSession(id);
+  function rememberAgent(id, related) {
+    publishPreviewSession(id, related);
     try { if (id) localStorage.setItem(AGENT_KEY, id); else localStorage.removeItem(AGENT_KEY); } catch (_) {}
   }
   function dropFrame(id) {
@@ -427,6 +427,25 @@
   }
 
   // ---- agent pane -------------------------------------------------------
+  var attachmentVersion = 0;
+  function detachSession(button) {
+    var sid = button.dataset.session;
+    if (!sid || button.disabled || !confirm('Detach this session from the app? It will stay in your sessions.')) return;
+    button.disabled = true;
+    api('/api/apps/agent/detach', { app: APP, session_id: sid, expected_agent: agentId }).then(function (r) {
+      button.disabled = false;
+      if (!r.ok) { alert('Could not detach this session. ' + (r.error || 'Please try again.')); return; }
+      attachmentVersion++;
+      if (state) state.sessions = r.sessions || [];
+      dropFrame(sid);
+      visiting = '';
+      if (window.frameElement) delete window.frameElement.dataset.entrySession;
+      agentId = r.session_id;
+      rememberAgent(agentId, r.related_sessions);
+      if (agentId) showHome();
+      else { hero.dataset.asked = '1'; noAgent(); }
+    });
+  }
   function showSession(id, label) {
     if (!frames) return;
     var f = frameFor[id];
@@ -449,6 +468,9 @@
     }
     Object.keys(frameFor).forEach(function (k) { frameFor[k].hidden = k !== id; });
     hero.hidden = true;
+    var detach = shell.querySelector('[data-k="detach"]');
+    detach.hidden = id !== agentId && id !== visiting;
+    detach.dataset.session = detach.hidden ? '' : id;
     barName.textContent = id === agentId ? '' : label;
     backBtn.hidden = id === agentId || !agentId;
   }
@@ -464,8 +486,13 @@
     if (visiting && visiting !== agentId) showSession(visiting, 'The session you came from');
     else if (agentId) showSession(agentId, 'Agent');
   }
-  function showHero(html) { hero.hidden = false; hero.innerHTML = html; }
+  function showHero(html) {
+    shell.querySelector('[data-k="detach"]').hidden = true;
+    hero.hidden = false; hero.innerHTML = html;
+  }
   function noAgent() {
+    backBtn.hidden = true;
+    barName.textContent = '';
     showHero('<div class="big">🤖</div><div><b>This app has no agent yet.</b><br>The agent builds and changes the app for you.</div><button type="button" class="ccck-btn pri" data-k="start">Start the agent</button><button type="button" class="ccck-btn" data-k="pick">Use a session you have</button><div class="ccck-suggestions" role="group" aria-label="Suggested sessions"></div><div class="ccck-note" data-k2="err" role="alert" hidden></div>');
     drawSuggestedSessions();
   }
@@ -575,6 +602,7 @@
         return;
       }
       if (agentId && agentId !== r.session_id) dropFrame(agentId);
+      attachmentVersion++;
       visiting = '';
       agentId = r.session_id; rememberAgent(agentId); ready.agent = 'yes'; showSession(agentId, 'Agent');
     });
@@ -590,6 +618,7 @@
           : 'Could not start the agent: ' + esc(r.error);
         showHero('<div class="big">🤖</div><div>' + why + '</div><button type="button" class="ccck-btn" data-k="start">Try again</button>'); return '';
       }
+      attachmentVersion++;
       visiting = '';
       agentId = r.session_id; rememberAgent(agentId); showSession(agentId, 'Agent'); return agentId;
     });
@@ -633,7 +662,7 @@
     content.parentNode.insertBefore(shell, content);
     var modes = $('nav', 'ccck-modes', '<button type="button" class="ccck-btn" data-mode="app" aria-pressed="true">App</button><button type="button" class="ccck-btn" data-mode="agent" aria-pressed="false">Agent</button>');
     var grip = $('div', 'ccck-grip'); grip.setAttribute('role', 'separator'); grip.setAttribute('aria-orientation', 'vertical'); grip.title = 'Drag to resize';
-    var side = $('aside', 'ccck-side', '<div class="ccck-app-tools"><span data-k="name"></span><button type="button" class="ccck-btn" data-k="sessions" title="Your session list, this conversation and the app as a preview" hidden>Sessions</button><button type="button" class="ccck-btn" data-k="back" hidden>Back to the app’s agent</button><button type="button" class="ccck-btn" data-k="pick" title="Use one of your sessions as this app’s agent">Use a session</button><button type="button" class="ccck-btn" data-k="fresh" title="Start a new agent for this app">New agent</button></div><div class="ccck-tips" hidden></div><div class="ccck-frames"><div class="ccck-hero"></div></div>');
+    var side = $('aside', 'ccck-side', '<div class="ccck-app-tools"><span data-k="name"></span><button type="button" class="ccck-btn" data-k="sessions" title="Your session list, this conversation and the app as a preview" hidden>Sessions</button><button type="button" class="ccck-btn" data-k="back" hidden>Back to the app’s agent</button><button type="button" class="ccck-btn" data-k="pick" title="Use one of your sessions as this app’s agent">Use a session</button><button type="button" class="ccck-btn" data-k="fresh" title="Start a new agent for this app">New agent</button><button type="button" class="ccck-btn" data-k="detach" title="Detach this session from the app" hidden>Detach session</button></div><div class="ccck-tips" hidden></div><div class="ccck-frames"><div class="ccck-hero"></div></div>');
     content.classList.add('ccck-content');
     shell.append(modes, content, grip, side);
     var swap = $('button', 'ccck-btn ccck-swap');
@@ -661,7 +690,8 @@
     var enter = function () {
       setMode(window.frameElement?.dataset.workspaceMode === 'agent' ? 'agent' : 'app');
       readEntry();
-      if (frames) showHome();
+      if (frames && (visiting || agentId)) showHome();
+      else if (frames) noAgent();
     };
     enter();
     window.addEventListener('ccc:workspace-entry', enter);
@@ -756,9 +786,10 @@
     var pick = e.target.closest('[data-sid]');
     if (pick) { usePicked(pick.dataset.sid); return; }
     if (k === 'sessions') openWithSessions();
+    else if (k === 'detach') detachSession(e.target.closest('[data-k]'));
     else if (k === 'start') startAgent(false);
     else if (k === 'pick') { setMode('agent'); pickSession(); }
-    else if (k === 'unpick') { if (agentId) showSession(agentId, 'Agent'); else noAgent(); }
+    else if (k === 'unpick') { if (visiting || agentId) showHome(); else noAgent(); }
     else if (k === 'back') { visiting = ''; setMode('agent'); showSession(agentId, 'Agent'); }
     else if (k === 'fresh' && confirm('Start a new agent for this app? The current one stays in your sessions.')) { setMode('agent'); startAgent(true); }
   }
@@ -789,7 +820,7 @@
     var openKey = 'ccc-app-drawer:' + APP, loaded = false;
     var fab = $('button', 'ccck-fab', '🤖 Agent');
     fab.type = 'button';
-    shell = $('aside', 'ccck-side ccck-drawer', '<div class="ccck-grip" role="separator" aria-orientation="vertical" title="Drag to resize"></div><div class="ccck-bar"><span>Agent</span><span data-k="name"></span><span class="sp"></span><button type="button" class="ccck-btn" data-k="back" hidden>Back</button><button type="button" class="ccck-btn" data-k="pick" title="Use one of your sessions as this app’s agent">Use a session</button><button type="button" class="ccck-btn" data-k="fresh" title="Start a new agent for this app">New agent</button><button type="button" class="ccck-btn" data-k="close" aria-label="Close the agent">✕</button></div><div class="ccck-tips" hidden></div><div class="ccck-frames"><div class="ccck-hero"></div></div>');
+    shell = $('aside', 'ccck-side ccck-drawer', '<div class="ccck-grip" role="separator" aria-orientation="vertical" title="Drag to resize"></div><div class="ccck-bar"><span>Agent</span><span data-k="name"></span><span class="sp"></span><button type="button" class="ccck-btn" data-k="back" hidden>Back</button><button type="button" class="ccck-btn" data-k="pick" title="Use one of your sessions as this app’s agent">Use a session</button><button type="button" class="ccck-btn" data-k="fresh" title="Start a new agent for this app">New agent</button><button type="button" class="ccck-btn" data-k="detach" title="Detach this session from the app" hidden>Detach session</button><button type="button" class="ccck-btn" data-k="close" aria-label="Close the agent">✕</button></div><div class="ccck-tips" hidden></div><div class="ccck-frames"><div class="ccck-hero"></div></div>');
     shell.setAttribute('aria-label', 'Agent');
     shell.hidden = true;
     document.body.appendChild(fab);
@@ -921,7 +952,9 @@
     if (page || files) window.dispatchEvent(new CustomEvent('ccc:app-changed', { detail: { page: page, files: files } }));
   }
   function refresh() {
+    var version = attachmentVersion;
     return api('/api/apps/routines?app=' + encodeURIComponent(APP)).then(function (r) {
+      if (version !== attachmentVersion) return;
       if (!r.ok) {
         // A built-in page has nowhere to keep an agent until one is started.
         if (drawer && shell && !agentId && !hero.dataset.asked) { hero.dataset.asked = '1'; noAgent(); }
@@ -933,10 +966,12 @@
       if (shell && id !== agentId) {
         // The pane may already be showing the agent this browser remembered.
         if (agentId) dropFrame(agentId);
-        agentId = id; rememberAgent(id);
-        if (id) showHome();
+        if (visiting === agentId) visiting = '';
+        agentId = id; rememberAgent(id, r.related_sessions);
+        if (id || visiting) showHome();
+        else delete hero.dataset.asked;
       }
-      if (shell && !id && !hero.dataset.asked) { hero.dataset.asked = '1'; noAgent(); }
+      if (shell && !id && !visiting && !hero.dataset.asked) { hero.dataset.asked = '1'; noAgent(); }
       if (shell && ready.agent === 'unknown') { ready.agent = id ? 'yes' : 'none'; sendReady(); }
     });
   }
@@ -1085,7 +1120,7 @@
         readEntry();
         showHome();
       } else if (ready.bootstrapped && !known) {
-        ready.agent = 'none'; noAgent();
+        ready.agent = 'none'; if (visiting) showHome(); else noAgent();
       }
     } else { ready.agent = 'none'; }
     // A wrapped page is usually one full-size frame: routine cards would push

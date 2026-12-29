@@ -10,6 +10,7 @@
   const attached = new Map();
   // Every session an app has used as its agent, current one included.
   const sessionHistory = new Map();
+  const refreshedHistory = new Set();
   const usedBy = (item, session) => attached.get(item.id) === session || !!sessionHistory.get(item.id)?.includes(session);
   const closedKey = id => 'ccc-closed-app-session:' + id;
   function isClosed(id, session) {
@@ -71,6 +72,7 @@
     fetch('/api/apps/routines', {cache:'no-store'}).then(r => r.json()).then(r => {
       for (const [id, info] of Object.entries(r.apps || {})) {
         if (!attached.has(id)) attached.set(id, info.agent);
+        if (refreshedHistory.has(id)) continue;
         sessionHistory.set(id, (info.related_sessions || info.sessions || []).concat(sessionHistory.get(id) || []));
       }
       syncAppButtons();
@@ -85,7 +87,10 @@
     window.addEventListener('ccc:app-attachment', event => {
       if (frame && event.detail.frame === frame) {
         attached.set(event.detail.app, event.detail.session);
-        if (event.detail.session) sessionHistory.set(event.detail.app, (sessionHistory.get(event.detail.app) || []).concat(event.detail.session));
+        if (Array.isArray(event.detail.related)) {
+          refreshedHistory.add(event.detail.app);
+          sessionHistory.set(event.detail.app, event.detail.related);
+        } else if (event.detail.session) sessionHistory.set(event.detail.app, (sessionHistory.get(event.detail.app) || []).concat(event.detail.session));
         syncAppButtons();
       }
     });

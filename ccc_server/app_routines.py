@@ -319,6 +319,12 @@ def related_sessions(agent, identity=None):
     return out
 
 
+def _linked_sessions(state, agent):
+    # An explicit removal also wins over inferred continuation ancestry.
+    excluded = set(state.get("detached_sessions", []))
+    return [sid for sid in related_sessions(agent) if sid not in excluded]
+
+
 def _earlier_sessions(old, sid):
     """The history to keep when `sid` replaces the agent record `old`."""
     old = old if isinstance(old, dict) else {}
@@ -441,7 +447,7 @@ def describe(app_id, apps_dir=None, now=None):
     agent = current_agent(folder, state)
     return {"ok": True, "app": app_id, "label": str(meta.get("label") or app_id),
             "agent": agent, "sessions": agent_sessions(agent),
-            "related_sessions": related_sessions(agent),
+            "related_sessions": _linked_sessions(state, agent),
             "routines": rows, "suggestions": load_suggestions(meta),
             "stamp": files_stamp(folder)}
 
@@ -938,6 +944,34 @@ def create_page_app(app, ccc_root, apps_dir=None):
         _write_json_atomic(folder / "app.json", {"label": label, "icon": app.get("icon") or ""})
 
 
+def detach_agent(app_id, session_id, expected_agent, apps_dir=None):
+    """Unlink only the displayed conversation, even when visiting an older one."""
+    folder = app_dir(app_id, apps_dir)
+    if folder is None:
+        return {"ok": False, "error": "unknown app"}, 404
+    if not isinstance(session_id, str) or not session_id:
+        return {"ok": False, "error": "missing session id"}, 400
+    with _lock:
+        state = load_state(folder)
+        agent = state.get("agent") or {}
+        current = agent.get("session_id") or ""
+        if current != expected_agent or session_id not in _linked_sessions(state, agent):
+            return {"ok": False, "error": "The linked sessions changed. Refresh the app and try again."}, 409
+        earlier = [sid for sid in agent.get("earlier_session_ids", []) if sid != session_id]
+        if current == session_id:
+            agent = {"session_id": ""}
+        agent["earlier_session_ids"] = earlier
+        if not agent["session_id"] and not earlier:
+            state.pop("agent", None)
+            state.pop("detached_sessions", None)
+        else:
+            state["agent"] = agent
+            state.setdefault("detached_sessions", []).append(session_id)
+        _write_json_atomic(folder / STATE_NAME, state)
+    return {"ok": True, "session_id": agent["session_id"], "sessions": agent_sessions(agent),
+            "related_sessions": _linked_sessions(state, agent)}, 200
+
+
 def attach_agent(app_id, session_id, apps_dir=None):
     """Make an existing session the app's agent. The session is not woken."""
     folder = app_dir(app_id, apps_dir)
@@ -948,6 +982,8 @@ def attach_agent(app_id, session_id, apps_dir=None):
         return {"ok": False, "error": "not a session id"}, 400
     with _lock:
         state = load_state(folder)
+        if sid in state.get("detached_sessions", []):
+            state["detached_sessions"].remove(sid)
         state["agent"] = {"session_id": sid, "started_at": time.time(), "attached": True,
                           "earlier_session_ids": _earlier_sessions(state.get("agent"), sid)}
         _write_json_atomic(folder / STATE_NAME, state)

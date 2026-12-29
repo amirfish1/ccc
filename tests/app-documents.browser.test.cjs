@@ -53,6 +53,8 @@ test('canonical app documents preserve routes and drafts and give mobile replies
       response.setHeader('Content-Type','text/html');response.end(url.searchParams.has('ccc_app')?(failRead?pages.failed_shell:dynamicKit?pages.dynamic_shell:pages.shell):url.searchParams.has('embed')?pages.conversation:pages.dashboard);
     } else if(url.pathname==='/view/document-test') {
       response.setHeader('Content-Type','text/html');response.end(pages.app);
+    } else if(url.pathname==='/api/apps/agent/detach') {
+      response.end(JSON.stringify({ok:true,session_id:'',related_sessions:[]}));
     } else if(url.pathname==='/app-static/document-test/items.json') {
       response.end(JSON.stringify({items:['Updated network item']}));
     } else if(url.pathname==='/api/apps/data') {
@@ -197,6 +199,19 @@ test('canonical app documents preserve routes and drafts and give mobile replies
     await phoneApp.tap('.ccck-modes [data-mode="app"]');
     await phone.waitForSelector(nav,{visible:true});
     assert.equal(await frameHeight(),appHeight);
+    await phoneApp.tap('.ccck-actions-toggle');
+    const detach = '.ccck-action-menu [data-k="detach"]';
+    await phoneApp.waitForSelector(detach, {visible:true});
+    phone.once('dialog', dialog => dialog.accept());
+    const unlink = phone.waitForRequest(req => req.url() === base+'/api/apps/agent/detach');
+    await phoneApp.tap(detach);
+    assert.deepEqual(JSON.parse((await unlink).postData()), {
+      app:'document-test', session_id:'session-test', expected_agent:'session-test'
+    });
+    await phoneApp.waitForSelector('.ccck-hero [data-k="start"]');
+    assert.equal(await phoneApp.evaluate(() => localStorage.getItem('ccc-app-agent:document-test')), null);
+    assert.equal(await phone.$eval('#cccMobileAppFrame', el => el.dataset.previewSession), '');
+    assert.equal(await phoneApp.$('.ccck-frames iframe'), null);
     await phoneContext.close();
     // No saved transcript in this context: a failed read must never release
     // the app-ready promise just because the document itself was supplied.

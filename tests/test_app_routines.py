@@ -294,6 +294,30 @@ class AgentDefaultsTests(unittest.TestCase):
         self.assertEqual(ar.attach_agent("demo", 'bad id"', apps_dir=self.base)[1], 400)
         self.assertEqual(ar.attach_agent("nope", "abc", apps_dir=self.base)[1], 404)
 
+    def test_detach_is_scoped_and_rejects_a_stale_pane(self):
+        make_app(self.base, [], "other")
+        for name in ("demo", "other"):
+            ar.attach_agent(name, "old", self.base)
+            ar.attach_agent(name, "current", self.base)
+        detach = lambda sid, expected: ar.detach_agent("demo", sid, expected, self.base)
+        self.assertEqual(detach("old", "old")[1], 409)
+        self.assertEqual(detach("unknown", "current")[1], 409)
+        self.assertEqual(detach("current", "current")[0]["related_sessions"], ["old"])
+        self.assertEqual(ar.overview(self.base)["demo"]["agent"], "")
+        self.assertEqual(ar.overview(self.base)["other"]["sessions"], ["current", "old"])
+        self.assertEqual(detach("old", "")[1], 200)
+        self.assertIsNone(ar.describe("demo", self.base)["agent"])
+
+    def test_detach_inferred_origin_and_reattach(self):
+        ar.attach_agent("demo", "latest", self.base)
+        chain = {"latest": {"continued_from_session_id": "origin"}}
+        with patch.object(ar, "_identity_map", return_value=chain):
+            result, status = ar.detach_agent("demo", "origin", "latest", self.base)
+            self.assertEqual((status, result["session_id"]), (200, "latest"))
+            self.assertEqual(ar.overview(self.base)["demo"]["related_sessions"], ["latest"])
+            ar.attach_agent("demo", "origin", self.base)
+            self.assertIn("origin", ar.overview(self.base)["demo"]["related_sessions"])
+
     def test_agent_routine_uses_same_worker_defaults(self):
         self.save(worker_engine="codex", worker_model="routine-model",
                   worker_reasoning_effort="medium")

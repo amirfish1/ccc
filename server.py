@@ -45602,6 +45602,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             return
         if path in ("/api/apps/routines/run", "/api/apps/routines/toggle",
                     "/api/apps/routines/report", "/api/apps/agent", "/api/apps/agent/attach",
+                    "/api/apps/agent/detach",
                     "/api/apps/routines/update", "/api/apps/routines/delete"):
             # App routines and the app's builder agent. Same-origin already
             # enforced at the top of do_POST. A routine's command comes only
@@ -45631,6 +45632,9 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 result, status = _app_routines.update_routine(payload, USER_APPS_DIR)
             elif path == "/api/apps/routines/delete":
                 result, status = _app_routines.delete_routine(app_id, rid, USER_APPS_DIR)
+            elif path == "/api/apps/agent/detach":
+                result, status = _app_routines.detach_agent(
+                    app_id, payload.get("session_id"), payload.get("expected_agent"), USER_APPS_DIR)
             elif path == "/api/apps/agent/attach" or payload.get("session_id"):
                 # Use a session the owner already has as the app's agent. The page
                 # calls /attach so a server older than this route answers 404
