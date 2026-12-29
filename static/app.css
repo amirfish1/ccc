@@ -38685,7 +38685,7 @@ dialog.project-task {
    and the composer available, with the extra rows one tap away. */
 .landscape-controls { display: none; }
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1200px) and (pointer: coarse) {
-  body.has-mobile-bottom-nav.mobile-show-main:not(.ccc-simple-mode, .kanban-split, .ccc-core-app-open):has(#mobileConvTitle:not([hidden])):not(:has(.conv-pane.is-active.has-new-session-context)) {
+  body.has-mobile-bottom-nav.mobile-show-main:not(.ccc-simple-mode, .kanban-split, .ccc-core-app-open).has-landscape-controls {
     & .main {
       padding-left: env(safe-area-inset-left, 0px);
       padding-right: env(safe-area-inset-right, 0px);
@@ -38714,7 +38714,7 @@ dialog.project-task {
     }
     & .landscape-controls input:checked { transform: rotate(225deg); margin-block: 4px 0; }
     & .landscape-controls:has(:focus-visible) { outline: 2px solid currentColor; }
-    &:has(.landscape-controls input:not(:checked)) {
+    &.landscape-reading {
       & .main {
         height: calc(var(--app-vh, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
       }

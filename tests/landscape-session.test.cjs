@@ -20,10 +20,12 @@ test('short landscape sessions reclaim the nav and reader rows until Controls is
           <div class="conv-pane is-active">
             <div class="conv-last-written">Time</div>
             <div class="conv-presentation-toolbar is-reader-only">Playback</div>
-            <div class="conv-input-context" style="display:flex">Model</div>
+            <div id="convInputContext" class="conv-input-context" style="display:flex">Model</div>
           </div>
         </main>`);
     await page.addStyleTag({path: require.resolve('../static/app.css')});
+    const { functionSource } = require('./conversation-source.cjs');
+    await page.addScriptTag({content: functionSource('installLandscapeControls') + '\ninstallLandscapeControls();'});
     const layout = () => page.evaluate(() => ['.landscape-controls', '.mobile-bottom-nav',
       '.conv-last-written', '.conv-presentation-toolbar', '.conv-input-context']
       .map(selector => getComputedStyle(document.querySelector(selector)).display !== 'none'));
@@ -33,6 +35,10 @@ test('short landscape sessions reclaim the nav and reader rows until Controls is
     await page.tap('.landscape-controls');
     assert.deepEqual(await layout(), [true, true, true, true, true]);
     await page.tap('.landscape-controls');
+    assert.deepEqual(await layout(), compact);
+    await page.$eval('#convInputContext', el => el.classList.add('is-new-session'));
+    assert.deepEqual((await layout()).slice(0, 2), [false, true]);
+    await page.$eval('#convInputContext', el => el.classList.remove('is-new-session'));
     assert.deepEqual(await layout(), compact);
     await page.setViewport({...phone, width: 375, height: 812});
     assert.deepEqual(await layout(), [false, true, true, true, true]);

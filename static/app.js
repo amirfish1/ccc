@@ -10270,6 +10270,24 @@
     show: mobileShowForCurrentMode,
     back: () => { mobileShowConv(false); mobileShowMain(false); },
   };
+  function installLandscapeControls() {
+    const title = document.getElementById('mobileConvTitle');
+    const context = document.getElementById('convInputContext');
+    const toggle = document.querySelector('.landscape-controls input');
+    if (!title || !context || !toggle) return;
+    const sync = () => {
+      const session = !title.hidden && !context.classList.contains('is-new-session');
+      document.body.classList.toggle('has-landscape-controls', session);
+      document.body.classList.toggle('landscape-reading', session && !toggle.checked);
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(title, { attributeFilter: ['hidden'] });
+    observer.observe(context, { attributeFilter: ['class'] });
+    toggle.addEventListener('change', sync);
+    sync();
+  }
+  installLandscapeControls();
+
   const $mobileBackBtn = conversationInitializers.$mobileBackBtn();
   // One back button for every mode: Simple mode returns to wherever the open
   // conversation was launched from (a screen like History, or Home if it
