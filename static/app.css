@@ -38684,43 +38684,45 @@ dialog.project-task {
 /* A sideways phone can be wider than the portrait breakpoint. Keep Back
    and the composer available, with the extra rows one tap away. */
 .landscape-controls { display: none; }
-@media (orientation: landscape) and (max-height: 500px) and (max-width: 1200px) and (pointer: coarse) {
-  body.has-mobile-bottom-nav.mobile-show-main:not(.ccc-simple-mode, .kanban-split, .ccc-core-app-open).has-landscape-controls {
-    & .main {
-      padding-left: env(safe-area-inset-left, 0px);
-      padding-right: env(safe-area-inset-right, 0px);
-    }
-    & #convToolbar .landscape-controls {
-      display: flex;
-      order: 99;
-      align-items: center;
-      gap: 6px;
-      min-height: 44px;
-      padding: 0 8px;
-      font-size: 14px;
-      color: var(--text);
-      cursor: pointer;
-    }
-    & .landscape-controls input {
-      appearance: none;
-      margin: 0 2px 4px;
-      width: 9px;
-      height: 9px;
-      border: solid var(--text);
-      border-width: 0 2px 2px 0;
-      border-radius: 0;
-      background: transparent;
-      transform: rotate(45deg);
-    }
-    & .landscape-controls input:checked { transform: rotate(225deg); margin-block: 4px 0; }
-    & .landscape-controls:has(:focus-visible) { outline: 2px solid currentColor; }
-    &.landscape-reading {
+@media (max-width: 1200px) and (pointer: coarse) {
+  @media (orientation: landscape) and (max-height: 500px) {
+    body.has-mobile-bottom-nav.mobile-show-main:not(.ccc-simple-mode, .kanban-split, .ccc-core-app-open).has-landscape-controls {
       & .main {
-        height: calc(var(--app-vh, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        padding-left: env(safe-area-inset-left, 0px);
+        padding-right: env(safe-area-inset-right, 0px);
       }
-      & .mobile-bottom-nav,
-      & .conv-pane > :is(.conv-last-written, .conv-input-context:not(.is-new-session), .conv-presentation-toolbar.is-reader-only) {
-        display: none !important;
+      & #convToolbar .landscape-controls {
+        display: flex;
+        order: 99;
+        align-items: center;
+        gap: 6px;
+        min-height: 44px;
+        padding: 0 8px;
+        font-size: 14px;
+        color: var(--text);
+        cursor: pointer;
+      }
+      & .landscape-controls input {
+        appearance: none;
+        margin: 0 2px 4px;
+        width: 9px;
+        height: 9px;
+        border: solid var(--text);
+        border-width: 0 2px 2px 0;
+        border-radius: 0;
+        background: transparent;
+        transform: rotate(45deg);
+      }
+      & .landscape-controls input:checked { transform: rotate(225deg); margin-block: 4px 0; }
+      & .landscape-controls:has(:focus-visible) { outline: 2px solid currentColor; }
+      &.landscape-reading {
+        & .main {
+          height: calc(var(--app-vh, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+        }
+        & .mobile-bottom-nav,
+        & .conv-pane > :is(.conv-last-written, .conv-input-context:not(.is-new-session), .conv-presentation-toolbar.is-reader-only) {
+          display: none !important;
+        }
       }
     }
   }
