@@ -40,6 +40,31 @@ test('Image viewer zooms and pans on phones and desktops, and resets for the nex
       let fit = await geometry();
       assert.ok(fit.width <= fit.stageWidth && fit.height <= fit.stageHeight, JSON.stringify(fit));
       assert.equal(await page.$eval('[data-image-zoom="out"]', el => el.disabled), true);
+      if (width === 390) {
+        const client = await page.createCDPSession();
+        const pinch = async (start, end) => {
+          const send = (type, radius) => client.send('Input.dispatchTouchEvent', {
+            type, touchPoints: radius ? [145 - radius, 145 + radius].map((x, id) => ({x, y: 480, id})) : [],
+          });
+          await send('touchStart', start);
+          await send('touchMove', end);
+          await send('touchEnd', 0);
+        };
+        const focus = () => page.$eval('.img-lightbox-stage img', img => {
+          const rect = img.getBoundingClientRect();
+          return (145 - rect.left) / rect.width;
+        });
+        const before = await focus();
+        await pinch(40, 100);
+        const enlarged = await geometry();
+        assert.ok(Math.abs(enlarged.width / fit.width - 2.5) < 0.02, 'spread enlarges the image');
+        assert.ok(Math.abs(await focus() - before) < 0.005, 'pinch keeps the detail under the fingers');
+        assert.equal(await page.$eval('[data-image-zoom="actual"]', el => el.textContent),
+          Math.round(enlarged.scale * 100) + '%');
+        assert.equal(await page.evaluate(() => visualViewport.scale), 1);
+        await pinch(110, 30);
+        assert.ok(Math.abs((await geometry()).width - fit.width) < 1, 'pinch stops at fit');
+      }
       await page.click('[data-image-zoom="in"]');
       assert.ok((await geometry()).width > fit.width, 'Zoom in enlarges');
       await page.click('[data-image-zoom="out"]');

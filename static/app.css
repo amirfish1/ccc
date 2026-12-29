@@ -1981,6 +1981,7 @@
     object-fit: contain;
   }
   .img-lightbox-stage.is-image {
+    touch-action: pan-x pan-y;
     box-sizing: border-box; align-items: flex-start; justify-content: flex-start; cursor: default;
   }
   .img-lightbox-stage.is-image img {

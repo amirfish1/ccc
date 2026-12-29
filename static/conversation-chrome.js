@@ -163,7 +163,7 @@
     }
   }
 
-  function setMediaLightboxZoom(scale) {
+  function setMediaLightboxZoom(scale, anchor) {
     if (!sharedState._imgLightbox || !sharedState._imgLightbox.classList.contains('open')) return;
     const stage = sharedState._imgLightbox.querySelector('.img-lightbox-stage');
     const img = stage.querySelector('img');
@@ -180,6 +180,13 @@
     sharedState._imgLightbox.querySelector('[data-image-zoom="actual"]').textContent = Math.round(next * 100) + '%';
     sharedState._imgLightbox.querySelector('[data-image-zoom="out"]').disabled = next <= fit + 0.001;
     sharedState._imgLightbox.querySelector('[data-image-zoom="in"]').disabled = next >= 8;
+    if (anchor) {
+      // Auto margins disappear independently as each axis starts overflowing.
+      const rect = img.getBoundingClientRect();
+      stage.scrollLeft += rect.left + anchor.u * rect.width - anchor.x;
+      stage.scrollTop += rect.top + anchor.v * rect.height - anchor.y;
+      return;
+    }
     stage.scrollLeft = scale === 0 ? 0 : centerX * stage.scrollWidth - stage.clientWidth / 2;
     stage.scrollTop = scale === 0 ? 0 : centerY * stage.scrollHeight - stage.clientHeight / 2;
   }
@@ -203,6 +210,41 @@
       + '<button type="button" data-image-zoom="fit">Fit</button>'
       + '</div>'
       + '<div class="img-lightbox-stage"><img alt=""></div>';
+    const stage = sharedState._imgLightbox.querySelector('.img-lightbox-stage');
+    let pinch = null;
+    function touchPair([a, b]) {
+      return {
+        x: (a.clientX + b.clientX) / 2,
+        y: (a.clientY + b.clientY) / 2,
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+      };
+    }
+    // Leave one-finger scrolling and non-image previews to the browser.
+    stage.addEventListener('touchstart', ev => {
+      pinch = null;
+      if (ev.touches.length !== 2) return;
+      const img = stage.querySelector('img');
+      if (!img || !img.naturalWidth) return;
+      const pair = touchPair(ev.touches);
+      const rect = img.getBoundingClientRect();
+      if (!pair.distance || !rect.width || !rect.height) return;
+      ev.preventDefault();
+      pinch = {
+        img, scalePerPixel: rect.width / img.naturalWidth / pair.distance,
+        u: (pair.x - rect.left) / rect.width,
+        v: (pair.y - rect.top) / rect.height,
+      };
+    }, { passive: false });
+    stage.addEventListener('touchmove', ev => {
+      if (!pinch || ev.touches.length !== 2 || !stage.contains(pinch.img)) return;
+      ev.preventDefault();
+      const pair = touchPair(ev.touches);
+      setMediaLightboxZoom(pair.distance * pinch.scalePerPixel, {
+        x: pair.x, y: pair.y, u: pinch.u, v: pinch.v,
+      });
+    }, { passive: false });
+    stage.addEventListener('touchend', () => { pinch = null; });
+    stage.addEventListener('touchcancel', () => { pinch = null; });
     sharedState._imgLightbox.addEventListener('click', (ev) => {
       const full = ev.target.closest('.img-lightbox-full');
       if (full) {
