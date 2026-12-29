@@ -3,7 +3,7 @@
 import json
 
 
-def classify_starts(events):
+def classify_starts(events, *, since=None):
     """Return counted and concurrent START timestamps in activity-log order.
 
     START precedes argument validation and duplicate detection. Only set
@@ -11,6 +11,11 @@ def classify_starts(events):
     demonstrably continued through its entire lifetime. Keep crashes,
     incomplete records and exec restarts (which can reuse a PID).
     """
+    # Keep pre-window evidence even when its START is too old to count.
+    # Compact memory samples omit invocation_id. Resolve them only when
+    # the PID and generation identify a single service invocation.
+    identities = {}
+    samples = {}
     spans = {}
     exits = {}
     launches = []
@@ -26,13 +31,26 @@ def classify_starts(events):
         if not (isinstance(invocation, str) and invocation and isinstance(pid, int)
                 and isinstance(generation, str) and generation):
             key = None
-        if verb == "START":
+        if key:
+            identities.setdefault((pid, generation), set()).add(invocation)
+        elif (verb == "MEMORY_SAMPLE" and invocation is None
+              and isinstance(pid, int) and isinstance(generation, str) and generation):
+            first, _ = samples.get((pid, generation), (index, index))
+            samples[pid, generation] = first, index
+        if verb == "START" and (since is None or at >= since):
             launches.append((index, at, key))
         elif key and verb in ("MEMORY", "MEMORY_SAMPLE", "RESTART"):
             first, _ = spans.get(key, (index, index))
             spans[key] = first, index
         elif key and verb == "STOP" and data.get("reason") == "process-exit":
             exits[key] = index
+
+    for identity, (first, last) in samples.items():
+        known = identities.get(identity, set())
+        if len(known) == 1:
+            key = (next(iter(known)), *identity)
+            start, end = spans.get(key, (first, last))
+            spans[key] = min(first, start), max(last, end)
 
     counted, concurrent = [], []
     for index, at, key in launches:

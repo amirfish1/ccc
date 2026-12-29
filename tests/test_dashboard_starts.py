@@ -34,3 +34,28 @@ def test_fast_sequential_restarts_and_legacy_starts_remain_visible():
               event(3, "START", 1, "c"), event(4, "MEMORY_SAMPLE", 1, "c"),
               (5, "START", None)]
     assert classify_starts(events) == ([1, 3, 5], [])
+
+
+def test_window_moves_past_service_identity_before_concurrent_launch():
+    events = [
+        event(0, "START"),
+        event(30, "MEMORY"),
+        event(6000, "MEMORY_SAMPLE", invocation=None),
+        event(6260, "START", 2, "b"),
+        event(6261, "STOP", 2, "b", "process-exit"),
+        event(6300, "MEMORY_SAMPLE", invocation=None),
+        event(6500, "RESTART"),
+        event(6500, "START", 1, "c"),
+        event(8310, "START", 1, "d"),
+    ]
+    expected = ([6500, 8310], [6260])
+    assert classify_starts(events, since=5900) == expected
+    assert classify_starts(events, since=6261) == ([6500, 8310], [])
+    # A truncated log can still identify the generation from RESTART.
+    assert classify_starts(events[2:]) == expected
+    assert classify_starts(events[:6], since=6260) == ([], [6260])
+    # Missing or conflicting identity must leave the alert intact.
+    assert classify_starts(events[2:6]) == ([6260], [])
+    conflict = event(31, "MEMORY", invocation="other")
+    assert classify_starts([conflict] + events[2:], since=5900) == (
+        [6260, 6500, 8310], [])
