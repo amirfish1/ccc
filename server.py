@@ -39030,7 +39030,8 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
         elif path == "/api/client-sessions":
             # Coding sessions tied to each client by ticket or repo. Read-only.
             from ccc_server import client_sessions
-            self.send_json(client_sessions.payload(_census_identity_map(), _wt_read_config()))
+            chat = urllib.parse.parse_qs(parsed.query, keep_blank_values=True).get("chat", [None])[0]
+            self.send_json(client_sessions.payload(_census_identity_map(), _wt_read_config(), chat=chat))
         elif path == "/api/client-conversations/activity":
             # Agent and WatchTower actions behind one conversation. Read-only.
             from ccc_server import client_conversations

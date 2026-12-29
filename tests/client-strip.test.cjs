@@ -164,6 +164,7 @@ test('a client shows three sessions until expanded, and titles are escaped', asy
   click('client-more', { clientMore: 'demo' }, () => painted++);
   html = s.relatedHtml('demo', view);
   assert.equal(count(html), 5);
+  assert.match(html, /View all 40 sessions/);
   assert.match(html, /aria-expanded="true">Show fewer · latest 5 of 40</);
   click('client-session', { clientSession: 'w3' }, () => painted++);
   assert.deepEqual([opened, painted], ['w3', 1]);
@@ -327,4 +328,18 @@ test('a transient review failure retries before selecting a task and reuses only
   assert.equal(calls, 2);
   await t.open('b1');
   assert.equal(calls, 3);
+});
+
+test('session search includes older work and pins only the exact chat manager once', () => {
+  const rows = load()._sessionRows;
+  const data = { chat: 'a', client: 'demo', sessions: sessions(40) };
+  data.sessions[39].ref = 'WORK-42';
+  const review = { chat: 'a', client: 'demo', manager: 'w39' };
+  assert.equal(rows(data, review, '').length, 40);
+  assert.equal(rows(data, review, '')[0].session_id, 'w39');
+  assert.equal(rows(data, review, 'work-42')[0].manager, true);
+  assert.equal(rows(data, {...review, manager:'extra'}, '').length, 41);
+  assert.equal(rows(data, {...review, chat:'b'}, 'Account manager').length, 0);
+  assert.equal(rows(data, {...review, client:'other'}, 'Account manager').length, 0);
+  assert.equal(rows(data, null, 'w39').length, 1);
 });

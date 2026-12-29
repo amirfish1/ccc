@@ -38532,6 +38532,25 @@ body:not(.ccc-hide-other-machines) .sidebar-machine-chip { display: none; }
 .conv-client-strip .ccs-stage.is-none { opacity: 0.75; text-transform: none; }
 .conv-client-strip .ccs-next { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-client-strip .ccs-due { color: #f0883e; font-weight: 600; }
+.conv-client-strip .ccs-sessions, .client-directory button, .client-directory input {
+  color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; font: inherit; padding: 6px 10px;
+}
+.conv-client-strip .ccs-sessions, .client-directory button { cursor: pointer; }
+.conv-client-strip .ccs-sessions:hover, .client-directory button:hover { background: var(--surface-2); }
+.client-directory[open] {
+  display: flex; flex-direction: column; gap: 10px; width: min(540px, 94vw);
+  max-height: 80dvh; box-sizing: border-box; padding: 16px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 14px;
+}
+.client-directory::backdrop { background: rgb(0 0 0 / 45%); }
+.client-directory header { display: flex; align-items: center; justify-content: space-between; }
+.client-directory small { display: block; color: var(--text-muted); }
+.client-directory .ccs-list { overflow: auto; overscroll-behavior: contain; }
+.client-directory .ccs-list button {
+  display: block; width: 100%; text-align: start; margin-bottom: 5px;
+  overflow-wrap: anywhere; padding: 10px; line-height: 1.5;
+}
 .conv-client-strip .ccs-mode {
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
   min-height: 30px; padding: 2px 10px 2px 4px; border-radius: 999px; cursor: pointer;

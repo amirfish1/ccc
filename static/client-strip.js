@@ -222,7 +222,7 @@
           : 'Manual: replies wait for your approval. Click to let new replies send automatically.')
         + '"><span class="ccs-knob" aria-hidden="true"></span>' + (auto ? 'Auto' : 'Manual') + '</button>';
     }
-    return stage + next + mode;
+    return stage + next + '<button type="button" class="ccs-sessions" aria-haspopup="dialog">Sessions</button>' + mode;
   }
 
   async function render(pane, row) {
@@ -242,6 +242,8 @@
   }
 
   async function onClick(event) {
+    const sessions = event.target.closest('.ccs-sessions');
+    if (sessions) return openSessions(sessions.closest('.conv-client-strip').dataset.session);
     const send = event.target.closest('.ccs-send');
     if (send && !send.disabled) return sendDraft(send);
     const btn = event.target.closest('.ccs-mode');
@@ -346,13 +348,82 @@
         + '" title="' + esc(s.title) + '"><span class="client-session-icon" aria-hidden="true">' + view.icon(s.engine)
         + '</span><span class="client-session-title" dir="auto">' + esc(s.title) + '</span><span class="client-session-time">'
         + esc(view.time(s.modified)) + '</span></button>').join('')
+      + (open && entry.total > entry.sessions.length ? '<button type="button" class="client-session-more" data-client-all="'
+        + esc(view.chat) + '">View all ' + entry.total + ' sessions</button>' : '')
       + (rest ? '<button type="button" class="client-session-more" data-client-more="' + esc(client)
         + '" aria-expanded="' + open + '">' + (!open ? 'Show more'
           : entry.total > entry.sessions.length ? 'Show fewer · latest ' + entry.sessions.length + ' of ' + entry.total : 'Show fewer') + '</button>' : '')
       + '</div>';
   }
 
+  // The sidebar is a bounded preview. Fetch the complete client list only
+  // on demand, keeping the manager for this exact chat distinct from it.
+  function sessionRows(data, review, query) {
+    const manager = data.client && review?.chat === data.chat && review.client === data.client
+      && review.manager !== data.chat && review.manager;
+    const rows = data.sessions.slice();
+    if (manager) {
+      const index = rows.findIndex(s => s.session_id === manager);
+      const row = index < 0 ? {session_id: manager} : rows.splice(index, 1)[0];
+      rows.unshift({...row, manager: true});
+    }
+    const needle = query.trim().toLowerCase();
+    return rows.filter(s => [s.title, s.engine, s.ref, s.session_id, s.manager && 'Account manager',
+      s.archived && 'Archived'].filter(Boolean).join(' ').toLowerCase().includes(needle));
+  }
+
+  async function openSessions(chat) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'client-directory';
+    dialog.setAttribute('aria-label', 'Client sessions');
+    dialog.innerHTML = '<header><strong>Client sessions</strong><button type="button">Close ×</button></header>'
+      + '<input type="search" aria-label="Search sessions" placeholder="Search by title, ticket or session ID">'
+      + '<small role="status">Loading sessions…</small><div class="ccs-list"></div>';
+    const search = dialog.querySelector('input'), status = dialog.querySelector('small');
+    const list = dialog.querySelector('.ccs-list');
+    document.body.append(dialog);
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.showModal();
+    const history = root.cccModalHistory?.open('client-sessions', () => dialog.close());
+    dialog.onclose = () => { history?.release(); dialog.remove(); };
+    list.onclick = event => {
+      const sid = event.target.closest('button')?.dataset.sid;
+      if (!sid) return;
+      dialog.close();
+      if (!root.cccOpenClientSession?.(chat, sid)) root.cccOpenSession(sid);
+    };
+    const get = async url => {
+      const res = await fetch(url + '?chat=' + encodeURIComponent(chat),
+        {cache:'no-store', cccPriority:'user', signal:root.AbortSignal?.timeout(10000)});
+      if (!res.ok) throw new Error('Session lookup failed');
+      return res.json();
+    };
+    try {
+      const [data, review] = await Promise.all([get('/api/client-sessions'),
+        get('/proxy/client-inbox-history/api/client-review').catch(() => null)]);
+      if (!dialog.open) return;
+      if (data.chat !== chat || !Array.isArray(data.sessions)) throw new Error('Incomplete list');
+      const paintList = () => {
+        const rows = sessionRows(data, review, search.value);
+        status.textContent = (rows.length ? rows.length + (rows.length === 1 ? ' session' : ' sessions')
+          : search.value.trim() ? 'No matches' : 'No linked sessions')
+          + (review ? '' : ' · Account manager lookup unavailable');
+        list.innerHTML = rows.map(s => {
+          const meta = [s.manager && 'Account manager', s.archived && 'Archived', s.ref, s.engine,
+            s.modified && new Date(s.modified * 1000).toLocaleDateString(), s.session_id.slice(0, 8)];
+          return '<button type="button" data-sid="' + esc(s.session_id) + '"><span dir="auto">'
+            + esc(s.title || s.session_id) + '</span><small>' + esc(meta.filter(Boolean).join(' · ')) + '</small></button>';
+        }).join('');
+        list.scrollTop = 0;
+      };
+      search.oninput = paintList;
+      paintList();
+    } catch (_) { status.textContent = 'Could not load sessions. Close and reopen to retry.'; }
+  }
+
   function relatedClick(event, repaint) {
+    const all = event.target.closest('[data-client-all]');
+    if (all) { event.stopPropagation(); openSessions(all.dataset.clientAll); return; }
     const session = event.target.closest('[data-client-session]');
     const more = !session && event.target.closest('[data-client-more]');
     if (!session && !more) return;
@@ -593,5 +664,5 @@
     if (row && document.querySelector('dialog.client-panel[open]')) root.cccOpenSession(row.session_id);
   }
 
-  root.CCCClientStrip = Object.freeze({ render, route, openPanel, loadRelated, relatedLeads, relatedHtml, relatedClick, pairing, _reviewMarkup: reviewMarkup, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
+  root.CCCClientStrip = Object.freeze({ render, route, openPanel, loadRelated, relatedLeads, relatedHtml, relatedClick, pairing, _sessionRows: sessionRows, _reviewMarkup: reviewMarkup, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
 })(window);

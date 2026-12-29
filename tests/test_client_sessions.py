@@ -120,6 +120,23 @@ class ClientSessionsTests(unittest.TestCase):
         self.assertEqual((entry["total"], len(entry["sessions"])), (cs.MAX_SESSIONS + 5, cs.MAX_SESSIONS))
         self.assertEqual(entry["sessions"][0]["session_id"], f"s{cs.MAX_SESSIONS + 4}")
 
+    def test_chat_lookup_is_complete_scoped_and_reuses_sidebar_build(self):
+        self.add_client("two", CHAT_2, "example-florist", "FLOWER-1")
+        self.ticket("FLOWER-1", claims=["other"])
+        ids = {f"s{i}": ident(mtime=T0 + i, repo_path=self.repo, archived=i == 0)
+               for i in range(cs.MAX_SESSIONS + 5)}
+        ids["other"] = ident()
+        result = cs.payload(ids, self.queues, chat=CHAT)
+        self.assertEqual(result["client"], "example-bakery")
+        self.assertEqual(result["total"], cs.MAX_SESSIONS + 5)
+        self.assertEqual([r["session_id"] for r in result["sessions"]],
+                         [f"s{i}" for i in reversed(range(cs.MAX_SESSIONS + 5))])
+        self.assertTrue(result["sessions"][-1]["archived"])
+        self.assertEqual(cs.payload(ids, self.queues, chat="unknown")["sessions"], [])
+        self.assertEqual(cs.payload(ids, self.queues, chat=CHAT_2)["total"], 1)
+        self.assertEqual(len(self.rows(ids)), cs.MAX_SESSIONS)
+        self.assertEqual(cs.COUNTERS["build"], 1)
+
     def test_no_sources_or_no_watchtower_is_empty_not_an_error(self):
         self.db.unlink()
         self.assertEqual(self.rows({"a": ident()}), [])

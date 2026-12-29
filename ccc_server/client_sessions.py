@@ -142,9 +142,18 @@ def _title(ident, title):
     return bare
 
 
-def payload(identities, queue_cfg):
+def _result(chat):
+    if chat is None:
+        return _ANSWER["value"]
+    client = _ANSWER["value"]["chats"].get(chat)
+    rows = _ANSWER["rows"].get(client, [])
+    return {"chat": chat, "client": client, "sessions": rows, "total": len(rows)}
+
+
+def payload(identities, queue_cfg, *, chat=None):
     """``{"chats": {chat session: client}, "clients": {client: {total, sessions}}}``.
 
+    A chat lookup returns only its client and complete session list.
     ``identities`` is the census map (session id -> name, engine, repo_path,
     mtime, ...); it is replaced, never edited, so its identity is its version.
     """
@@ -156,7 +165,7 @@ def payload(identities, queue_cfg):
         folders = _folders(cfg, queue_cfg or {}, owned)
         key = (id(identities), chats, owned, folders, [(q, _QUEUES[q]["sig"]) for q in worked])
         if _ANSWER["key"] == key and _ANSWER.get("identities") is identities:
-            return _ANSWER["value"]
+            return _result(chat)
         COUNTERS["build"] += 1
         found = {}  # client -> {session id: (ref, title)}
         for client, names in owned.items():
@@ -167,7 +176,7 @@ def payload(identities, queue_cfg):
                 client = _client_of(ident.get("repo_path"), folders) if folders else None
                 if client:
                     found.setdefault(client, {}).setdefault(sid, ("", ""))
-        clients = {}
+        clients, complete = {}, {}
         for client, sessions in found.items():
             rows = []
             for sid, (ref, title) in sessions.items():
@@ -183,15 +192,16 @@ def payload(identities, queue_cfg):
                              "archived": bool(ident.get("archived"))})
             if rows:
                 rows.sort(key=lambda r: (-r["modified"], r["session_id"]))
+                complete[client] = rows
                 clients[client] = {"total": len(rows), "sessions": rows[:MAX_SESSIONS]}
         value = {"chats": chats, "clients": clients}
-        _ANSWER.update(key=key, value=value, identities=identities)
-        return value
+        _ANSWER.update(key=key, value=value, identities=identities, rows=complete)
+        return _result(chat)
 
 
 def reset_for_tests():
     with _LOCK:
         _QUEUES.clear()
-        _ANSWER.update(key=None, value=None, identities=None)
+        _ANSWER.update(key=None, value=None, identities=None, rows={})
         for name in COUNTERS:
             COUNTERS[name] = 0
