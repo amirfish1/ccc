@@ -184,3 +184,19 @@ def test_large_compact_feedback_is_local_and_respects_override(tmp_path):
     assert cc.instructions(state, session_id="unknown") == cc.DEFAULT_INSTRUCTIONS
     (state / cc.OVERRIDE_NAME).write_text("")
     assert not _run("pre-compact.py", tmp_path, payload).stdout
+
+
+def test_compact_feedback_measures_protected_sections_without_echoing_text(tmp_path):
+    text = ("## User limits\n" + "x" * 14000 +
+            "\n## Open questions\n- Q99 private\n## Untracked\n- hold")
+    rec = cc.check({"session_id": "abc", "trigger": "auto", "compact_summary": text,
+                    "transcript_path": _transcript(tmp_path, OLD)}, state_dir=tmp_path)
+    assert rec["section_chars"] == {"User limits": 14000, "Open questions": 13,
+                                    "Untracked": 6}
+    prompt = cc.instructions(tmp_path, session_id="abc")
+    assert "User limits 14,000, Open questions 13, Untracked 6" in prompt
+    assert "private" not in prompt and "Q99" not in prompt
+    assert "exact operative clauses" in prompt and "unsaved detail" in prompt
+    rec["section_chars"] = {"User limits": "private", "private": 15, "Untracked": -1}
+    (tmp_path / cc.LOG_NAME).write_text(json.dumps(rec))
+    assert "private" not in cc.instructions(tmp_path, session_id="abc")

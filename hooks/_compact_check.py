@@ -31,7 +31,8 @@ SEARCH_BYTES = 64_000_000
 MAX_ITEMS = 40
 MAX_ITEM_CHARS = 200
 # Separate samples collected under different summary policies.
-RECORD_VERSION = 5
+RECORD_VERSION = 6
+MEASURED_SECTIONS = ("User limits", "Open questions", "Untracked")
 
 DEFAULT_INSTRUCTIONS = """\
 Keep this summary short and current. Where these points conflict with the section guidance above, follow these points.
@@ -42,11 +43,13 @@ Use only five headings: Now, Tracked, User limits, Open questions, Untracked.
 - These budgets never apply to user limits, open questions or untracked work.
 - If the conversation starts from an earlier summary, do not copy that summary forward. Keep an item only if it is still true and still needed.
 - Do not repeat rules that are written in CLAUDE.md, AGENTS.md, the repository's rule files or memory. If a rule file loads only on demand and the next step needs it, name the file.
-- Always keep every limit, approval and refusal the user gave in this conversation that still applies, in the user's words. List other user messages only if they still affect the work.
+- Always keep every limit, approval and refusal the user gave in this conversation that still applies, in the user's words. Quote the exact operative clauses, including scope, exceptions, amounts and dates. Omit surrounding discussion, rationale and completed requests. Keep any continuing restriction, especially on repeating an action.
+- For each open question give the tag and decision needed. Refer to a saved draft by exact location. Keep unsaved wording if approval depends on it.
 - Add a section headed "Open questions": each question still waiting for the user, once, with its tag if it has one. Elsewhere refer to it by tag only.
 - Check every old Untracked bullet. Carry it forward unless resolved or recorded elsewhere. Preserve warnings against repeating one-time actions even when the underlying task is finished.
 - Add a section headed "Untracked": one bullet for each piece of unfinished work, problem or decision that has no ticket and is written down nowhere else. Never drop such an item silently. Write "None" if there are none. Otherwise start the section with: "Written down only here. Record these where this project tracks work."
-- Write each fact once. Before returning, remove repeated details outside the protected sections.
+- Write each fact once. In Untracked use one short line per item: outstanding action or warning, unique detail, and a precise lookup for anything recoverable. Omit completed checks and inventories. Never substitute a lookup for an unsaved detail.
+- Before returning, shorten long bullets by removing background. Try for a dozen words per item where safe. Retain all necessary wording even if longer.
 - Aim for under 9,000 characters. Go over that rather than lose a user limit, an open question or an untracked item."""
 
 TAG_RE = re.compile(r"\bQ(\d{1,6})\b")
@@ -60,16 +63,16 @@ TICKET_ITEM_RE = re.compile(r"^[*_`\[]*[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\d{1,6}[*_`\]]
 SUMMARY_MARK = b'"isCompactSummary":true'
 
 
-def _recent_size(state_dir, session_id):
+def _recent_metrics(state_dir, session_id):
     """Read only a bounded log tail. Never put logged text into the prompt."""
     if not session_id:
-        return 0
+        return 0, {}
     try:
         with open(os.path.join(state_dir, LOG_NAME), "rb") as f:
             f.seek(max(0, f.seek(0, os.SEEK_END) - 65536))
             lines = f.read(65536).splitlines()
     except OSError:
-        return 0
+        return 0, {}
     for line in reversed(lines):
         try:
             row = json.loads(line)
@@ -77,8 +80,10 @@ def _recent_size(state_dir, session_id):
             continue
         if isinstance(row, dict) and row.get("session_id") == session_id:
             size = row.get("chars")
-            return size if type(size) is int else 0
-    return 0
+            counts = row.get("section_chars")
+            return (size if type(size) is int else 0,
+                    counts if isinstance(counts, dict) else {})
+    return 0, {}
 
 
 def instructions(state_dir=None, *, session_id=None):
@@ -89,11 +94,17 @@ def instructions(state_dir=None, *, session_id=None):
             return f.read().strip()
     except Exception:
         pass
-    size = _recent_size(state_dir or STATE_DIR, session_id)
+    size, counts = _recent_metrics(state_dir or STATE_DIR, session_id)
     if size > 13_000:
-        return (f"Last summary was {size:,} characters. Rebuild Now and Tracked "
-                "from scratch. Replace multi-step plans with a lookup and the first "
-                "step. Preserve every user limit, open question and untracked item.\n"
+        breakdown = ", ".join(
+            f"{name} {counts[name]:,}" for name in MEASURED_SECTIONS
+            if type(counts.get(name)) is int and 0 < counts[name] <= size
+        )
+        detail = f" ({breakdown})" if breakdown else ""
+        return (f"Last summary was {size:,} characters{detail}. "
+                "Start with the longest section. Strip background from each item, "
+                "then check every limit, question and unfinished action survived. "
+                "Rebuild Now and Tracked from scratch.\n"
                 + DEFAULT_INSTRUCTIONS)
     return DEFAULT_INSTRUCTIONS
 
@@ -284,6 +295,8 @@ def check(data, state_dir=None):
         "session_id": data.get("session_id", ""),
         "trigger": data.get("trigger", ""),
         "chars": len(new),
+        "section_chars": {name: len(section(new, name) or "")
+                          for name in MEASURED_SECTIONS},
         "previous_chars": len(old),
         "has_sections": section(new, "Open questions") is not None
         and section(new, "Untracked") is not None,
