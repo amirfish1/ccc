@@ -230,10 +230,12 @@
       // Earlier-window fetches walk the continuation chain: within the top
       // segment's own file first, then (hop) the previous session's tail.
       const _fetchSid = _hopSid || (_loadBefore && _segs.length ? String(_segs[0].sid) : id);
+      // Page five windows at a time, keeping the explicit first-paint backfill small.
+      const _historyLines = _loadingEarlier ? (_loadBeforeTail || 5 * convTailLines()) : 0;
       const _url = _hopSid
-        ? '/api/conversations/' + encodeURIComponent(_fetchSid) + '?tail=' + convTailLines()
+        ? '/api/conversations/' + encodeURIComponent(_fetchSid) + '?tail=' + _historyLines
         : _loadBefore
-        ? '/api/conversations/' + encodeURIComponent(_fetchSid) + '?before=' + encodeURIComponent(_loadBefore) + '&tail=' + (_loadBeforeTail || convTailLines())
+        ? '/api/conversations/' + encodeURIComponent(_fetchSid) + '?before=' + encodeURIComponent(_loadBefore) + '&tail=' + _historyLines
         : (_freshOpen && !_wantFull)
         ? '/api/conversations/' + id + '?tail=' + convFirstOpenLines()
         : '/api/conversations/' + id + '?after=' + state.convLastLine;

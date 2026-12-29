@@ -221,3 +221,26 @@ test('an empty local UUID can offer its transcript on a confirmed paired machine
     }
   }
 });
+
+test('earlier pages and continuation hops use five windows but open backfill keeps its size', async () => {
+  for (const size of [120, 400]) {
+    const requests = [];
+    const h = fixture({
+      pending: {convTailLines: () => size, _contNextParentForPane: () => 'parent'},
+      async fetch(url) {
+        requests.push(url);
+        throw new Error('stop after request');
+      },
+    });
+    for (const page of [{loadBeforeLine: 5000, loadBeforeTail: 40},
+                        {loadBeforeLine: 4960}, {loadAncestorHop: true}]) {
+      Object.assign(h.panes[1], page);
+      await assert.rejects(h.controller.fetchConversationEvents('right'), /stop after request/);
+    }
+    assert.deepEqual(requests, [
+      '/api/conversations/two?before=5000&tail=40',
+      `/api/conversations/two?before=4960&tail=${5 * size}`,
+      `/api/conversations/parent?tail=${5 * size}`,
+    ]);
+  }
+});
