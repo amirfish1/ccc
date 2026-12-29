@@ -7260,12 +7260,8 @@
   // Flow-less context can never break the spawn.
 
   // Shared conversation-core.js: f2RecordContinuationLineage.
-  // CCC-880: manual "Attach as sub-session of…" links. Unlike the F2
-  // continuation edges below (which flip an existing real provenance link),
-  // these exist purely because a user asserted the relationship — there is
-  // no parent_session_id backing it at all. Stored client-side only, same
-  // spirit as continuation edges, but a plain forward child->parent map with
-  // no flip semantics.
+  // Browser-local overrides for sidebar grouping. An explicit detach must
+  // survive rediscovery of the original spawn without changing provenance.
   const MANUAL_SUBSESSION_KEY = conversationInitializers.MANUAL_SUBSESSION_KEY();
   let _manualSubsessionEdgesCache = conversationInitializers._manualSubsessionEdgesCache();
   // Shared conversation-core.js: _manualSubsessionEdges.
@@ -7274,12 +7270,15 @@
 
   function setManualSubsessionParent(childSid, parentSid) {
     const child = String(childSid || '').trim();
-    if (!child) return;
-    const edges = _manualSubsessionEdges();
-    if (parentSid) edges[child] = { parent: String(parentSid).trim(), ts: Date.now() };
-    else delete edges[child];
-    try { localStorage.setItem(MANUAL_SUBSESSION_KEY, JSON.stringify(edges)); } catch (_) {}
+    if (!child) return false;
+    const edges = { ..._manualSubsessionEdges() };
+    edges[child] = parentSid
+      ? { parent: String(parentSid).trim(), ts: Date.now() }
+      : { detached: true, ts: Date.now() };
+    try { localStorage.setItem(MANUAL_SUBSESSION_KEY, JSON.stringify(edges)); }
+    catch (_) { return false; }
     _manualSubsessionEdgesCache = { raw: null, edges: {} };
+    return true;
   }
 
   // F2 continuations are deliberately the inverse of a spawn relationship:
@@ -23111,7 +23110,7 @@
     };
     const _allTabParentId = (c) => isUtility(c) ? '' : f2EffectiveParentSessionId(
       _allTabSessionId(c), c && (c.parent_session_id || c.hermes_parent_session_id || continuationParentId(c) || c.continued_from_session_id), localParents
-    ) || _wkHelperParentId(c);
+    ) || (localParents.manual?.[_allTabSessionId(c)]?.detached ? '' : _wkHelperParentId(c));
     const _allTabById = new Map();
     rows.forEach(c => {
       const id = _allTabSessionId(c);
@@ -24075,11 +24074,17 @@
         || shortSessionId(fallbackId);
       return sidebarRowDisplayTitle(raw);
     };
-    // A row's own parent_session_id* fields; used both for this row's chip
-    // and to walk one level further up (grandparent) below.
-    const _sessionProvenanceParentId = (row) => String(
-      (row && (row.parent_session_id || row.hermes_parent_session_id || row.hermes_continued_from)) || ''
-    ).trim();
+    const _sessionProvenanceParentId = row => {
+      const sid = _actionSessionId(row);
+      if (localParents.manual[sid]?.detached) return '';
+      return manualSubsessionParentId(sid, localParents.manual)
+        || String(row?.parent_session_id || row?.hermes_parent_session_id || row?.hermes_continued_from || '').trim();
+    };
+    // Keep a detached session visible even when it shares the parent's ticket.
+    const _ticketGroupKey = (row, ref) => {
+      const sid = _actionSessionId(row);
+      return ref && localParents.manual[sid]?.detached ? 'detached:' + sid : ref;
+    };
     // Index child sessions once so each row can list its own lanes and those
     // of its continuation ancestors without rescanning every session.
     // Window selection retains old family members before this index is built.
@@ -24156,10 +24161,11 @@
         const visibleParentId = spawnParentVisibleId(parentId);
         const parentTitle = _sessionProvenanceTitle(_sessionProvenanceById.get(visibleParentId), visibleParentId);
         label = '\u21b3 ' + parentTitle;
-        title = 'Subagent spawned by ' + parentTitle + ' (' + visibleParentId + ') \u2014 click to open parent';
+        const relationship = localParents.manual[_actionSessionId(c)]?.parent ? 'Attached to ' : 'Subagent spawned by ';
+        title = relationship + parentTitle + ' (' + visibleParentId + ') \u2014 click to open parent';
         if (visibleParentId !== parentId) {
           const recordedTitle = _sessionProvenanceTitle(_sessionProvenanceById.get(parentId), parentId);
-          title = 'Subagent spawned by ' + recordedTitle + ' \u2014 folded into ' + parentTitle
+          title = relationship + recordedTitle + ' \u2014 folded into ' + parentTitle
             + ' (' + visibleParentId + ') \u2014 click to open';
         }
         className = ' is-parent';
@@ -24250,7 +24256,7 @@
     const _renderRow = (c, opts = {}) => {
       c = _ultraFreshCurrent(c);
       // Flat results still represent spawned lanes, even without a cluster.
-      const recordedParent = manualSubsessionParentId(c.session_id || c.id) || c.parent_session_id || c.hermes_parent_session_id;
+      const recordedParent = _sessionProvenanceParentId(c);
       const standaloneChild = !(opts.currentChildDepth > 0) && recordedParent
         && recordedParent !== (c.session_id || c.id) && !continuationParentId(c);
       if (standaloneChild) {
@@ -24931,14 +24937,10 @@
           + ' data-conv-id="' + escapeAttr(c.id) + '"'
           + ' title="Elevate to its own object" aria-label="Elevate to its own object">&#8593;</button>'
         : '';
-      // CCC-880/CCC-1155: manual sub-session links for sessions a user knows
-      // are related but that CCC has no real parent_session_id for (no actual
-      // spawn/continuation happened). Attach is drag-and-drop — drop the row
-      // onto the parent session row (see _attachConvRowAsSubsession); this
-      // button is the reverse direction only, shown once attached. See
-      // manualSubsessionParentId / setManualSubsessionParent.
-      const _manualParentOf = (!isBacklogRow && !isGithubPrRow) ? manualSubsessionParentId(sidVal) : '';
-      const detachSubsessionBtn = (_manualParentOf && !isBacklogRow && !isGithubPrRow)
+      // A previous detach may have removed only the manual edge. Recorded
+      // children still need the same action, excluding continuation links.
+      const detachSubsessionBtn = (!isBacklogRow && !isGithubPrRow && recordedParent
+        && recordedParent !== sidVal && (localParents.manual[sidVal]?.parent || !continuationParentId(c)))
         ? '<button class="conv-attach-subsession-btn is-detach" data-role="detach-subsession"'
           + ' data-conv-id="' + escapeAttr(sidVal) + '"'
           + ' title="Detach from parent session" aria-label="Detach from parent session">&#128268;</button>'
@@ -26367,13 +26369,13 @@
     const _textSearchRows = (() => {
       const localRows = _textSearchConvs.filter(row => !isOtherHit(row));
       if (!ideaTicketsOn()) return localRows;
-      const refs = new Set(localRows.map(c => c && c.idea_ticket && c.idea_ticket.ref).filter(Boolean));
+      const refs = new Set(localRows.map(c => _ticketGroupKey(c, c?.idea_ticket?.ref)).filter(Boolean));
       if (!refs.size) return localRows;
       const newestByRef = new Map();
       const { excluded } = splitConversationSearch(_qActive);
       const rowTs = r => Number(r.mtime || r.modified || 0);
       [conversationsData, archiveData].forEach(pool => (Array.isArray(pool) ? pool : []).forEach(r => {
-        const ref = r && !r.trashed && r.idea_ticket && r.idea_ticket.ref;
+        const ref = r && !r.trashed && _ticketGroupKey(r, r.idea_ticket?.ref);
         if (!ref || !refs.has(ref) || !_sidebarLanes.matches(r, _sidebarTab, true)
             || searchExcludesConversation(r, excluded)) return;
         const prev = newestByRef.get(ref);
@@ -26382,7 +26384,7 @@
       const seenRefs = new Set();
       const out = [];
       localRows.forEach(c => {
-        const ref = c && c.idea_ticket && c.idea_ticket.ref;
+        const ref = _ticketGroupKey(c, c?.idea_ticket?.ref);
         if (!ref) { out.push(c); return; }
         if (seenRefs.has(ref)) return;
         seenRefs.add(ref);
@@ -27807,7 +27809,7 @@
         || _allTabSessionId(x).localeCompare(_allTabSessionId(y))
       );
       const activeRefs = new Set(_allTabConvs.filter(c => laneOf(c) === lane
-        && inWindow(c) && c.idea_ticket && !c.archived && !c.trashed && !c.idea_ticket.closed).map(c => c.idea_ticket.ref));
+        && inWindow(c) && c.idea_ticket && !c.archived && !c.trashed && !c.idea_ticket.closed).map(c => _ticketGroupKey(c, c.idea_ticket.ref)));
       // Archived includes trashed tickets: these tabs never say "Trash".
       const candidates = bucket === 'trash' ? _allTabTrashConvs
         : bucket === 'archived' ? _allTabConvs.concat(_allTabTrashConvs) : _allTabConvs;
@@ -27818,7 +27820,7 @@
         // yet. Group it with its ancestor rather than making a standalone
         // session row that causes family dedup to delete the nested copy.
         const ticket = _ideaTicketFor(c) || {};
-        const ref = ticket.ref || (ticket.pending && 'pending:' + _allTabSessionId(c))
+        const ref = _ticketGroupKey(c, ticket.ref) || (ticket.pending && 'pending:' + _allTabSessionId(c))
           || (lane === 'alltickets' && 'session:' + _allTabSessionId(c));
         if (!ref) return;
         if (bucket === 'active' && (c.archived || c.trashed || ticket.closed)) return;
@@ -30077,7 +30079,10 @@
         ev.stopPropagation();
         const sid = btn.getAttribute('data-conv-id') || '';
         if (!sid) return;
-        setManualSubsessionParent(sid, '');
+        if (!setManualSubsessionParent(sid, '')) {
+          showOpToast('Could not save the detach in this browser', 'error');
+          return;
+        }
         if (typeof showOpToast === 'function') showOpToast('Detached from parent', 'success');
         if (typeof renderArchiveList === 'function') {
           renderArchiveList(document.getElementById('convSearch')?.value || '', { force: true });
@@ -32249,7 +32254,10 @@
       if (!_isRealSessionCard(sc) || !childSid || childSid === parentSid
           || _subsessionChainContains(parentSid, childSid)) { rejected++; continue; }
       if (manualSubsessionParentId(childSid) === parentSid) continue;
-      setManualSubsessionParent(childSid, parentSid);
+      if (!setManualSubsessionParent(childSid, parentSid)) {
+        showOpToast('Could not save the attachment in this browser', 'error');
+        continue;
+      }
       attached++;
     }
     if (attached) {

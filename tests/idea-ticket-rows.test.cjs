@@ -19,6 +19,7 @@ function representatives(rows, lane = 'ideas', bucket = 'active', trash = [], wi
   const ctx = {
     _allTabConvs: rows, _allTabTrashConvs: trash, _qActive: query,
     _ideaTicketFor: r => r.idea_ticket,
+    _ticketGroupKey: (row, ref) => ref,
     _sidebarLanes: {ticketViewLane: (_row, lane) => lane === 'ideas' || lane === 'smallbugs'},
     ARCHIVE_WINDOW_KEY: 'ccc-archive-window',
     localStorage: {getItem: () => window},
@@ -235,6 +236,7 @@ function allTabRows(rows, ticketlessInAll) {
     _allTabConvs: rows, _allTabTrashConvs: [], _qActive: '',
     _sidebarLanes: {ticketViewLane: (_row, lane) => lane === 'ideas' || ticketlessInAll && lane === 'coding'},
     _ideaTicketFor: r => r.idea_ticket,
+    _ticketGroupKey: (row, ref) => ref,
     ARCHIVE_WINDOW_KEY: 'ccc-archive-window',
     localStorage: {getItem: () => 'all'},
     _allTabSessionId: r => r.session_id || '',

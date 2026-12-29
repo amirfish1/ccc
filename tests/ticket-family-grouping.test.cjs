@@ -8,8 +8,12 @@ const ticketEnd = app.indexOf('    const _ideaTicketLane =', ticketStart);
 const rowsStart = app.indexOf('    const _ideaTicketRows =');
 const rowsEnd = app.indexOf('    const _allTabIdeaConvs =', rowsStart);
 
-function group(rows) {
+const keyStart = app.indexOf('    const _ticketGroupKey =');
+const keyEnd = app.indexOf('    // Index child sessions', keyStart);
+
+function group(rows, manual = {}) {
   const context = {
+    localParents: {manual}, _actionSessionId: c => c.session_id,
     _allTabById: new Map(rows.map(c => [c.session_id, c])),
     _allTabSessionId: c => c.session_id,
     _allTabParentId: c => c.parent_session_id,
@@ -22,7 +26,7 @@ function group(rows) {
     _continuationFoldMaps: () => ({hidden: new Set()}),
     continuationParentId: () => '',
   };
-  return vm.runInNewContext(app.slice(ticketStart, ticketEnd)
+  return vm.runInNewContext(app.slice(keyStart, keyEnd) + app.slice(ticketStart, ticketEnd)
     + app.slice(rowsStart, rowsEnd) + '\n_ideaTicketRows("alltickets");', context);
 }
 
@@ -41,4 +45,15 @@ test('an explicit descendant ticket remains independent', () => {
   const child = {session_id: 'child', parent_session_id: 'root', modified: 3,
     idea_ticket: {ref: 'TEST-2'}};
   assert.deepEqual(Array.from(group([root, child]), c => c.session_id), ['child', 'root']);
+});
+
+test('detach keeps both sessions visible without changing their shared ticket', () => {
+  const idea_ticket = {ref: 'TEST-1'};
+  const rows = [{session_id: 'root', modified: 1, idea_ticket},
+    {session_id: 'child', parent_session_id: 'root', modified: 2, idea_ticket}];
+  assert.deepEqual(Array.from(group(rows, {child: {detached: true}}), c => c.session_id),
+    ['child', 'root']);
+  assert.deepEqual(Array.from(group(rows, {child: {parent: 'root'}}), c => c.session_id), ['root']);
+  assert.equal(rows[1].idea_ticket, idea_ticket);
+  assert.equal(rows[1].parent_session_id, 'root');
 });

@@ -107,12 +107,13 @@ test('render parent lookups share storage reads and the next render observes edi
     MANUAL_SUBSESSION_KEY: manualKey,
     conversationsData: [],
     _sidebarFamilyParents: new Map(),
-    localStorage: {getItem(key) { reads++; return storage.get(key); }},
+    localStorage: {getItem(key) { reads++; return storage.get(key); }, setItem: (k, v) => storage.set(k, v)},
   });
   vm.runInContext(
     'let _manualSubsessionEdgesCache = { raw: null, edges: {} };'
       + 'let _f2ContinuationEdgesCache = { raw: null, edges: {} };'
       + 'let _f2OriginIndexCache = { rows: null, len: -1, byId: null, successors: null };'
+      + extractFunction('setManualSubsessionParent')
       + extractFunction('_manualSubsessionEdges')
       + extractFunction('manualSubsessionParentId')
       + extractFunction('_f2ContinuationEdges')
@@ -134,6 +135,16 @@ test('render parent lookups share storage reads and the next render observes edi
   assert.equal(ctx.f2EffectiveParentSessionId('origin', '', next), 'next');
   assert.equal(ctx.f2EffectiveParentSessionId('origin', '', first), 'later');
   assert.equal(reads, 4);
+
+  ctx._sidebarFamilyParents.set('child', 'remembered');
+  assert.equal(ctx.setManualSubsessionParent('child', ''), true);
+  assert.equal(ctx.f2EffectiveParentSessionId('child', 'recorded'), '');
+  assert.equal(ctx.f2EffectiveParentSessionId('child', ''), '');
+  assert.equal(ctx.setManualSubsessionParent('child', 'new-parent'), true);
+  assert.equal(ctx.f2EffectiveParentSessionId('child', 'recorded'), 'new-parent');
+  ctx.localStorage.setItem = () => { throw Error('storage full'); };
+  assert.equal(ctx.setManualSubsessionParent('child', ''), false);
+  assert.equal(ctx.f2EffectiveParentSessionId('child', 'recorded'), 'new-parent');
 });
 
 test('archive rendering indexes continuation parents once and preserves first-row precedence', () => {

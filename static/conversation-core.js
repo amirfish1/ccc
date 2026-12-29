@@ -1984,6 +1984,7 @@
     // explicit user assertion, independent of (and takes priority over) any
     // real provenance or continuation-flip logic below.
     const parents = localParents || f2LocalParents();
+    if (parents.manual[sid]?.detached) return '';
     const manualParent = manualSubsessionParentId(sid, parents.manual);
     if (manualParent && manualParent !== sid) return manualParent;
     const _continuationEdges = parents.edges;
