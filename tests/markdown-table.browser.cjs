@@ -83,3 +83,36 @@ test('tables keep their layout when they fit and support keyboard scrolling when
     await browser.close();
   }
 });
+
+test('phone comparison tables wrap phrases without splitting ordinary words', async () => {
+  const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await render(page, { width: 375, height: 760, isMobile: true, hasTouch: true }, [
+      '| Scenario | Version 1 | Version 2.5 | Reference only |',
+      '| --- | --- | --- | --- |',
+      '| Calendar instructions | Incomplete | Excellent | Excellent |',
+      '| Package deposit question | Incorrect | Correct | Correct |',
+      '| Product question without supplied facts | Delegated | Delegated | Answered correctly |',
+    ].join('\n'));
+    await page.$eval('.conv-pane', pane => {
+      pane.classList.add('is-codex-session');
+      pane.querySelector('.conversations-view').classList.add('kimi-turn');
+    });
+    const split = await page.$eval('.md-table-wrap', wrap => {
+      const range = document.createRange();
+      const broken = [];
+      for (const cell of wrap.querySelectorAll('th, td')) {
+        for (const match of cell.textContent.matchAll(/\S+/g)) {
+          range.setStart(cell.firstChild, match.index);
+          range.setEnd(cell.firstChild, match.index + match[0].length);
+          if (range.getClientRects().length > 1) broken.push(match[0]);
+        }
+      }
+      return broken;
+    });
+    assert.deepEqual(split, []);
+  } finally {
+    await browser.close();
+  }
+});
