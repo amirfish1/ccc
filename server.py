@@ -16705,6 +16705,8 @@ def find_all_conversations(
                     # iterdir for free (DirEntry d_type, no extra stat). One
                     # is_dir probe each keeps _ARCHIVE_WORKFLOW_SESSION_DIRS to
                     # genuine workflow owners only.
+                    if f.is_symlink():  # left by a session move; listed at its new home
+                        continue
                     if f.is_dir():
                         _subagents_dir = f / "subagents"
                         if (_subagents_dir / "workflows").is_dir():
@@ -16842,6 +16844,9 @@ def find_all_conversations(
             # inference there is the difference between a 1s and a 25s cold
             # scan on a ~1k-session archive (each call shells out to git
             # 1-4 times for rev-parse / branch / upstream / ahead-behind).
+            # A folder the user moved the session to wins over the recorded one.
+            chosen_cwd = _session_cwd_override.get(session_id)
+            session_cwd = chosen_cwd or session_cwd
             effective_cwd = session_cwd or folder_path or ""
             effective_branch = git_branch
             effective_kind = None
@@ -16858,6 +16863,7 @@ def find_all_conversations(
                     jsonl_mtime=stat.st_mtime,
                 ) if (
                     resolve_effective
+                    and not chosen_cwd
                     and is_recent_for_inference
                     and tail_meta.get("has_external_cd")
                 ) else None

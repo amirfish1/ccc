@@ -22,7 +22,7 @@ class SessionMoveTests(unittest.TestCase):
         self.old, self.new = base / "old", base / "new"
         self.old.mkdir()
         self.new.mkdir()
-        self.root = base / "projects"
+        self.root = base / ".claude" / "projects"
         self.pins = {}
         self.live = {"live": False}
         for name, value in (
@@ -78,6 +78,29 @@ class SessionMoveTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.src))
         self.assertFalse(os.path.lexists(self.old_dir / SID))
         self.assertTrue(dest.is_file())
+
+    def test_list_shows_a_running_session_once_in_its_new_folder(self):
+        self.src.write_text("\n".join(json.dumps(r) for r in (
+            {"type": "user", "cwd": str(self.old), "gitBranch": "main",
+             "timestamp": "2026-01-01T00:00:00Z", "sessionId": SID,
+             "message": {"role": "user", "content": "Write the weekly report"}},
+            {"type": "assistant", "cwd": str(self.old), "sessionId": SID,
+             "timestamp": "2026-01-01T00:00:01Z",
+             "message": {"role": "assistant", "content": [{"type": "text", "text": "Done"}]}},
+        )) + "\n")
+        self.live = {"live": True, "pid": os.getpid()}
+        session_move.move_session(SID, self.new)
+        # Only this home's Claude history: other engines would scan the machine.
+        for name in dir(server):
+            if name.startswith("find_") and name.endswith("_conversations") and name != "find_all_conversations":
+                patch = mock.patch.object(server, name, return_value=[])
+                patch.start()
+                self.addCleanup(patch.stop)
+        with mock.patch.object(server.Path, "home", return_value=self.root.parents[1]):
+            rows = [r for r in server.find_all_conversations(
+                resolve_pr_states=False, resolve_worktree_dirty=False)
+                if r.get("session_id") == SID]
+        self.assertEqual([r["session_cwd"] for r in rows], [str(self.new)])
 
     def test_running_session_can_move_back(self):
         self.live = {"live": True, "pid": os.getpid()}
