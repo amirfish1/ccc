@@ -25,7 +25,7 @@ const renderedUserReconciliation = between(
 const renderTail = between(
   '    // The app-server live overlay is agent-output-only.',
   '    // Re-evaluate the end-of-session outcome banner');
-const steerHandler = functions(['showQueuedSteerToast', 'installConversationInteraction37', 'installConversationInteraction39'])
+const steerHandler = functions(['acceptCompactSteer', 'showQueuedSteerToast', 'installConversationInteraction37', 'installConversationInteraction39'])
   + '\ninstallConversationInteraction37(); installConversationInteraction39();';
 let browser;
 before(async () => { browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] }); });
@@ -986,8 +986,8 @@ test('an early accepted steer failure restores a visible error and working retry
     background: false, retry: true, cancel: true });
 });
 
-test('Steer all leaves both messages queued during Codex compaction', async () => {
-  const result = await fixture(async () => {
+for (const batch of [false, true]) test(`Steer${batch ? ' all' : ''} accepts queued input during Codex compaction`, async () => {
+  const result = await fixture(async batch => {
     for (const text of ['First instruction', 'Second instruction']) {
       const pending = appendPendingSendEcho(text, 'session', 'main');
       bindPendingSendDeliveryId(pending, text);
@@ -999,19 +999,27 @@ test('Steer all leaves both messages queued during Codex compaction', async () =
       ok: false, code: 'codex_compacting', error: 'Codex is compacting its context.',
       queued_preserved: true,
     });
-    document.querySelector('[data-steer-all-queued]').click();
+    document.querySelector(batch ? '[data-steer-all-queued]' : '[data-steer-queued-message]').click();
     await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 950));
+    syncQueuedSteerTray(getConvView(), 'main', false);
+    const tray = document.querySelector('.queued-steer-tray');
     return {
+      accepted: [...tray.querySelectorAll('[data-steer-queued-message]')]
+        .filter(btn => btn.disabled && btn.textContent === '✓ Accepted').length,
+      cancellable: tray.querySelectorAll('[data-cancel-queued-message]:enabled').length,
+      allDisabled: tray.querySelector('[data-steer-all-queued]').disabled,
       rows: [...document.querySelectorAll('.queued-steer-tray .user-msg')]
         .map(row => row.textContent),
       alerts: document.querySelectorAll('.queued-steer-tray [role="alert"]').length,
       toasts,
     };
-  }, undefined, true);
+  }, batch, true, {width: 375, height: 800});
   assert.deepEqual(result, {
     rows: ['First instruction', 'Second instruction'],
+    accepted: batch ? 2 : 1, cancellable: 2, allDisabled: true,
     alerts: 0,
-    toasts: [{message: 'Codex is compacting. Your input stays queued for the next turn.', kind: null}],
+    toasts: [{message: 'Steer accepted. Queued until compaction finishes.', kind: null}],
   });
 });
 
@@ -1055,4 +1063,33 @@ test('Antigravity queued cards steer only while agy acp serves the session', asy
     off: { disabled: true, explainsAcp: true },
     on: { disabled: false, explainsAcp: false },
   });
+});
+
+for (const cancel of [false, true]) test(`deferred Steer ${cancel ? 'stops on cancellation' : 'resumes with the same delivery ID'}`, async () => {
+  const result = await fixture(async cancel => {
+    const pending = appendPendingSendEcho('Follow up', 'session', 'main');
+    bindPendingSendDeliveryId(pending, 'queued-id');
+    markPendingSendQueued(pending, 'Queued');
+    const ids = [];
+    const timers = [];
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const schedule = window.setTimeout;
+    window.setTimeout = (fn, ms) => [3000, 6000].includes(ms) ? timers.push(fn) : schedule(fn, ms);
+    window.postInjectInput = async (sid, text, mode, opts) => {
+      ids.push(opts.replaceQueuedIds[0]);
+      return ids.length < 3 ? {ok: false, code: 'codex_compacting', queued_preserved: true}
+        : {ok: true, via: 'codex-steer', queued_consumed: 1};
+    };
+    pending.element.querySelector('[data-steer-queued-message]').click();
+    await tick();
+    timers.shift()();
+    await tick();
+    const accepted = pending.element.querySelector('[data-steer-queued-message]').textContent;
+    if (cancel) removePendingSendEcho(pending);
+    timers.shift()();
+    await tick();
+    return {ids, accepted, delivered: !!pending.entry.delivered, tray: !!document.querySelector('.queued-steer-tray')};
+  }, cancel, true);
+  assert.deepEqual(result, {ids: Array(cancel ? 2 : 3).fill('queued-id'), accepted: '✓ Accepted',
+    delivered: !cancel, tray: false});
 });

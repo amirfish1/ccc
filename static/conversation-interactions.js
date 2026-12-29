@@ -1725,15 +1725,47 @@ document.addEventListener('click', async (ev) => {
     }
     markSteerInFlight(sid, [text]);
     clearQueuedSteerError(sid, text);
-    const moved = (0, sharedState.beginOptimisticSteerMove)([row], $view);
+    const nextCard = row.nextElementSibling;
+    let moved = (0, sharedState.beginOptimisticSteerMove)([row], $view);
     // Release the in-flight hold BEFORE reverting: the reverted card is a
     // queued candidate again, and the in-flight filter would delete it.
     const giveBack = () => {
       clearSteerInFlight(sid, [text]);
       revertOptimisticSteerMove(moved, steerPaneId);
+      if (nextCard?.parentNode && row.parentNode === nextCard.parentNode) nextCard.before(row);
     };
     try {
-      const data = await (0, sharedState.postInjectInput)(sid, text, 'steer', { replaceQueued: true, userInitiated: true, replaceQueuedIds: [(0, sharedState.queuedRowDeliveryId)(row)] });
+      const id = (0, sharedState.queuedRowDeliveryId)(row);
+      const steer = () => (0, sharedState.postInjectInput)(sid, text, 'steer',
+        { replaceQueued: true, userInitiated: true, replaceQueuedIds: [id] });
+      let data = await steer();
+      // Only a single exact-ID claim is safe to retry. Cancellation or a
+      // winning FIFO pump makes the server return queued_message_missing.
+      if (id && data?.queued_preserved && data.code === 'codex_compacting') {
+        acceptCompactSteer([row]);
+        giveBack();
+        showQueuedSteerToast(data);
+        const currentCard = () => Array.from($view?.closest('.conv-pane')
+          ?.querySelectorAll('.queued-steer-tray [data-compact-steer]') || [])
+          .find(card => card.isConnected && (0, sharedState.queuedRowDeliveryId)(card) === id
+            && card.querySelector('[data-steer-queued-message]')?.dataset.sessionId === sid);
+        let delay = 3000;
+        do {
+          await new Promise(resolve => setTimeout(resolve, delay));
+          if (!currentCard()) return;
+          delay = Math.min(15000, delay * 2);
+          data = await steer();
+        } while (data?.queued_preserved && data.code === 'codex_compacting');
+        const card = currentCard();
+        if (!card) return;
+        row = card;
+        if (!data?.queue_pump_started) {
+          delete row.dataset.compactSteer;
+          if (row._pendingRef?.entry) delete row._pendingRef.entry.compactSteer;
+        }
+        markSteerInFlight(sid, [text]);
+        moved = (0, sharedState.beginOptimisticSteerMove)([row], $view);
+      }
       if (data && data.code === 'queued_message_missing') {
         giveBack();
         // This card can predate the visible transcript tail. Re-read the
@@ -1753,7 +1785,8 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       if (data && data.queued_preserved) {
-        if (data.error && data.code !== 'codex_compacting') setQueuedSteerError(sid, text, data.error);
+        if (data.code === 'codex_compacting') acceptCompactSteer([row]);
+        else if (data.error) setQueuedSteerError(sid, text, data.error);
         giveBack();
         showQueuedSteerToast(data);
         setTimeout(hostServices.refreshConversationList, 500);
@@ -1778,6 +1811,8 @@ document.addEventListener('click', async (ev) => {
       (0, sharedState.showOpToast)(steeredToastText(data));
       setTimeout(hostServices.refreshConversationList, 500);
     } catch (err) {
+      delete row.dataset.compactSteer;
+      if (row._pendingRef?.entry) delete row._pendingRef.entry.compactSteer;
       setQueuedSteerError(sid, text, (err && err.message) || 'steer failed');
       giveBack();
       btn.textContent = '!';
@@ -1787,7 +1822,7 @@ document.addEventListener('click', async (ev) => {
       // fetched before the server withdrew the queued copy.
       setTimeout(() => clearSteerInFlight(sid, [text]), 2000);
       setTimeout(() => {
-        if (!btn.isConnected) return;
+        if (!btn.isConnected || btn.closest('[data-compact-steer]')) return;
         btn.disabled = false;
         btn.textContent = original || 'Steer';
       }, 900);
@@ -1844,6 +1879,10 @@ document.addEventListener('click', async (ev) => {
         return;
       }
       if (data && data.queued_preserved) {
+        if (data.code === 'codex_compacting') {
+          acceptCompactSteer([row]);
+          btn.textContent = '✓ Accepted';
+        }
         showQueuedSteerToast(data);
         setTimeout(hostServices.refreshConversationList, 500);
         return;
@@ -1870,7 +1909,7 @@ document.addEventListener('click', async (ev) => {
       (0, sharedState.showOpToast)('Steer failed: ' + ((err && err.message) || 'unknown'), 'error');
     } finally {
       setTimeout(() => {
-        if (!btn.isConnected) return;
+        if (!btn.isConnected || btn.closest('[data-compact-steer]')) return;
         btn.disabled = false;
         btn.textContent = original || 'Steer';
       }, 900);
@@ -1925,6 +1964,7 @@ document.addEventListener('click', async (ev) => {
         userInitiated: true,
       });
       if (data && (data.queue_pump_started || data.queued_preserved)) {
+        if (data.queued_preserved && data.code === 'codex_compacting') acceptCompactSteer(rows);
         giveBack();
         showQueuedSteerToast(data);
         setTimeout(hostServices.refreshConversationList, 500);
@@ -4063,11 +4103,20 @@ document.addEventListener('keydown', (ev) => {
     load(startPath);
   }
 
+  function acceptCompactSteer(rows) {
+    // Keep the original FIFO entries and their cancellation handles. A
+    // batch replay could duplicate inputs already taken by the queue pump.
+    for (const row of rows) {
+      row.dataset.compactSteer = 'true';
+      if (row._pendingRef?.entry) row._pendingRef.entry.compactSteer = true;
+    }
+  }
+
   function showQueuedSteerToast(data) {
     if (data.queue_pump_started) {
       (0, sharedState.showOpToast)('Turn ended; sending the oldest queued message now.');
     } else if (data.code === 'codex_compacting') {
-      (0, sharedState.showOpToast)('Codex is compacting. Your input stays queued for the next turn.');
+      (0, sharedState.showOpToast)('Steer accepted. Queued until compaction finishes.');
     } else {
       (0, sharedState.showOpToast)(data.error ? ('Still queued: ' + data.error) : 'Queued', 'error');
     }

@@ -18065,7 +18065,7 @@
       const session = (0, sharedState.paneByPaneId)(tray.closest('.conv-pane')?.dataset.paneId || (0, sharedState.activePaneId)())?.currentSession;
       const codex = queuedSteerSource(session?.source, session?.engine) === 'codex';
       const waiting = Array.from(tray.querySelectorAll('.event.user_text')).some(row => row._pendingRef?.steerWaiting);
-      allBtn.disabled = waiting || (!codex && !!tray.querySelector('[data-busy-send="true"]'));
+      allBtn.disabled = waiting || !!tray.querySelector('[data-compact-steer]') || (!codex && !!tray.querySelector('[data-busy-send="true"]'));
       allBtn.textContent = 'Steer all ' + cards;
     }
   }
@@ -18228,7 +18228,12 @@
         if (takeQueuedSendAcknowledgement(proof, text, queuedAt)) el.remove();
       });
     }
+    const acceptedIds = new Set();
     if (replaceServerCandidates && tray) {
+      tray.querySelectorAll('[data-compact-steer]').forEach(row => {
+        const id = (0, sharedState.queuedRowDeliveryId)(row);
+        if (id) acceptedIds.add(id);
+      });
       tray.querySelectorAll('[data-queued-steer-server="true"]').forEach(el => el.remove());
     }
     // Known-busy follow-ups start here while their POST is in flight. Other
@@ -18391,6 +18396,13 @@
         steer = null;
       }
       if (canSteer && steer) { steer.disabled = !!el._pendingRef?.steerWaiting; }
+      if (steer && (el.dataset.compactSteer || el._pendingRef?.entry?.compactSteer
+          || (acceptedIds.size && acceptedIds.has((0, sharedState.queuedRowDeliveryId)(el))))) {
+        el.dataset.compactSteer = 'true';
+        steer.disabled = true;
+        steer.textContent = '✓ Accepted';
+        steer.title = 'Steer queued until compaction finishes';
+      }
       const awaitingQueue = el.dataset.busySend === 'true';
       cancel.disabled = awaitingQueue;
       if (steer && awaitingQueue) steer.disabled = queuedSource !== 'codex' || !!el._pendingRef?.steerWaiting;
