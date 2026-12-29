@@ -31,6 +31,14 @@ class RuntimeGlobalsOrderTest(unittest.TestCase):
         self.assertLess(port, boot)
         self.assertEqual(html.count("window.__CCC_HTTP_PORT__=8091;"), 1)
 
+    def test_delegated_embed_uses_configured_reader_before_boot(self):
+        with mock.patch.object(list_reader, "enabled", return_value=True), \
+             mock.patch.object(server._conv_reader, "is_child", return_value=True):
+            for port, expected in (("", "18091"), ("19123", "19123"), ("off", "null")):
+                with mock.patch.dict(os.environ, CCC_CONV_READER_PORT=port):
+                    html = server._inject_runtime_globals("<head></head>", 8091)
+                    self.assertIn(f"window.__CCC_LIST_READER_PORT__={expected};", html)
+
     def test_head_with_attributes_and_missing_head(self):
         html = self._inject('<html><HEAD data-x="1"><script src="a.js"></script></HEAD></html>')
         self.assertTrue(html.startswith('<html><HEAD data-x="1">\n<script>window.__CCC_HTTP_PORT__'))

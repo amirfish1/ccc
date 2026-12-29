@@ -69,3 +69,14 @@ test('a failed direct fetch still parks the direct route', () => {
   ctx.sharedState._convDirect.downUntil = Date.now() + 60000;
   assert.equal(ctx._convDirectUrl('/api/conversations/abc'), null);
 });
+
+test('inline embed inherits the shell port only when its own config is absent', () => {
+  const { ctx } = harness();
+  ctx.window.top = { __CCC_LIST_READER_PORT__: 18091 };
+  assert.equal(ctx._convDirectInjectedBase(), 'https://host.example.ts.net:18091');
+  ctx.window.__CCC_LIST_READER_PORT__ = null;
+  assert.equal(ctx._convDirectInjectedBase(), null);
+  delete ctx.window.__CCC_LIST_READER_PORT__;
+  Object.defineProperty(ctx.window, 'top', { get() { throw new Error('cross origin'); } });
+  assert.equal(ctx._convDirectInjectedBase(), null);
+});

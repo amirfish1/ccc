@@ -147,3 +147,77 @@ test('conversation entry initializes once the pane is parsed, while extensions a
   await initialized;
   assert.deepEqual(calls, expected, 'later lifecycle events must not start the pane again');
 });
+
+function stalledTail() {
+  const h = harness();
+  const calls = [];
+  Object.assign(h.context, {
+    AbortController, clearTimeout() {},
+    _convDirect: {},
+    _convDirectUrl: url => 'http://localhost:18091' + url,
+    fetch: (url, options) => new Promise((resolve, reject) => {
+      calls.push({url, options, resolve, reject});
+      options.signal?.addEventListener('abort', () => reject(options.signal.reason));
+    }),
+  });
+  const url = '/api/conversations/session-1?tail=120';
+  vm.runInContext(timedRead, h.context);
+  return {...h, calls, open: (init = {cccPriority: 'user'}) => h.context._fetchConvJsonTimed(url, init)};
+}
+
+test('slow early embed fetch can lose to the reader, including during body transfer', async () => {
+  const h = stalledTail();
+  vm.runInContext(boot, h.context);
+  const pending = h.open();
+  h.calls[0].resolve({ok: true, text: () => new Promise(() => {})});
+  await new Promise(setImmediate);
+  h.timers[0]();
+  assert.equal(h.calls[1].options.credentials, 'include');
+  h.calls[1].resolve(new Response('{"events":[1]}'));
+  const data = await pending;
+  assert.equal(data.__perf.direct, true);
+  assert.equal(data.__perf.raced, true);
+  assert.ok(h.calls[0].options.signal.aborted);
+});
+
+test('only a promoted hover races, and a dashboard win does not park the reader', async () => {
+  const h = stalledTail();
+  const pending = h.open({});
+  assert.equal(h.timers.length, 0);
+  pending.promote();
+  pending.promote();
+  assert.equal(h.timers.length, 1);
+  h.timers[0]();
+  assert.match(h.calls[1].url, /^\/api\//);
+  h.calls[1].resolve(new Response('{"events":[]}'));
+  assert.equal((await pending).__perf.direct, false);
+  assert.ok(h.calls[0].options.signal.aborted);
+  assert.equal(h.context._convDirect.downUntil, undefined);
+});
+
+test('backup failures leave the original read alive', async () => {
+  for (const response of [new Response('bad'), new Response('{}', {status: 503})]) {
+    const h = stalledTail();
+    const pending = h.open();
+    h.timers[0]();
+    h.calls[1].resolve(response);
+    await new Promise(setImmediate);
+    h.calls[0].resolve(new Response('{"events":[2]}'));
+    assert.equal((await pending).events[0], 2);
+  }
+});
+
+test('declined direct read falls back once and fast opens never duplicate', async () => {
+  for (const declined of [false, true]) {
+    const h = stalledTail();
+    const pending = h.open();
+    if (declined) {
+      h.calls[0].resolve(new Response('', {status: 404}));
+      await new Promise(setImmediate);
+    }
+    h.calls.at(-1).resolve(new Response('{"events":[]}'));
+    assert.equal((await pending).__perf.direct, !declined);
+    h.timers[0]();
+    assert.equal(h.calls.length, declined ? 2 : 1);
+  }
+});

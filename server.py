@@ -37303,7 +37303,11 @@ def _inject_runtime_globals(html, http_port, build=None):
     # old child answered other tabs in 84 ms). With no child listening, the
     # page's direct read fails fast and falls back to the dashboard.
     reader_port = None
-    if list_reader.enabled() and not _conv_reader.is_child():
+    if list_reader.enabled() and _conv_reader.is_child():
+        # Delegated app pages run in the reader, without the parent's
+        # supervisor state. Use the same configuration as its launcher.
+        reader_port = _conv_reader.http_port(http_port)
+    elif list_reader.enabled():
         status = _conv_reader.status()
         if status.get("enabled") and status.get("http_port"):
             reader_port = int(status["http_port"])

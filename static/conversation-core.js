@@ -232,7 +232,13 @@
   // answered in under 230 ms while its direct list polls took ~150 ms.
   function _convDirectInjectedBase() {
     try { if (localStorage.getItem('ccc-conv-direct') === '0') return null; } catch (_) {}
-    const port = window.__CCC_LIST_READER_PORT__;
+    // A conversation document supplied inline by the app shell has no
+    // runtime globals of its own. Only a same-origin shell is readable.
+    let port = window.__CCC_LIST_READER_PORT__;
+    if (port === undefined) {
+      try { port = window.top.__CCC_LIST_READER_PORT__; } catch (_) { return null; }
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    }
     if (!port) return null;
     const loc = window.location;
     const base = (loc.protocol === 'https:' ? 'https://' : 'http://') + loc.hostname.replace(/^([^\[].*:.*)$/, '[$1]') + ':' + port;
@@ -257,55 +263,87 @@
     const early = window.__cccAppEmbedTail;
     const bootRead = early && early.url === url ? early : null;
     if (bootRead) delete window.__cccAppEmbedTail;
-    let t0 = performance.now();
+    const t0 = performance.now();
     const g = window.__cccConnectionGate;
     const gate = g ? { streams: g.openStreams, pool_active: g.active, pool_queued: g.queued, direct_active: g.directActive } : null;
     const directUrl = _convDirectUrl(url);
-    let fetchedUrl = url;
-    const viaDashboard = () => { fetchedUrl = url; return fetch(url, init); };
-    const first = bootRead
-      ? bootRead.promise.then(result => {
-        if (result && result.response.ok) { t0 = result.t0; return result; }
-        return viaDashboard();
-      })
-      : directUrl
-      ? fetch(directUrl, Object.assign({}, init || {}, { credentials: 'include', mode: 'cors' })).then(r => {
-          // Declined (ACP and similar), PIN, or any error: the dashboard
-          // builds it, exactly as before.
-          if (r.ok) { fetchedUrl = directUrl; return r; }
-          return viaDashboard();
-        }, err => {
-          if (err && err.name === 'AbortError') throw err;
+    // Both routes serve the same fresh tail. A cold reader handshake
+    // or a congested dashboard stream can stall even a tiny response.
+    // Give the first route a head start and race through JSON decoding.
+    const canRace = directUrl && /[?]tail=\d+$/.test(url) && !init?.signal
+      && typeof AbortController === 'function';
+    const controller = canRace ? new AbortController() : null;
+    let raced = false;
+    async function read(direct, saved = null) {
+      const fetchedUrl = direct ? directUrl : url;
+      const started = saved ? saved.t0 : performance.now();
+      const options = { ...init };
+      if (raced) options.cccPriority = 'user';
+      if (controller) options.signal = controller.signal;
+      if (direct) Object.assign(options, { credentials: 'include', mode: 'cors' });
+      let r;
+      try {
+        r = saved ? saved.response : await fetch(fetchedUrl, options);
+      } catch (err) {
+        if (direct && err?.name !== 'AbortError' && !controller?.signal.aborted) {
           sharedState._convDirect.downUntil = Date.now() + 60000;
-          return viaDashboard();
-        })
-      : fetch(url, init);
-    const pending = first.then(result => {
-      const saved = result && result.response ? result : null;
-      const r = saved ? saved.response : result;
+        }
+        throw err;
+      }
+      if (direct && !r.ok) throw new Error('Reader declined');
       if (!r.ok && !keepErrors) return null;
       const tResp = saved ? saved.tResp : performance.now();
       const st = r.headers.get('Server-Timing') || '';
-      return (saved ? Promise.resolve(saved.text) : r.text()).then(txt => {
-        const tBody = saved ? saved.tBody : performance.now();
-        const d = saved ? saved.data : JSON.parse(txt);
-        const tParse = saved ? saved.tParse : performance.now();
-        const num = (k) => { const m = st.match(new RegExp(k + ';dur=([0-9.]+)')); return m ? Math.round(+m[1]) : null; };
-        try {
-          if (d && typeof d === 'object') {
-            Object.defineProperty(d, '__perf', { value: {
-              t0, tResp, tBody, tParse, bytes: txt.length,
-              server_ms: num('app'), server_cpu_ms: num('cpu'),
-              server_cache: ((st.match(/cache;desc="([^"]+)"/) || [])[1] || null),
-              gate, rt: _convResourceTiming(fetchedUrl, t0,
-                +((st.match(/t0;desc="([0-9.]+)"/) || [])[1] || 0), num('app')),
-              direct: fetchedUrl !== url,
-            }, enumerable: false, configurable: true });
-          }
-        } catch (_) {}
-        return d;
+      const txt = saved ? saved.text : await r.text();
+      const tBody = saved ? saved.tBody : performance.now();
+      const d = saved ? saved.data : JSON.parse(txt);
+      const tParse = saved ? saved.tParse : performance.now();
+      const num = (k) => { const m = st.match(new RegExp(k + ';dur=([0-9.]+)')); return m ? Math.round(+m[1]) : null; };
+      if (d && typeof d === 'object') {
+        Object.defineProperty(d, '__perf', { value: {
+          t0: saved ? saved.t0 : t0, tResp, tBody, tParse, bytes: txt.length,
+          server_ms: num('app'), server_cpu_ms: num('cpu'),
+          server_cache: ((st.match(/cache;desc="([^"]+)"/) || [])[1] || null),
+          gate, rt: _convResourceTiming(fetchedUrl, started,
+            +((st.match(/t0;desc="([0-9.]+)"/) || [])[1] || 0), num('app')),
+          direct, raced, ok: r.ok,
+        }, enumerable: false, configurable: true });
+      }
+      return d;
+    }
+    const primaryDirect = !!directUrl && !bootRead;
+    const first = bootRead
+      ? bootRead.promise.then(result => read(false, result?.response.ok ? result : null))
+      : read(primaryDirect);
+    let timer, alternate, settled = false;
+    let promote;
+    const pending = new Promise((resolve, reject) => {
+      function startAlternate(delayed = false) {
+        if (alternate || settled) return;
+        raced = delayed;
+        alternate = read(!primaryDirect);
+        // A failed backup must never discard a healthy in-flight read.
+        alternate.then(data => {
+          if (data?.__perf?.ok && Array.isArray(data.events) && !data.error) resolve(data);
+        }, () => {});
+      }
+      promote = () => {
+        if (canRace && !settled && !timer && !alternate) timer = setTimeout(() => startAlternate(true), 900);
+      };
+      if (init?.cccPriority === 'user') promote();
+      first.then(resolve, err => {
+        if (!primaryDirect || err?.name === 'AbortError') return reject(err);
+        // A declined or unreachable reader always falls back immediately.
+        startAlternate();
+        resolve(alternate);
       });
+    }).finally(() => {
+      settled = true;
+      if (timer) clearTimeout(timer);
+      controller?.abort();
+      bootRead?.controller?.abort();
     });
+    pending.promote = promote;
     // A conversation tail in flight holds the startup read gate (CCC-143).
     if (typeof window.__cccStartupHoldForOpen === 'function') window.__cccStartupHoldForOpen(pending);
     return pending;
@@ -15062,17 +15100,20 @@
     const existing = sharedState._convTailPrefetches.get(id);
     if (existing) {
       const g = window.__cccConnectionGate;
+      if (user) existing.promote?.();
       if (user && g && typeof g.promote === 'function') {
         const prefix = '/api/conversations/' + encodeURIComponent(id) + '?tail=';
         try { g.promote(u => u.indexOf(prefix) >= 0); } catch (_) {}
       }
       return existing;
     }
-    const pending = _fetchConvJsonTimed('/api/conversations/' + encodeURIComponent(id) + '?tail=' + convFirstOpenLines(), user ? {
+    const request = _fetchConvJsonTimed('/api/conversations/' + encodeURIComponent(id) + '?tail=' + convFirstOpenLines(), user ? {
       cache: 'no-store', cccPriority: 'user',
     } : {
       cache: 'no-store',
-    }).catch(() => null);
+    });
+    const pending = request.catch(() => null);
+    pending.promote = request.promote;
     sharedState._convTailPrefetches.set(id, pending);
     while (sharedState._convTailPrefetches.size > sharedState.CONV_TAIL_PREFETCH_MAX) {
       sharedState._convTailPrefetches.delete(sharedState._convTailPrefetches.keys().next().value);
@@ -15085,7 +15126,10 @@
 
   function _takePrefetchedConversationTail(id) {
     const pending = sharedState._convTailPrefetches.get(id) || null;
-    if (pending) sharedState._convTailPrefetches.delete(id);
+    if (pending) {
+      pending.promote?.();
+      sharedState._convTailPrefetches.delete(id);
+    }
     return pending;
   }
 
@@ -15694,6 +15738,7 @@
       if (p.server_cache) out.server_cache = p.server_cache;
       if (p.gate) out.gate = p.gate;
       if (p.direct) out.direct = true;
+      if (p.raced) out.raced = true;
       if (p.rt) Object.assign(out, p.rt);
     }
     return out;

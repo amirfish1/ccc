@@ -29,7 +29,8 @@
       }
     }
   } catch (_) { /* Ineligible or malformed data uses the regular fresh read. */ }
-  const promise = fetch(url, { cache: 'no-store' }).then(async response => {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const promise = fetch(url, { cache: 'no-store', signal: controller?.signal }).then(async response => {
     const tResp = performance.now();
     const text = await response.text();
     const tBody = performance.now();
@@ -37,5 +38,5 @@
     const tParse = performance.now();
     return { response, text, data, t0, tResp, tBody, tParse };
   }).catch(() => null);
-  window.__cccAppEmbedTail = { url, promise };
+  window.__cccAppEmbedTail = { url, promise, controller };
 })();
