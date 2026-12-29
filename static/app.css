@@ -38727,3 +38727,28 @@ dialog.project-task {
     }
   }
 }
+
+/* Keep the manager's existing transcript and composer intact in either pane layout. */
+#convSplit[data-orientation="vertical"] > .conv-pane:has(> .client-review-pane) {
+  --review-height: clamp(148px, 33vh, 410px);
+  box-sizing: border-box;
+  padding-top: var(--review-height);
+}
+.client-review-pane {
+  position: absolute; inset: 0 0 auto; height: var(--review-height);
+  display: flex; flex-direction: column; background: var(--surface);
+  color: var(--text); font-size: 13px; line-height: 1.45;
+}
+.cr-report { min-height: 0; display: flex; flex: 1; flex-direction: column; }
+.cr-heading, .cr-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cr-heading { padding: 8px 14px; border-block: 1px solid var(--border); background: var(--surface-2); }
+.cr-heading span, .cr-meta span { font-size: 11px; color: var(--text-muted); }
+.cr-feed { overflow-y: auto; overscroll-behavior: contain; padding: 0 14px; overflow-wrap: anywhere; }
+.cr-feed article { padding: 11px 0; }
+.cr-feed article + article { border-top: 1px solid var(--border); }
+.cr-feed p { margin: 5px 0 0; }
+.cr-feed b { color: var(--text-muted); margin-right: 4px; }
+.cr-good { color: var(--green); }
+.cr-mixed { color: var(--yellow); }
+.cr-attention { color: var(--red); }
+.cr-feed blockquote { margin: 7px 0; padding-left: 10px; border-left: 2px solid var(--accent); color: var(--text-muted); }

@@ -227,6 +227,7 @@
 
   async function render(pane, row) {
     if (!pane) return;
+    watchReviewPair();
     const strip = stripFor(pane);
     if (!strip) return;
     const sid = row && (row.source === 'eve' || row.engine === 'eve') && (row.session_id || row.id);
@@ -390,6 +391,112 @@
 
   const sessionsOf = chat => related?.clients[related.chats[chat]]?.sessions || [];
 
+  // A configured account manager takes precedence over a recently opened
+  // task. Only trust a pairing registered for this exact chat and client.
+  async function reviewFor(chat) {
+    try {
+      const response = await fetch('/proxy/client-inbox-history/api/client-review?chat=' + encodeURIComponent(chat),
+        { cache: 'no-store', signal: root.AbortSignal?.timeout(2500) });
+      const data = response.ok && await response.json();
+      if (data?.chat === chat && data.client && related?.chats[chat] === data.client &&
+          data.manager && data.manager !== chat && Array.isArray(data.reviews)) return data;
+      return null;
+    } catch (_) { return null; }
+  }
+
+  function reviewMarkup(data) {
+    const cards = data.reviews.map(item => {
+      const date = new Date(item.at);
+      const stamp = date.toLocaleString(undefined, { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' });
+      const tone = item.rating === 'Strong' ? 'good' : item.rating === 'Mixed' ? 'mixed' : 'attention';
+      return '<article><div class="cr-meta"><strong class="cr-' + tone + '">' + esc(item.rating)
+        + '</strong><span>Eve ' + esc(item.version) + ' · ' + esc(stamp) + '</span></div>'
+        + (item.excerpt ? '<blockquote dir="auto">' + esc(item.excerpt) + '</blockquote>' : '')
+        + '<p dir="auto">' + esc(item.reason) + '</p><p dir="auto"><b>Lesson</b> ' + esc(item.lesson) + '</p></article>';
+    }).join('');
+    return '<div class="cr-heading"><b>Reply review</b><span>Advisory · ' + esc(data.status)
+      + '</span></div><div class="cr-feed" tabindex="0" aria-label="Recent reply reviews">'
+      + (cards || 'Waiting for a delivered Eve reply.') + '</div>';
+  }
+
+  function mountReview(data) {
+    if (!root.document?.querySelector) return;
+    const split = document.getElementById('convSplit');
+    const [left, right] = visiblePair();
+    const pane = right && split?.querySelector('.conv-pane[data-pane-id="' + right.id + '"]');
+    if (!pane || !data || left.conversationId !== data.chat || right.conversationId !== data.manager) return;
+    const panel = document.createElement('section');
+    panel.className = 'client-review-pane';
+    panel.setAttribute('aria-label', 'Private reply review');
+    panel.innerHTML = '<div class="cr-report"></div><div class="cr-heading"><b>Account manager</b><span>Private conversation</span></div>';
+    const report = panel.firstChild;
+    const current = () => panel.isConnected && visiblePair()[0]?.conversationId === data.chat
+      && visiblePair()[1]?.conversationId === data.manager;
+    let last, timer;
+    const paint = next => {
+      const html = reviewMarkup(next);
+      if (html !== last) {
+        const top = report.querySelector('.cr-feed')?.scrollTop || 0;
+        report.innerHTML = last = html;
+        report.querySelector('.cr-feed').scrollTop = top;
+      }
+    };
+    const refresh = async () => {
+      if (!current()) return clearReview();
+      if (!document.hidden) {
+        const next = await reviewFor(data.chat);
+        if (!current()) return;
+        if (next?.manager === data.manager) paint(data = next);
+        else {
+          last = null;
+          report.querySelector('.cr-heading span').textContent = 'Refresh unavailable';
+        }
+      }
+      timer = setTimeout(refresh, TTL);
+    };
+    clearReview();
+    const cleanup = () => {
+      clearTimeout(timer);
+      panel.remove();
+      if (clearReview === cleanup) clearReview = () => {};
+    };
+    clearReview = cleanup;
+    pane.prepend(panel);
+    paint(data);
+    timer = setTimeout(refresh, TTL);
+  }
+  let clearReview = () => {};
+  let watchedSplit, visibleKey;
+  function visiblePair() {
+    if (watchedSplit?.dataset.orientation !== 'vertical') return [];
+    return Array.from(watchedSplit.querySelectorAll(':scope > .conv-pane'),
+      el => ({id:el.dataset.paneId, conversationId:el.dataset.convId}));
+  }
+
+  // Restored splits and manual pane changes bypass sidebar click handling.
+  function watchReviewPair() {
+    if (watchedSplit || !root.MutationObserver) return;
+    watchedSplit = document.getElementById('convSplit');
+    if (!watchedSplit) return;
+    const sync = async () => {
+      const [left, right] = visiblePair();
+      const chat = left?.conversationId, sid = right?.conversationId;
+      const key = chat && sid ? chat + '/' + sid : '';
+      if (key === visibleKey) return;
+      visibleKey = key;
+      clearReview();
+      if (!key) return;
+      if (!related) { loadRelated(() => {}); await relatedLoad; }
+      if (!related?.chats[chat] || visibleKey !== key) return;
+      const data = await reviewFor(chat);
+      if (visibleKey === key && data?.manager === sid) mountReview(data);
+    };
+    new MutationObserver(sync).observe(watchedSplit, {
+      attributes:true, attributeFilter:['data-conv-id','data-orientation'], subtree:true
+    });
+    sync();
+  }
+
   // host: the dashboard's panes. See clientPairing in app.js.
   function pairing(host) {
     let run = 0, railWasOpen = false;
@@ -415,7 +522,10 @@
       if (left.conversationId === chat) host.focus(left.id);
       else await host.select(chat, left.id);
       if (!current()) return;
-      const sid = picked || await sessionFor(chat);
+      const fallback = picked || await sessionFor(chat);
+      if (!current()) return;
+      const data = await reviewFor(chat);
+      const sid = !picked && data && !host.trashed(data.manager) ? data.manager : fallback;
       if (!current()) return;
       if (!sid) { end(); return; }
       setShown(related?.chats[chat], sid);
@@ -427,7 +537,10 @@
         host.sideBySide();
         if (right.conversationId !== sid) await host.select(sid, right.id);
       }
-      if (current()) host.focus(host.panes()[picked ? 1 : 0]?.id);
+      if (current()) {
+        host.focus(host.panes()[picked ? 1 : 0]?.id);
+        watchReviewPair();
+      }
     }
     return {
       // Row click. False: not a client (or no room for two), open it as usual.
@@ -469,5 +582,5 @@
     if (row && document.querySelector('dialog.client-panel[open]')) root.cccOpenSession(row.session_id);
   }
 
-  root.CCCClientStrip = Object.freeze({ render, route, openPanel, loadRelated, relatedLeads, relatedHtml, relatedClick, pairing, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
+  root.CCCClientStrip = Object.freeze({ render, route, openPanel, loadRelated, relatedLeads, relatedHtml, relatedClick, pairing, _reviewMarkup: reviewMarkup, _resolve: resolve, _waiting: waiting, _draftMarkup: draftMarkup });
 })(window);
