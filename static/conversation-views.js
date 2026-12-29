@@ -2385,6 +2385,14 @@ onDashboardDocumentReady(() => {
       const pane = $statusRail.closest('.conv-pane');
       return pane ? pane.getBoundingClientRect().width : 0;
     };
+    // In a vertical split renderSplitLayout assigns complementary flex
+    // weights. Only this pane's share of a sidebar adjustment reaches it.
+    // Assuming 1 here makes ResizeObserver chase the target over many frames.
+    const _railPaneShare = () => {
+      const pane = $statusRail && $statusRail.closest('.conv-pane');
+      if (!pane || !pane.parentElement.matches('.conv-split[data-orientation="vertical"]')) return 1;
+      return Number(pane.style.flexGrow) || 1;
+    };
     const _sidebarFitMinimum = (naturalPx) => {
       const dragViewport = parseInt(localStorage.getItem('ccc-sidebar-width-viewport') || '0', 10);
       if (dragViewport <= 0 || !Number.isFinite(dragViewport)) return SIDEBAR_AUTO_MIN;
@@ -2403,7 +2411,7 @@ onDashboardDocumentReady(() => {
       const el = _layoutSidebar();
       const naturalPx = el ? (sidebarAuto ? sidebarAuto.naturalPx : el.getBoundingClientRect().width) : 0;
       const sidebarSaving = el ? Math.max(0, naturalPx - _sidebarFitMinimum(naturalPx)) : 0;
-      return paneWidth + delta + sidebarSaving - railWidth;
+      return paneWidth + (delta + sidebarSaving) * _railPaneShare() - railWidth;
     };
     const _fitSidebarToConversation = () => {
       const el = _layoutSidebar();
@@ -2417,9 +2425,12 @@ onDashboardDocumentReady(() => {
       const currentPx = el.getBoundingClientRect().width;
       const naturalPx = sidebarAuto ? sidebarAuto.naturalPx : currentPx;
       const minimumPx = _sidebarFitMinimum(naturalPx);
+      const share = _railPaneShare();
       const fitFor = (rail) => {
-        const shortBy = CONV_KEEP - (paneWidth + delta - rail);
-        return shortBy > 0 ? Math.max(minimumPx, Math.floor(naturalPx - shortBy)) : naturalPx;
+        // Convert the pane deficit to sidebar pixels. Round away subpixel
+        // flex layout noise before flooring the final sidebar width.
+        const shortBy = (CONV_KEEP + rail - paneWidth) / share - delta;
+        return shortBy > 0 ? Math.max(minimumPx, Math.floor(naturalPx - shortBy + 0.05)) : naturalPx;
       };
       let target = fitFor(railWidth);
       // Hiding the rail (auto or by hand) while the sidebar is shrunk must

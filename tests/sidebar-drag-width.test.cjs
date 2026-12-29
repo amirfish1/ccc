@@ -131,3 +131,55 @@ test('a sidebar drag that ends over an embedded app does not keep following the 
     await browser.close();
   }
 });
+
+test('a side-by-side split fits the sidebar in one pass at either pane ratio', async () => {
+  const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1800, height: 800 });
+    await page.setContent(`<style>
+      body, .conv-split { display: flex; margin: 0; }
+      .sidebar { flex: none; width: 400px; }
+      .conv-split { flex: 1; }
+      #statusRail { width: 240px; }
+      .status-rail-collapsed #statusRail { display: none; }
+    </style>
+    <body class="status-pos-right">
+      <aside class="sidebar"></aside>
+      <main class="conv-split" data-orientation="vertical">
+        <div class="conv-pane" style="flex: .5 1 0"><aside id="statusRail"></aside></div>
+        <div class="conv-pane" style="flex: .5 1 0"></div>
+      </main>
+    </body>`);
+    const widths = await page.evaluate(source => {
+      const $statusRail = document.querySelector('#statusRail');
+      const $statusRailClose = null, $statusRailRestore = null, $statusRailResizer = null;
+      const fileViewerPreviousRailWidth = null;
+      const localStorage = { getItem: () => null };
+      const _savedStatusRailWidth = () => 240;
+      const _setStatusRailCollapsed = collapsed => document.body.classList.toggle('status-rail-collapsed', collapsed);
+      const _preserveReadersAcross = mutate => mutate();
+      eval(source);
+      const fit = () => {
+        window._cccFitStatusRailToWindow();
+        return [document.querySelector('.sidebar').offsetWidth, $statusRail.offsetWidth];
+      };
+      const panes = document.querySelectorAll('.conv-pane');
+      const results = [fit(), fit()];
+      panes[0].style.flexGrow = '.6';
+      panes[1].style.flexGrow = '.4';
+      panes[1].append($statusRail);
+      results.push(fit());
+      // Even at the sidebar minimum the second pane has only 508px
+      // beside the rail, below the 520px threshold for reopening.
+      document.body.style.width = '2110px';
+      results.push(fit());
+      document.body.style.width = '2210px';
+      results.push(fit(), fit());
+      return results;
+    }, sidebarFit);
+    assert.deepEqual(widths, [[300, 240], [300, 240], [300, 0], [300, 0], [335, 240], [335, 240]]);
+  } finally {
+    await browser.close();
+  }
+});
