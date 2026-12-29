@@ -1,0 +1,1 @@
+Saved model choices (spawn defaults, capability profiles, worker fallback) now move to a new release in the same model family on the hourly pass, like the New session list. An older model you pick afterwards stays.

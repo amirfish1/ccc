@@ -11574,6 +11574,29 @@ def _routing_policy_request(request, *, source_check=None):
             return {"ok": False, "error": "Could not confirm launch policy save; reload configuration and history", "status": 503}
 
 
+def _roll_forward_saved_models():
+    """Move saved model pins to the newest listed version of their family."""
+    from ccc_server import model_rollforward
+    from ccc_server.configuration_history import History, read
+    catalog = _build_engine_model_catalog()["catalog"]
+    seen_file = COMMAND_CENTER_STATE_DIR / "model-rollforward.json"
+    with _spawn_defaults_lock:
+        before = read(SPAWN_DEFAULTS_FILE)
+        if not isinstance(before, dict):
+            return []
+        seen = _load_json_payload(seen_file)
+        after, new_seen, changes = model_rollforward.roll_forward(before, catalog, seen)
+        if changes:
+            History(sys.modules[__name__]).publish(
+                "machine", "", before, after,
+                lambda: _write_spawn_defaults_file(after))
+            for change in changes:
+                print(f"[model-rollforward] {change['where']}: {change['from']} -> {change['to']}")
+        if new_seen != seen:
+            _write_json_atomic(seen_file, new_seen)
+    return changes
+
+
 def _spawn_auto_compact_k_tokens(auto_compact_k=None):
     """Return autocompact threshold in tokens for the current process role."""
     if auto_compact_k is not None:

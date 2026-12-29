@@ -10,6 +10,7 @@ def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_refresh_claude_model_catalog", lambda: {"ok": True})
     monkeypatch.setattr(server, "_refresh_openai_pricing_catalog", lambda: {"ok": True})
     monkeypatch.setattr(server, "_worker_compat_maintenance_check", lambda: {"ok": True})
+    monkeypatch.setattr(server, "_roll_forward_saved_models", lambda: [])
     return calls
 
 
