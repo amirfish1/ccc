@@ -215,14 +215,24 @@ def main():
     if any(existing.get(key) != value for key, value in fields.items()):
         _merge_marker(marker_path, fields)
 
+    context = []
     if runtime == "free":
+        context.append("This session runs on a free model ($0) through the CCC "
+                       "free router. It does not use the user's paid plan.")
+    # SessionStart:compact can precede PostCompact and transcript persistence.
+    # Restore the safeguard independently, without injecting old instructions.
+    if payload.get("source") == "compact" and not payload.get("agent_id"):
+        context.append(
+            "A summary can omit a hold or a warning against repeating an action. "
+            "Never repost a saved message or repeat a one-time instruction based "
+            "on saved guidance alone. Before acting, check the original request, "
+            "latest approval, prior delivery and any outstanding holds."
+        )
+    if context:
         print(json.dumps({
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": (
-                    "This session runs on a free model ($0) through the CCC "
-                    "free router. It does not use the user's paid plan."
-                ),
+                "additionalContext": "\n".join(context),
             }
         }))
 

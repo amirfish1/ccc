@@ -144,3 +144,27 @@ None from this session. Q2206 belongs to another one.
     got = cc.compare(old, "## Open questions\nNone.")
     assert got["missing_questions"] == ["Q15"]
     assert got["missing_untracked"] == ["SHA-256 cache keys collide between two studios"]
+
+
+def test_compact_resume_protects_against_replay_before_summary_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("CCC_SESSION_RUNTIME", "free")
+    payload = {"session_id": "test-session", "source": "compact"}
+
+    def context():
+        result = _run("session-start.py", tmp_path, payload)
+        return json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    restored = context()
+    assert "free model" in restored
+    assert "Never repost" in restored and "prior delivery" in restored
+    payload["agent_id"] = "child"
+    assert "Never repost" not in context()
+    del payload["agent_id"]
+    payload["source"] = "resume"
+    assert "Never repost" not in context()
+
+
+def test_compact_budget_keeps_safeguards(tmp_path):
+    prompt = _run("pre-compact.py", tmp_path, {"session_id": "test-session"}).stdout
+    assert "compact index" in prompt and "Check every old Untracked bullet" in prompt
+    assert "never apply to user limits, open questions or untracked work" in prompt

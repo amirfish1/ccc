@@ -30,17 +30,19 @@ LOG_MAX_BYTES = 1_000_000
 SEARCH_BYTES = 64_000_000
 MAX_ITEMS = 40
 MAX_ITEM_CHARS = 200
-# Bumped when the meaning of a logged row changes.
-RECORD_VERSION = 3
+# Separate samples collected under different summary policies.
+RECORD_VERSION = 4
 
 DEFAULT_INSTRUCTIONS = """\
 Keep this summary short and current. Where these points conflict with the section guidance above, follow these points.
-- Describe where things stand now, so the work can continue. Leave out finished work unless something still depends on it. Leave out sections that have nothing current in them.
+- Start with the current goal in one sentence. Skip the request history, timeline, completed work and empty sections except the two required below.
+- Spend at most 2,000 characters on the active task and its exact next step. For all other tracked work, use a compact index (up to 1,000 characters total). Keep only the reference and the dependency or blocker. Omit details recoverable from the ticket.
+- Write each fact once. Before returning, shorten background and the index first. These budgets never apply to user limits, open questions or untracked work.
 - If the conversation starts from an earlier summary, do not copy that summary forward. Keep an item only if it is still true and still needed.
 - Do not repeat rules that are written in CLAUDE.md, AGENTS.md, the repository's rule files or memory. If a rule file loads only on demand and the next step needs it, name the file.
 - Always keep every limit, approval and refusal the user gave in this conversation that still applies, in the user's words. List other user messages only if they still affect the work.
 - Add a section headed "Open questions": each question still waiting for the user, once, with its tag if it has one. Elsewhere refer to it by tag only.
-- For work that has a ticket or issue, give its reference and a few words, not its history.
+- Check every old Untracked bullet. Carry it forward unless resolved or recorded elsewhere. Preserve warnings against repeating one-time actions even when the underlying task is finished.
 - Add a section headed "Untracked": one bullet for each piece of unfinished work, problem or decision that has no ticket and is written down nowhere else. Never drop such an item silently. Write "None" if there are none. Otherwise start the section with: "Written down only here. Record these where this project tracks work."
 - Keep the exact next step, and the paths, branches, commands and ids it needs.
 - Aim for under 9,000 characters. Go over that rather than lose a user limit, an open question or an untracked item."""
