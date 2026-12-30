@@ -31,6 +31,7 @@
     // it again at the end of the send.
     const _composerHadFocus = !!($input && document.activeElement === $input);
     if (!guardComposerSend($input)) return;
+    let bridge, suffix;
     const text = ($input && $input.value || '').trim();
     let announcedFrom = announcedFromForPane(paneId || activePaneId());
     const draftConversation = state.currentConversation;
@@ -373,9 +374,13 @@
         }
       } else {
         _tapbackPrefix = tapbackTakePending(sid);
+        if (injectMode === 'send' && !text.startsWith('/') && !_tapbackPrefix) {
+          bridge = root.CCCClientStrip?.managerFor?.(sid);
+          suffix = bridge?.context() || '';
+        }
         payload = {
           session_id: sid,
-          text: _tapbackPrefix ? _tapbackPrefix + '\n' + text : text,
+          text: _tapbackPrefix ? _tapbackPrefix + '\n' + text : text + (suffix || ''),
           source: 'composer', composer_form: 'ccc-composer-v1',
           // send_queue isn't a real backend mode - it's plain "send" plus an
           // explicit opt-in to always defer to the next turn boundary
@@ -441,6 +446,7 @@
         }
       }
       sendAccepted = !!(res.ok && data.ok && !data.soft_block && data.submitted !== false);
+      if (sendAccepted && bridge) bridge.accepted(text, suffix);
       if (sendAccepted && data.delivery_id) bindPendingSendDeliveryId(pendingSend, data.delivery_id);
       if (sendAccepted) clearAcceptedComposerInput($input, text, draftConversation, submittedRevision);
       if (res.ok && data.ok && data.submitted === false) {

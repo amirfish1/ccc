@@ -38771,3 +38771,10 @@ dialog.project-task {
 .cr-mixed { color: var(--yellow); }
 .cr-attention { color: var(--red); }
 .cr-feed blockquote { margin: 7px 0; padding-left: 10px; border-left: 2px solid var(--accent); color: var(--text-muted); }
+
+.cr-editor:not([hidden]) { display:grid; grid-template-columns:1fr auto; gap:6px; padding:6px 12px; border-top:1px solid var(--border); }
+.cr-editor div { grid-column:1/-1; font-size:11px; color:var(--text-muted); }
+.cr-editor textarea { resize:vertical; min-width:0; padding:7px; color:inherit; background:var(--surface-2); border:1px solid var(--border); border-radius:6px; }
+.cr-editor button,.cr-feed button,.cr-annotate { cursor:pointer; font:inherit; font-size:12px; color:var(--accent); background:transparent; border:1px solid var(--border); border-radius:6px; padding:4px 8px; }
+.cr-annotate { display:block; margin:6px 0; text-align:left; white-space:normal; }
+.cr-feed article p { white-space:pre-wrap; }

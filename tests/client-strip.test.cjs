@@ -343,3 +343,16 @@ test('session search includes older work and pins only the exact chat manager on
   assert.equal(rows(data, {...review, client:'other'}, 'Account manager').length, 0);
   assert.equal(rows(data, null, 'w39').length, 1);
 });
+
+test('discussion retains the original rating, trace and inert private replies', () => {
+  const strip = load();
+  const data = {turns:[{at:'a',body:'<script>',steps:['Lookup','Ticket']}],
+    reviews:[{at:'a',rating:'Strong',reason:'OK'}],threads:{a:[{question:'Why?',answer:'<img>'}]}};
+  const html = strip._reviewMarkup(data,'a');
+  assert.match(html,/Lookup → Ticket/);
+  assert.match(html,/Strong/);
+  assert.match(html,/Why\?/);
+  assert.doesNotMatch(html,/<script>|<img>/);
+  assert.match(strip._reviewMarkup(data),/Discuss rating/);
+  assert.equal(strip.managerFor('other'),null);
+});
