@@ -9,6 +9,8 @@ import argparse
 import importlib.machinery
 import importlib.util
 import io
+import json
+import os
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -85,3 +87,55 @@ def test_sending_to_yourself_does_not_steer():
 ])
 def test_only_session_authors_count_as_agents(author, expected):
     assert ccc._sent_by_agent_session({"author": author}, "a", "b") is expected
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("0::/user.slice/user@1000.service/app.slice/report@daily.service", "report@daily.service"),
+    ("4:name=systemd:/system.slice/report.service/tasks", "report.service"),
+    ("0::/user.slice/user@1000.service/app.slice/terminal.scope", ""),
+    ("0::/user.slice/user@1000.service/init.scope", ""),
+    ("3:cpu:/other.service", ""),
+])
+def test_service_cgroup(tmp_path, line, expected):
+    path = tmp_path / "cgroup"
+    assert ccc._systemd_service(path) == ""
+    path.write_text(line)
+    assert ccc._systemd_service(path) == expected
+
+
+def test_service_names_do_not_route_as_peer_sessions(monkeypatch):
+    monkeypatch.setenv("CCC_ATTRIBUTION_EMIT", "1")
+    monkeypatch.setattr(ccc, "_systemd_service", lambda: "report.service")
+    for posted, name in [
+        (_send(AGENT, service="Daily report"), "Daily report"),
+        (_send(HUMAN), "report.service"),
+    ]:
+        author = posted["attr"]["author"]
+        assert author["kind"] == "service"
+        assert author["name_at_send"] == name
+        assert "peer_sender_sid" not in posted and "mode" not in posted
+    assert _send(AGENT)["peer_sender_sid"] == "sender-sid"
+
+
+def test_one_shot_envelope_preserves_identity_and_delivery_key(monkeypatch):
+    monkeypatch.setenv("CCC_ATTRIBUTION_EMIT", "1")
+    import sender_envelope as attribution
+
+    incoming = attribution.service("report", "receiver-sid", "Daily report")
+    monkeypatch.setenv(attribution.ENV, json.dumps(incoming))
+    posted = _send(AGENT, queue=True)
+    assert attribution.ENV not in os.environ
+    assert posted["attr"] == incoming
+    assert posted["idempotency_key"] == incoming["message_id"]
+    assert posted["mode"] == "queue" and "peer_sender_sid" not in posted
+
+
+def test_invalid_identity_fails_before_delivery(monkeypatch):
+    monkeypatch.setenv("WT_MESSAGE_ENVELOPE", "{}")
+    with mock.patch.object(ccc, "_post_json") as post:
+        assert ccc.cmd_send(_args()) == 2
+        assert ccc.cmd_send(_args(service="  ")) == 2
+        with pytest.raises(SystemExit) as error:
+            ccc.main(["send", "--as", "job", "--from", "peer", "target", "hello"])
+        assert error.value.code == 2
+        post.assert_not_called()

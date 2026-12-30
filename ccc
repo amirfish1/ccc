@@ -670,7 +670,36 @@ def _sent_by_agent_session(attr, sender_sid, target_sid):
     return str(sender_sid) != str(target_sid)
 
 
+def _systemd_service(cgroup=Path("/proc/self/cgroup")):
+    """Read the owning unit on unified or legacy systemd hierarchies."""
+    try:
+        lines = cgroup.read_text().splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    for line in lines:
+        fields = line.split(":", 2)
+        if len(fields) != 3 or fields[1] not in ("", "name=systemd"):
+            continue
+        for unit in reversed(fields[2].split("/")):
+            # Interactive shells often live below user@UID.service.
+            if unit.endswith(".scope") or unit.startswith("user@"):
+                break
+            if unit.endswith(".service"):
+                return unit
+    return ""
+
+
 def cmd_send(args):
+    import sender_envelope as attribution
+    try:
+        incoming = attribution.consume_env()
+    except (ValueError, TypeError) as exc:
+        print(f"ccc send: invalid {attribution.ENV} ({exc})", file=sys.stderr)
+        return 2
+    service = getattr(args, "service", None)
+    if service is not None and (not service.strip() or not service.isprintable()):
+        print("ccc send: --as requires a printable service name", file=sys.stderr)
+        return 2
     base = _resolve_server(args.server)
     if not base:
         print(
@@ -693,14 +722,25 @@ def cmd_send(args):
     if err:
         print(err, file=sys.stderr)
         return 1
-    import sender_envelope as attribution
     sender = getattr(args, "sender", None) or ""
     if sender:
         sender, err = _resolve_target(base, sender)
         if err:
             print(err, file=sys.stderr)
             return 1
-    attr = attribution.capture_cli(sid, claimed=sender)
+        attr = attribution.capture_cli(sid, claimed=sender)
+    elif service is not None:
+        attr = attribution.service(service.strip(), sid)
+        attr.update(basis="claimed", evidence={"source": "argument"})
+    elif incoming is not None:
+        attr = incoming
+    else:
+        attr = attribution.capture_cli(sid)
+        if attr["author"]["kind"] == "unknown":
+            unit = _systemd_service()
+            if unit:
+                attr = attribution.service(unit, sid)
+                attr["evidence"] = {"source": "systemd_cgroup"}
     if not args.dry_run:
         attribution.journal(attr, app="ccc", event="cli")
     if args.new_if_large_and_stale or args.dry_run:
@@ -739,7 +779,8 @@ def cmd_send(args):
                 print(f"[dry-run] would send normally to {sid}")
             return 0
     payload = {"session_id": sid, "text": text, **({"attr": attr, "idempotency_key": attr["message_id"]} if attribution.enabled("ccc") else {})}
-    sender_sid = sender or attr["author"].get("id") or None
+    # A service ID is a display identity, never a peer route or implicit steer.
+    sender_sid = attr["author"].get("id") if attr["author"]["kind"] == "session" else None
     if sender_sid:
         resolved_sender, _ = _resolve_target(base, sender_sid)
         payload["peer_sender_sid"] = resolved_sender or sender_sid
@@ -4091,7 +4132,11 @@ def main(argv=None):
     g.add_argument("--queue", action="store_true",
                    help="queue behind the current turn instead of delivering now "
                         "(the default when a human runs ccc send)")
-    p.add_argument("--from", dest="sender", metavar="SESSION_ID",
+    identity = p.add_mutually_exclusive_group()
+    identity.add_argument("--as", dest="service", metavar="NAME",
+                          help="label this send as a service. Without --as or --from, use "
+                               "WT_MESSAGE_ENVELOPE, the current session, or the systemd service name.")
+    identity.add_argument("--from", dest="sender", metavar="SESSION_ID",
                    help="sender session id or name for peer attribution (defaults to the current engine session)")
     p.add_argument("--new-if-large-and-stale", action="store_true",
                    help="if the target is large (context tokens >= --large-threshold) "
