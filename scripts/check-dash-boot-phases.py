@@ -241,6 +241,8 @@ def check(events, repo, commit, dashboard_urls, *, recent_only=False):
     def brief(r):
         d = r['detail']
         document = {k: d[k] for k in ('html_fetch_ms', 'html_request_ms', 'html_parser_ms',
+                                      'nav_type', 'unload_start_ms', 'unload_end_ms',
+                                      'dom_loading_ms', 'activation_ms', 'boot_vis',
                                       'html_server_ms', 'html_server_cache',
                                       'storage_start_ms', 'storage_read_ms') if k in d}
         return {'ts': r.get('ts'), 'ms': r.get('ms'), 'boot_id': r.get('boot_id'),

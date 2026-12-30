@@ -4921,6 +4921,18 @@
         const nav = performance.getEntriesByType('navigation')[0];
         if (nav) {
           detail.html_ms = Math.round(nav.responseEnd);
+          // A cached response can finish while the old page still owns the
+          // renderer. Keep these as navigation offsets, not additive costs.
+          if (nav.type) detail.nav_type = nav.type;
+          if (nav.unloadEventStart > 0) detail.unload_start_ms = Math.round(nav.unloadEventStart);
+          if (nav.unloadEventEnd > 0) detail.unload_end_ms = Math.round(nav.unloadEventEnd);
+          if (nav.activationStart > 0) detail.activation_ms = Math.round(nav.activationStart);
+          // Only the legacy timeline exposes document creation. Its clock
+          // is epoch-based, unlike the performance marks above.
+          const timing = performance.timing;
+          if (timing?.navigationStart > 0 && timing.domLoading >= timing.navigationStart) {
+            detail.dom_loading_ms = timing.domLoading - timing.navigationStart;
+          }
           detail.dcl_ms = Math.round(nav.domContentLoadedEventEnd || 0) || null;
           // CCC-718: split the document's time so a slow boot names its
           // phase: service-worker start, new connection, first byte, body.

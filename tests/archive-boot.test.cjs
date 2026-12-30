@@ -163,7 +163,8 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
     _archiveAllDelta:new Map(),_archiveBootstrapConsumed:false,
     _archiveBootstrapUrl:'/api/conversations/list?window=7d&stale_ok=1&initial=1',
     _archiveBootstrapFetchPromise:Promise.resolve(response),ARCHIVE_ALL_FETCH_TIMEOUT_MS:45000};
-  const nav={responseStart:0,responseEnd:3800,domContentLoadedEventEnd:0,transferSize:300,
+  const nav={type:'reload',unloadEventStart:3790.4,unloadEventEnd:3795.7,activationStart:0,
+    responseStart:0,responseEnd:3800,domContentLoadedEventEnd:0,transferSize:300,
     responseStatus:304,workerStart:20,fetchStart:420,requestStart:550,connectStart:30,connectEnd:530,
     serverTiming:[{name:'req_wait',duration:12},{name:'t0',description:'1700'},{name:'app',duration:4.4},{name:'cache',description:'html-304'}]};
   const scripts=[
@@ -181,7 +182,8 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
   const context={sharedState:state,window:win,
     navigator:{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',maxTouchPoints:5,
       serviceWorker:{controller:null}},
-    performance:{timeOrigin:1000,now:()=>now+=100,getEntriesByType:t=>t==='navigation'?[nav]:scripts,
+    performance:{timeOrigin:1000,timing:{navigationStart:1000,domLoading:4801},
+      now:()=>now+=100,getEntriesByType:t=>t==='navigation'?[nav]:scripts,
       getEntriesByName:name=>({'ccc-document-parser-start':[{startTime:3804}],
         'ccc-storage-read-start':[{startTime:3810}],'ccc-storage-read-end':[{startTime:4180}]})[name]||[]},
     URLSearchParams,AbortController,setTimeout:()=>0,clearTimeout(){},
@@ -195,6 +197,11 @@ test('dash_boot names the slow phase and the client (CCC-718)',async()=>{
   assert.equal(d.html_ms,3800); assert.equal(d.ttfb_ms,0);
   assert.equal(d.html_fetch_ms,420); assert.equal(d.html_request_ms,550);
   assert.equal(d.html_parser_ms,3804);
+  assert.equal(d.nav_type,'reload');
+  assert.equal(d.unload_start_ms,3790);
+  assert.equal(d.unload_end_ms,3796);
+  assert.equal(d.dom_loading_ms,3801);
+  assert.equal(d.activation_ms,undefined);
   assert.deepEqual([d.storage_start_ms,d.storage_read_ms],[3810,370]);
   assert.equal(d.html_server_ms,4); assert.equal(d.html_server_cache,'html-304');
   assert.equal(d.html_accept_wait_ms,12);
