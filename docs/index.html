@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- CCC for Mobile takes a server address without a path, so this address opens the demo there. -->
+<script>if (/CCC-iOS/.test(navigator.userAgent) && location.pathname === '/') location.replace('/demo/');</script>
 <title>CCC: one local IDE for Claude Code, Codex and every coding agent</title>
 <meta name="description" content="The fastest way to ship with Claude Code, Codex, Cursor, OpenCode, Gemini CLI, Antigravity &amp; more: next-step chips at the end of every turn, live web/app/file previews, and desktop or phone control — plus on-call agents that fix queued bugs and message you only for real decisions.">
 <link rel="canonical" href="https://ccc.amirfish.ai">
