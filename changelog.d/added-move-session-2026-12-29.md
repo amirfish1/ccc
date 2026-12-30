@@ -1,1 +1,0 @@
-**`ccc move [SESSION] FOLDER`** moves a session and its whole conversation to another folder, even while it is working. It is listed there and its next start runs there; `--notes GLOB` brings matching memory notes. Moving a session from the dashboard now also changes the folder it resumes in.

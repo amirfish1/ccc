@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.12.0] - 2026-12-30
+
+### Added
+- Configured client chats open beside a private account manager with advisory reviews of delivered replies above the conversation.
+- In Clients, open Sessions above a chat’s composer to search all linked sessions, including archived work and the assigned account manager.
+- Use **Detach session** in an app’s toolbar or its phone actions menu to unlink the displayed conversation while keeping it in Sessions.
+- Pinch with two fingers to zoom in and out of full-screen image previews on touchscreens.
+- **`ccc move [SESSION] FOLDER`** moves a session and its whole conversation to another folder, even while it is working. It is listed there and its next start runs there; `--notes GLOB` brings matching memory notes. Moving a session from the dashboard now also changes the folder it resumes in.
+
+### Changed
+- Long sessions now show the summarizer which sections took the most space and ask it to remove background while preserving approvals, limits and unfinished work.
+- Automatic summaries now request one actionable next step and flag oversized prior summaries while preserving user limits and unfinished work.
+- Automatic summaries now budget space for active work and preserve warnings against repeating one-time actions. Resumed sessions get a reminder to check holds and prior delivery.
+- “Load earlier messages” fetches five times as much transcript history per page on phones and desktops, with the same small initial load.
+- Saved model choices (spawn defaults, capability profiles, worker fallback) now move to a new release in the same model family on the hourly pass, like the New session list. An older model you pick afterwards stays.
+
+### Fixed
+- Annotations on activity updates now sit below the text, keeping the reply readable even in narrow panes.
+- Manually archived sessions return to Active on a new prompt, peer message, task notification or scheduled wake. Finishing the current turn keeps them archived.
+- Newly launched Claude sessions show the unarchived marker after a wake even while the sidebar reuses cached launch details.
+- Sent chat images now appear inline and open in the image viewer when the exporter supplies a cached preview.
+- For long sessions, compact instructions now include a transcript reference for saved background details and keep active restrictions and unfinished actions inline.
+- Slow conversation opens can now finish over a second connection if the first stalls, including in embedded app sessions.
+- Notes typed into a client agent's chat no longer reappear under the reply as "Delivered - waiting for Claude", and these chats no longer show "No active agent process".
+- The iPhone app now uses the CCC board icon instead of the Capacitor placeholder.
+- Landscape phone sessions give the transcript more room. Tap Controls to show playback, session details and bottom navigation.
+- Conversation tables keep words intact on narrow screens. Swipe across a wide table to see more columns.
+- On Windows, moving a session to another folder no longer risks ending the process it is checking.
+- "Continue in a new session" now works in a conversation popout opened from a plain link. The popout looks up the session's folder and title first, instead of failing with "repo_path is required for this endpoint".
+- Tapping a reply chip no longer opens message reactions before the first click can reach the chip.
+- Open sandbox file links from agent replies in the session file viewer, including videos and filenames with spaces.
+- Detaching a session keeps it separate in this browser after refresh, even when its recorded parent shares the same ticket. Drag it back onto a session to reattach.
+- Sidebar searches with several plain words require all of them and show matching transcripts from other session tabs separately.
+- Resizing side-by-side sessions now fits the sidebar in one step, avoiding repeated transcript reflows after the window stops moving.
+- Steer now confirms queued messages during Codex compaction and retries the selected message by delivery ID while its card remains open.
+- Session briefs and local CI now link tickets using WatchTower participation or a session’s own commits. Looking up a ticket keeps it searchable without attaching it to the session.
+- Clean installs retry an interrupted WatchTower download once, including on systems without pip.
+- On native Windows, CCC starts without workarounds, the PowerShell installer no longer stops at its own WatchTower check, and Antigravity sessions can start. The Antigravity IDE's editor command is no longer mistaken for the `agy` CLI, and an Antigravity login kept in the system keyring shows as unchecked instead of not detected.
+
 ## [7.11.0] - 2026-12-28
 
 ### Added
@@ -6628,7 +6667,8 @@ Initial public release.
 - `/api/repo/switch` validates targets against the picker allow-list.
 - See [`SECURITY.md`](SECURITY.md) for the full threat model.
 
-[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.11.0...HEAD
+[Unreleased]: https://github.com/amirfish1/ccc/compare/v7.12.0...HEAD
+[7.12.0]: https://github.com/amirfish1/ccc/releases/tag/v7.12.0
 [7.11.0]: https://github.com/amirfish1/ccc/releases/tag/v7.11.0
 [7.10.0]: https://github.com/amirfish1/ccc/releases/tag/v7.10.0
 [7.9.0]: https://github.com/amirfish1/ccc/releases/tag/v7.9.0
