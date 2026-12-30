@@ -1640,14 +1640,14 @@ class TestServerImports(unittest.TestCase):
         hits without turning the field into doc search."""
         app_js = conversation_source()
         app_css = pathlib.Path(PROJECT_ROOT, "static", "app.css").read_text(encoding="utf-8")
-        self.assertIn("const params = new URLSearchParams({ q: positive, limit: '50', since: '90d' });", app_js)
+        self.assertIn("const params = new URLSearchParams({ q: indexQuery, limit: '50', since: '90d' });", app_js)
         self.assertFalse(
             "params.set('cwd', cwd);" in app_js,
             "conversation search must not silently scope history search to the active repo",
         )
         self.assertIn("/api/search-recall-sessions", app_js)
         self.assertIn("c._historySource === 'recall'", app_js)
-        self.assertIn("const recallParams = new URLSearchParams({ q: positive, limit: '50' });", app_js)
+        self.assertIn("const recallParams = new URLSearchParams({ q: indexQuery, limit: '50' });", app_js)
         self.assertIn("fetch('/api/search-recall-sessions?' + recallParams.toString())", app_js)
         self.assertIn("const recallDone = recallReq.then((recallData) => {", app_js)
         self.assertIn("_mergeHistoryResults(qLower, (recallData && recallData.results) || []);", app_js)
@@ -7238,7 +7238,12 @@ class TestServerImports(unittest.TestCase):
             app_js.index("const btn = ev.target.closest('[data-steer-queued-message]')"):
             app_js.index("const btn = ev.target.closest('[data-steer-user-message]')")
         ]
-        self.assertIn("postInjectInput(sid, text, 'steer', { replaceQueued: true, userInitiated: true, replaceQueuedIds: [queuedRowDeliveryId(row)] })", queued_handler)
+        self.assertIn("const id = queuedRowDeliveryId(row);", queued_handler)
+        self.assertRegex(
+            queued_handler,
+            r"postInjectInput\)?\(sid, text, 'steer',\s*"
+            r"\{ replaceQueued: true, userInitiated: true, replaceQueuedIds: \[id\] \}\)",
+        )
         self.assertNotIn("postInjectInput(sid, text, 'send')", queued_handler)
         self.assertIn("if (data && data.queue_pump_started)", queued_handler)
         self.assertIn("if (data && data.queued_preserved)", queued_handler)
@@ -7263,7 +7268,7 @@ class TestServerImports(unittest.TestCase):
             queued_handler.index("clearSteerInFlight(sid, [text])"),
             queued_handler.index("revertOptimisticSteerMove(moved, steerPaneId)"),
         )
-        self.assertEqual(queued_handler.count("giveBack();"), 5)
+        self.assertEqual(queued_handler.count("giveBack();"), 6)
         # A steer whose POST is still in flight must not be re-collected from a
         # refresh that still lists the message as queued (that bounce was the
         # whole complaint).

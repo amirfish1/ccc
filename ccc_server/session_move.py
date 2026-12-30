@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from ccc_server import core as _core
+from ccc_server.paths import _is_pid_alive
 
 _LINKS_LOCK = threading.Lock()
 _SWEEP_SECONDS = 300
@@ -42,13 +43,7 @@ def _save_links(rows):
 
 
 def _pid_alive(pid):
-    try:
-        os.kill(int(pid), 0)
-    except ProcessLookupError:
-        return False
-    except (OSError, TypeError, ValueError):
-        return True
-    return True
+    return _is_pid_alive(pid, perm_alive=True, unknown_alive=True)
 
 
 def _find_transcript(sid):
