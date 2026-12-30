@@ -2228,7 +2228,11 @@ window.addEventListener('resize', () => (0, sharedState.positionSlashCommandMenu
   });
   }
 
+  let annotationViewportListeners = null;
+
   function _closeAnnotatePopover() {
+    annotationViewportListeners?.abort();
+    annotationViewportListeners = null;
     document.removeEventListener('pointerdown', _annotatePopoverOutsideHandler, true);
     if (sharedState._annotatePopoverEl && sharedState._annotatePopoverEl.parentNode) {
       sharedState._annotatePopoverEl.parentNode.removeChild(sharedState._annotatePopoverEl);
@@ -2252,9 +2256,6 @@ window.addEventListener('resize', () => (0, sharedState.positionSlashCommandMenu
     const pop = document.createElement('div');
     pop.className = 'ccc-annotation-popover';
     const touch = _annotateTouchMode();
-    const vp = _annotateViewport();
-    pop.style.top = Math.min(vp.top + vp.height - (touch ? 120 : 90), Math.max(vp.top + 4, rect.bottom + 6)) + 'px';
-    pop.style.left = Math.min(vp.left + vp.width - 260, Math.max(vp.left + 4, rect.left)) + 'px';
     pop.innerHTML = '<textarea class="ccc-annotation-popover-input" placeholder="Add annotation…" rows="2"></textarea>';
     // Android keyboards often send no usable Enter keydown (IME keyCode 229),
     // so touch gets an explicit Save button.
@@ -2264,6 +2265,20 @@ window.addEventListener('resize', () => (0, sharedState.positionSlashCommandMenu
     }
     document.body.appendChild(pop);
     sharedState._annotatePopoverEl = pop;
+    // Focus can shrink and pan the visual viewport without resizing the page.
+    // Measure the rendered controls, including the touch-only Save button.
+    const position = () => {
+      const vp = _annotateViewport();
+      const box = pop.getBoundingClientRect();
+      pop.style.top = Math.max(vp.top + 4, Math.min(rect.bottom + 6, vp.top + vp.height - box.height - 4)) + 'px';
+      pop.style.left = Math.max(vp.left + 4, Math.min(rect.left, vp.left + vp.width - box.width - 4)) + 'px';
+    };
+    annotationViewportListeners = new AbortController();
+    const { signal } = annotationViewportListeners;
+    window.addEventListener('resize', position, { signal });
+    window.visualViewport?.addEventListener('resize', position, { signal });
+    window.visualViewport?.addEventListener('scroll', position, { signal });
+    position();
     const ta = pop.querySelector('textarea');
     ta.focus();
     const saveBtn = pop.querySelector('.ccc-annotation-popover-save');

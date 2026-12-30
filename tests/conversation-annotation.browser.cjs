@@ -5,18 +5,25 @@ const test = require('node:test');
 const puppeteer = require('../require-puppeteer.js');
 const { findChromePath } = require('../puppeteer-browser-config.js');
 
-test('selection annotation can be edited above the narrow reader and added to an existing draft', async () => {
+for (const touch of [false, true]) {
+  test(touch ? 'annotation editor and Save follow the visible area above the phone keyboard'
+    : 'selection annotation can be edited above the narrow reader and added to an existing draft',
+  () => checkAnnotation(touch));
+}
+
+async function checkAnnotation(touch) {
   const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage();
-    await page.setViewport({ width: 774, height: 850 });
+    await page.setViewport(touch ? { width: 375, height: 812, isMobile: true, hasTouch: true } : { width: 774, height: 850 });
     await page.setContent(`
       <!doctype html>
+      <meta name="viewport" content="width=device-width, initial-scale=1">
       <body class="mobile-show-main">
         <main class="main">
           <section class="conv-pane" data-pane-id="p1">
             <article class="event assistant" data-jsonl-line="12">
-              <div class="assistant-text" style="margin: 140px 24px">
+              <div class="assistant-text" style="margin: ${touch ? 430 : 140}px 24px">
                 <p><strong>Review the schedule.</strong> Session details follow.</p>
               </div>
             </article>
@@ -39,10 +46,18 @@ test('selection annotation can be edited above the narrow reader and added to an
       composer.setSelectionRange(composer.value.length, composer.value.length);
       return document.querySelector('strong').getBoundingClientRect().toJSON();
     });
-    await page.mouse.move(text.left + 2, text.y + text.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(text.right - 2, text.y + text.height / 2, { steps: 8 });
-    await page.mouse.up();
+    if (touch) {
+      await page.evaluate(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector('strong'));
+        getSelection().addRange(range);
+      });
+    } else {
+      await page.mouse.move(text.left + 2, text.y + text.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(text.right - 2, text.y + text.height / 2, { steps: 8 });
+      await page.mouse.up();
+    }
     await page.waitForSelector('.ccc-annotation-trigger', { timeout: 5000 });
     const trigger = await page.$eval('.ccc-annotation-trigger', button => {
       const rect = button.getBoundingClientRect();
@@ -51,7 +66,8 @@ test('selection annotation can be edited above the narrow reader and added to an
       return { x, y, hit: document.elementFromPoint(x, y) === button };
     });
     assert.ok(trigger.hit, 'the selection button receives clicks above the transcript');
-    await page.mouse.click(trigger.x, trigger.y);
+    if (touch) await page.touchscreen.tap(trigger.x, trigger.y);
+    else await page.mouse.click(trigger.x, trigger.y);
     await page.waitForSelector('.ccc-annotation-popover-input', { timeout: 5000 });
     const editorIsHittable = await page.$eval('.ccc-annotation-popover-input', input => {
       const rect = input.getBoundingClientRect();
@@ -59,10 +75,31 @@ test('selection annotation can be edited above the narrow reader and added to an
     });
     assert.ok(editorIsHittable, 'the annotation editor receives clicks above the transcript');
     await page.keyboard.type('Confirm the date');
-    await page.keyboard.press('Enter');
+    if (touch) {
+      // iOS reduces and pans the visual viewport while layout stays full height.
+      for (const [height, offsetTop, event] of [[484, 0, 'resize'], [484, 85, 'scroll'], [315, 85, 'resize'], [315, 400, 'scroll']]) {
+        const visible = await page.evaluate((height, offsetTop, event) => {
+          Object.defineProperties(visualViewport, {
+            height: { value: height, configurable: true },
+            offsetTop: { value: offsetTop, configurable: true },
+          });
+          visualViewport.dispatchEvent(new Event(event));
+          return ['input', 'save'].map(name => {
+            const el = document.querySelector('.ccc-annotation-popover-' + name);
+            const r = el.getBoundingClientRect();
+            return r.top >= offsetTop && r.bottom <= offsetTop + height &&
+              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+          });
+        }, height, offsetTop, event);
+        assert.deepEqual(visible, [true, true], 'input and Save are visible and tappable');
+      }
+      await page.tap('.ccc-annotation-popover-save');
+    } else {
+      await page.keyboard.press('Enter');
+    }
     const draft = await page.$eval('#convInput', input => input.value);
     assert.equal(draft, 'Please check [L12] "Review the schedule.": Confirm the date');
   } finally {
     await browser.close();
   }
-});
+}
