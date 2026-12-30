@@ -89,3 +89,45 @@ def test_boot_gc_pause_restores_collection_after_a_failed_load():
         pass
     assert gc.isenabled()
     gc.unfreeze()
+
+
+def test_burst_wakes_freezer_before_quiet_timeout(monkeypatch):
+    from types import SimpleNamespace
+
+    callbacks = []
+    pending = []
+    ticks = []
+    counts = iter([4, 5])
+    fake_gc = SimpleNamespace(
+        callbacks=callbacks, freeze=lambda: None,
+        get_count=lambda: (0, 0, next(counts)),
+        get_threshold=lambda: (700, 10, 10), set_threshold=lambda *args: None,
+    )
+
+    def wait(timeout):
+        assert timeout == server._GC_FREEZE_EVERY_S
+        if not ticks:
+            callback, = callbacks
+            callback("start", {"generation": 1})
+            callback("stop", {"generation": 0})
+            callback("stop", {"generation": 1})
+            assert not pending
+            callback("stop", {"generation": 1})
+            assert pending == [None]
+            assert not ticks
+            return pending.pop()
+        if len(ticks) == 1:
+            raise server.queue.Empty
+        raise StopIteration
+
+    monkeypatch.setenv("CCC_GC_FREEZE", "1")
+    monkeypatch.setattr(server, "gc", fake_gc)
+    monkeypatch.setattr(server, "threading", SimpleNamespace(
+        Thread=lambda target, **kwargs: SimpleNamespace(start=target)))
+    monkeypatch.setattr(server, "queue", SimpleNamespace(
+        SimpleQueue=lambda: SimpleNamespace(put=pending.append, get=wait),
+        Empty=server.queue.Empty))
+    monkeypatch.setattr(server, "_gc_freeze_tick", lambda: ticks.append(True))
+    with pytest.raises(StopIteration):
+        server._start_gc_freeze_thread()
+    assert len(ticks) == 2

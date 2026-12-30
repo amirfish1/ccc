@@ -24532,11 +24532,25 @@ def _start_gc_freeze_thread():
         return
     gc.set_threshold(_GC_GEN0_THRESHOLD, *gc.get_threshold()[1:])
 
+    # During bursty loads, automatic generation-2 collections can repeatedly
+    # scan millions of survivors before the timer fires. Wake the collector
+    # halfway to the default ten gen-1 passes. Never collect recursively in
+    # a GC callback. SimpleQueue.put is reentrant on CPython.
+    wake = queue.SimpleQueue()
+
+    def on_promotion(phase, info):
+        if phase == "stop" and info.get("generation") == 1 and gc.get_count()[2] == 5:
+            wake.put(None)
+
     def loop():
         # Freeze the boot heap without a pass; later ticks walk only new objects.
         gc.freeze()
+        gc.callbacks.append(on_promotion)
         while True:
-            time.sleep(_GC_FREEZE_EVERY_S)
+            try:
+                wake.get(timeout=_GC_FREEZE_EVERY_S)
+            except queue.Empty:
+                pass
             _gc_freeze_tick()
 
     threading.Thread(target=loop, name="ccc-gc-freeze", daemon=True).start()
