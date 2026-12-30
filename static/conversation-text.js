@@ -58,6 +58,19 @@
   }
 
 
+  // Codex wraps absolute artifact paths in a sandbox: URI. Keep them
+  // in the session's file viewer, never in a browser URL or network path.
+  function sandboxArtifactPath(target) {
+    if (!/^sandbox:\/(?![\/\\])/i.test(target)) return '';
+    const path = target.slice(8);
+    try {
+      const decoded = decodeURIComponent(path);
+      return /^\/[^\/\\]/.test(decoded) && !/[\x00-\x1f]/.test(decoded) ? decoded : '';
+    } catch (_) {
+      return path;
+    }
+  }
+
   // Some agents describe a visual that the native client showed transiently
   // as `![label](attached above)`. That phrase is not a retrievable image URL;
   // rendering it as an <img> leaves a misleading broken-image icon.
@@ -1303,6 +1316,8 @@
     // Images ![alt](url)
     s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (m, alt, url) => {
       const target = normalizeMarkdownLinkTarget(url);
+      const artifact = sandboxArtifactPath(target);
+      if (artifact) return linkifyPath(artifact, alt || 'Image');
       if (isUnavailableMarkdownImageTarget(target)) {
         return '<span class="unavailable-image" role="img" title="The source image was not saved in this transcript">'
           + escapeHtml(alt || 'Image') + ' · Image attachment unavailable in this transcript</span>';
@@ -1311,7 +1326,8 @@
     });
     // Markdown links [text](url)
     s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (m, text, url) => {
-      const target = normalizeMarkdownLinkTarget(url);
+      const rawTarget = normalizeMarkdownLinkTarget(url);
+      const target = sandboxArtifactPath(rawTarget) || rawTarget;
       if (/^https?:\/\//i.test(target)) {
         return '<a href="' + escapeAttr(target) + '" target="_blank" rel="noopener">' + text + '</a>';
       }
