@@ -200,3 +200,30 @@ def test_compact_feedback_measures_protected_sections_without_echoing_text(tmp_p
     rec["section_chars"] = {"User limits": "private", "private": 15, "Untracked": -1}
     (tmp_path / cc.LOG_NAME).write_text(json.dumps(rec))
     assert "private" not in cc.instructions(tmp_path, session_id="abc")
+
+
+def test_large_summary_bookmark_only_for_saved_main_session(tmp_path):
+    state = tmp_path / ".claude" / "command-center"
+    state.mkdir(parents=True)
+    (state / cc.LOG_NAME).write_text('{"session_id":"a","chars":19000}\n')
+    key = "00000000-0000-4000-8000-000000000001"
+    row = dict(json.loads(_summary("private history")), sessionId="a", uuid=key)
+    path = tmp_path / "session.jsonl"
+    payload = {"session_id": "a", "transcript_path": str(path)}
+
+    def prompt(**changes):
+        path.write_text(json.dumps({**row, **changes}, separators=(",", ":")) + "\n")
+        return _run("pre-compact.py", tmp_path, payload).stdout
+
+    text = prompt()
+    assert key in text and "private history" not in text
+    assert "no-repeat warning" in text and "never chain" in text
+    assert key not in prompt(sessionId="b")
+    assert key not in prompt(isSidechain=True)
+    assert "injected" not in prompt(uuid="injected")
+    assert key not in prompt(message={})
+    payload["agent_id"] = "child"
+    assert key not in prompt()
+    del payload["agent_id"]
+    (state / cc.OVERRIDE_NAME).write_text("custom")
+    assert prompt().strip() == "custom"

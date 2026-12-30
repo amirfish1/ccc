@@ -31,7 +31,7 @@ SEARCH_BYTES = 64_000_000
 MAX_ITEMS = 40
 MAX_ITEM_CHARS = 200
 # Separate samples collected under different summary policies.
-RECORD_VERSION = 6
+RECORD_VERSION = 7
 MEASURED_SECTIONS = ("User limits", "Open questions", "Untracked")
 
 DEFAULT_INSTRUCTIONS = """\
@@ -86,7 +86,51 @@ def _recent_metrics(state_dir, session_id):
     return 0, {}
 
 
-def instructions(state_dir=None, *, session_id=None):
+def _bookmark(path, session_id):
+    """Identify a saved main-session summary without quoting transcript data."""
+    if not isinstance(path, (str, os.PathLike)) or not session_id or not os.path.isfile(path):
+        return ""
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            if not size:
+                return ""
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                at = m.rfind(SUMMARY_MARK, max(0, size - SEARCH_BYTES))
+                if at < 0:
+                    return ""
+                # Bound the record too, even for malformed or partial lines.
+                start = m.rfind(b"\n", max(0, at - 256_000), at) + 1
+                end = m.find(b"\n", at, at + 256_000)
+                if end < 0 or end - start > 256_000:
+                    return ""
+                row = json.loads(m[start:end])
+    except (OSError, ValueError, TypeError):
+        return ""
+    if (not isinstance(row, dict) or row.get("sessionId") != session_id
+            or row.get("isSidechain") or row.get("isCompactSummary") is not True
+            or not isinstance(row.get("message"), dict)
+            or not isinstance(row["message"].get("content"), str)
+            or not row["message"]["content"].strip()):
+        return ""
+    key = row.get("uuid")
+    if not isinstance(key, str) or not re.fullmatch(
+            r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", key):
+        return ""
+    return (
+        f"The previous summary is saved in this session's transcript at message uuid {key}. "
+        "For dormant work keep a short action index. Replace long inventories, cleanup "
+        "paths, historical evidence and saved draft text with one shared lookup: "
+        "transcript uuid plus section and distinct search words per topic. Cite only "
+        "details actually present there. Keep earlier direct bookmarks unchanged, "
+        "never chain them. Read the source before resuming that topic. "
+        "Keep every unfinished action, deadline, active limit, approval boundary, "
+        "no-repeat warning, open question and new unsaved detail inline. "
+        "A past approval for a completed action is not fresh permission.\n"
+    )
+
+
+def instructions(state_dir=None, *, session_id=None, transcript_path=None):
     """Text to add to the summary prompt; "" means add nothing."""
     path = os.path.join(state_dir or STATE_DIR, OVERRIDE_NAME)
     try:
@@ -101,8 +145,10 @@ def instructions(state_dir=None, *, session_id=None):
             if type(counts.get(name)) is int and 0 < counts[name] <= size
         )
         detail = f" ({breakdown})" if breakdown else ""
-        return (f"Last summary was {size:,} characters{detail}. "
-                "Start with the longest section. Strip background from each item, "
+        return (_bookmark(transcript_path, session_id)
+                + f"Last summary was {size:,} characters{detail}. "
+                "Separate ongoing limits from finished requests. Keep no-repeat warnings. "
+                "Strip background from each item, "
                 "then check every limit, question and unfinished action survived. "
                 "Rebuild Now and Tracked from scratch.\n"
                 + DEFAULT_INSTRUCTIONS)

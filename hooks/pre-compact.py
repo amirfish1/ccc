@@ -17,10 +17,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 LIVE_STATE_DIR = os.path.expanduser("~/.claude/command-center/live-state")
 
 
-def _print_instructions(session_id):
+def _print_instructions(session_id, transcript_path=None):
     try:
         from _compact_check import instructions
-        text = instructions(session_id=session_id)
+        text = instructions(session_id=session_id, transcript_path=transcript_path)
         if text:
             print(text)
     except Exception:
@@ -28,14 +28,16 @@ def _print_instructions(session_id):
 
 
 def main():
-    session_id = None
+    session_id = transcript_path = None
     try:
         raw = sys.stdin.read()
         data = json.loads(raw)
 
         session_id = data.get("session_id", "")
         if not session_id:
-            return
+            return None, None
+        if not data.get("agent_id"):
+            transcript_path = data.get("transcript_path")
 
         os.makedirs(LIVE_STATE_DIR, exist_ok=True)
 
@@ -54,8 +56,8 @@ def main():
 
     except Exception:
         pass
-    return session_id
+    return session_id, transcript_path
 
 
 if __name__ == "__main__":
-    _print_instructions(main())
+    _print_instructions(*main())
