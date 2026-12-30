@@ -50,6 +50,10 @@ test.before(async () => {
       res.writeHead(404).end();
       return;
     }
+    if (url.pathname === '/static/app-kit.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' });
+      return res.end(fs.readFileSync(path.join(root, 'static/app-kit.js')));
+    }
     if (url.pathname === '/static/app-annotate.js') {
       res.writeHead(200, { 'content-type': 'application/javascript' });
       res.end(annotateJs);
@@ -175,3 +179,32 @@ test('a framed app falls back to the parent session composer', async () => {
   await page.close();
 });
 
+
+test('app shell docks Annotate above the panes in either script order', async () => {
+  for (const kitFirst of [true, false]) {
+    const page = await browser.newPage();
+    try {
+      await page.setViewport({ width: 1100, height: 800 });
+      await page.goto(baseUrl + '/frame.html');
+      const kit = '<script src="/static/app-kit.js" data-app="sample" defer></script>';
+      const annotate = '<script src="/static/app-annotate.js" defer></script>';
+      await page.setContent('<title>Sample</title>' + (kitFirst ? kit + annotate : annotate + kit)
+        + '<main>App content</main>');
+      const button = '.ccck-app-tools > .ccca-launch';
+      await page.waitForSelector(button, { visible: true, timeout: 3000 });
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.ccca-launch').length), 1);
+      assert.ok(await page.$eval(button, el => el.getBoundingClientRect().bottom <=
+        document.querySelector('.ccck-side').getBoundingClientRect().top));
+      await page.click(button);
+      await page.waitForSelector('.ccca-hud', { visible: true });
+      await page.keyboard.press('Escape');
+      await page.setViewport({ width: 390, height: 800 });
+      await page.waitForSelector('.ccck-action-menu .ccca-launch');
+      await page.click('.ccck-actions-toggle');
+      await page.click('.ccck-action-menu .ccca-launch');
+      assert.equal(await page.evaluate(() => window.CCCAppAnnotate.isActive()), true);
+    } finally {
+      await page.close();
+    }
+  }
+});

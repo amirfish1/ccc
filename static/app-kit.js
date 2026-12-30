@@ -753,7 +753,20 @@
         else tools.insertBefore(button, button === close ? more : swap);
       });
     }
-    layoutActions();
+    // Either deferred script can run first. Keep the original click handler
+    // and let the compact menu own the same button on narrow screens.
+    function dockAnnotate() {
+      var launch = document.querySelector('.ccca-launch');
+      if (!launch) return false;
+      launch.classList.add('ccck-btn');
+      secondary.unshift(launch);
+      layoutActions();
+      return true;
+    }
+    if (!dockAnnotate()) {
+      layoutActions();
+      window.addEventListener('ccc:app-annotate-ready', dockAnnotate, { once: true });
+    }
     compactAppLayout.addEventListener('change', function () { layoutActions(); syncAgentPanel(); });
     menu.addEventListener('click', function (event) {
       if (event.target.closest('button')) menu.hidePopover();

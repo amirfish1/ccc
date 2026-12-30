@@ -42,7 +42,7 @@
     style.id = 'ccca-styles';
     style.textContent = [
       '.ccca-ui,.ccca-ui *{box-sizing:border-box}',
-      '.ccca-launch{position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:' + (Z_BASE + 10) + ';min-height:44px;padding:0 16px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:#1f6feb;color:#fff;font:600 14px/1 system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.32);cursor:pointer}',
+      '.ccca-launch:not(.ccck-btn){position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:' + (Z_BASE + 10) + ';min-height:44px;padding:0 16px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:#1f6feb;color:#fff;font:600 14px/1 system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.32);cursor:pointer}',
       '.ccca-launch:focus-visible,.ccca-hud button:focus-visible,.ccca-editor button:focus-visible,.ccca-editor textarea:focus-visible,.ccca-editor input:focus-visible{outline:3px solid #79c0ff;outline-offset:2px}',
       '.ccca-toast{position:fixed;left:16px;bottom:calc(70px + env(safe-area-inset-bottom));z-index:' + (Z_BASE + 20) + ';max-width:min(360px,calc(100vw - 32px));padding:10px 13px;border:1px solid rgba(255,255,255,.18);border-radius:12px;background:rgba(13,17,23,.95);color:#f0f6fc;font:600 13px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.34)}',
       '.ccca-hud{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:' + (Z_BASE + 60) + ';display:flex;align-items:center;gap:8px;max-width:calc(100vw - 16px);padding:8px;border:1px solid rgba(255,255,255,.18);border-radius:16px;background:rgba(13,17,23,.94);color:#f0f6fc;font:13px/1.25 system-ui,-apple-system,Segoe UI,sans-serif;box-shadow:0 12px 36px rgba(0,0,0,.38);backdrop-filter:blur(10px)}',
@@ -923,7 +923,10 @@
     launch.type = 'button';
     launch.setAttribute('aria-label', 'Annotate this app page');
     launch.addEventListener('click', startAnnotating);
-    if (!previewManaged) document.body.appendChild(launch);
+    if (!previewManaged) {
+      document.body.appendChild(launch);
+      window.dispatchEvent(new Event('ccc:app-annotate-ready'));
+    }
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', function () {
       if (selectedEl) placeSelection(selectedEl);
