@@ -1,1 +1,0 @@
-- On Windows, moving a session to another folder no longer risks ending the process it is checking.
