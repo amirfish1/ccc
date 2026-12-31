@@ -859,7 +859,7 @@ _ANTIGRAVITY_APP_LS_TOKEN_RE = re.compile(
     r"--csrf_token\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
     re.IGNORECASE,
 )
-_ANTIGRAVITY_META_VERSION = 9
+_ANTIGRAVITY_META_VERSION = 10
 # An Antigravity transcript writes every assistant tool call / message, so if
 # the file moved within this window we treat the session as live. Antigravity
 # has no hook system that CCC could listen to (the way Claude Code does via
@@ -1107,31 +1107,29 @@ def _antigravity_cli_log_meta(path):
     return result
 
 
+def _antigravity_reported_model(value):
+    if not isinstance(value, str):
+        return ""
+    name = " ".join(value.split())
+    # Internal placeholders do not identify the model used for a turn.
+    return "" if name.startswith("MODEL_PLACEHOLDER_") else name
+
+
 def _antigravity_model_from_text(text):
     if not isinstance(text, str) or not text:
         return ""
 
-    def _normalize(candidate):
-        # Antigravity logs sometimes carry its internal placeholder IDs
-        # (MODEL_PLACEHOLDER_M16, _M47, _M50, …) instead of a human-readable
-        # name. Those IDs leak into the row's model chip and read as gibberish
-        # to the user. Drop them so the chip stays blank — better empty than
-        # noise — and the renderer falls back to the engine label.
-        if candidate.startswith("MODEL_PLACEHOLDER_"):
-            return ""
-        return candidate
-
     model = ""
     for match in _ANTIGRAVITY_MODEL_SELECTION_RE.finditer(text):
-        candidate = _normalize(" ".join((match.group(1) or "").split()))
+        candidate = _antigravity_reported_model(match.group(1))
         if candidate:
             model = candidate
     for match in _ANTIGRAVITY_MODEL_LABEL_RE.finditer(text):
-        candidate = _normalize(" ".join((match.group(1) or "").split()))
+        candidate = _antigravity_reported_model(match.group(1))
         if candidate:
             model = candidate
     for match in _ANTIGRAVITY_PRINT_MODEL_RE.finditer(text):
-        candidate = _normalize(" ".join((match.group(1) or "").split()))
+        candidate = _antigravity_reported_model(match.group(1))
         if candidate:
             model = candidate
     return model
@@ -1930,6 +1928,11 @@ def _extract_antigravity_tail_meta(path_or_session_id):
                     pending_tool = False
                     continue
                 if ev_type == "PLANNER_RESPONSE":
+                    reported_model = _antigravity_reported_model(ev.get("model"))
+                    if reported_model:
+                        label = _core._antigravity_model_settings_label(reported_model)
+                        meta["observed_model"] = label
+                        meta["model"] = label
                     content = (ev.get("content") or "").strip()
                     meta["turn_complete"] = bool(content and _antigravity_final_response(ev))
                     if source == "MODEL" and ts_epoch:
@@ -2760,7 +2763,7 @@ def _antigravity_step_usage(usage):
     """Pull a normalized per-step usage dict out of a modelUsage payload."""
     if not isinstance(usage, dict):
         return None
-    out = {"model": usage.get("model") or ""}
+    out = {"model": _antigravity_reported_model(usage.get("model"))}
     saw_any = False
     for key, candidates in _ANTIGRAVITY_USAGE_KEYS.items():
         value = 0
@@ -3133,7 +3136,9 @@ def _extract_antigravity_usage(session_id):
         "total_thinking_tokens": total_thinking,
         "total_cache_creation_tokens": total_cached_create,
         "total_cache_read_tokens": total_cached_read,
-        "model": model,
+        # The transcript records the model on the response itself. The
+        # trajectory can lag or contain token counts with no model name.
+        "model": (tail or {}).get("observed_model") or model,
         "engine": "antigravity",
         "override": _core._get_session_override(session_id),
         "turn_series": list(turn_series),

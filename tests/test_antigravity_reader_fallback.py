@@ -104,6 +104,32 @@ def test_sidebar_skips_usage_without_replacing_conversation_cache(reader_files, 
     usage.assert_called_once_with("example")
 
 
+def test_footer_model_uses_latest_transcript_model_when_trajectory_lags(reader_files, monkeypatch):
+    transcript, *_ = reader_files
+    steps = [
+        {"metadata": {"modelUsage": {"model": "older-model", "inputTokens": 23}}},
+        {"metadata": {"modelUsage": {"model": "MODEL_PLACEHOLDER_M47", "inputTokens": 42}}},
+    ]
+    monkeypatch.setattr(engines, "_antigravity_trajectory_steps", lambda sid: steps)
+    monkeypatch.setattr(server, "_get_session_override", lambda sid: None)
+
+    assert engines._extract_antigravity_usage("example")["model"] == "older-model"
+
+    for model, expected in [
+        ("gemini-helium-medium", "Gemini Helium (Medium)"),
+        ("MODEL_PLACEHOLDER_M47", "Gemini Helium (Medium)"),
+        ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
+    ]:
+        with transcript.open("a") as handle:
+            handle.write(json.dumps({
+                "type": "PLANNER_RESPONSE", "source": "MODEL", "model": model,
+                "content": "Completed.",
+            }) + "\n")
+        usage = engines._extract_antigravity_usage("example")
+        assert usage["model"] == expected
+        assert usage["latest_input_tokens"] == 42
+
+
 @pytest.mark.parametrize("source", ["stdout", "debug", "db", "wal"])
 def test_cache_key_tracks_sources_even_with_cached_transcript(reader_files, monkeypatch, source):
     transcript, stdout, debug, db = reader_files
