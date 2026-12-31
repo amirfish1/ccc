@@ -73,6 +73,23 @@ def test_logged_decisions_drop_reversed_ones(notes_env):
     assert hits[0]["date"] == "2026-01-03"
 
 
+def test_decision_lookup_refreshes_only_the_desk_log(notes_env, monkeypatch):
+    write(notes_env / "projects/-repo/memory/widget.md", "The widget color is blue.")
+    assert nf.search("widget color")[0]["kind"] == "memory"
+
+    def unavailable_projects():
+        pytest.fail("Decision lookup inspected unrelated project notes")
+
+    monkeypatch.setattr(nf, "_projects_dir", unavailable_projects)
+    row = {"kind": "decided", "id": "D1", "question": "Widget color?", "chose": "red"}
+    log = write(notes_env / "desk/decisions.jsonl", json.dumps(row) + "\n")
+    assert "Chose: red" in nf.search("widget color", kinds=("decision",))[0]["text"]
+    write(log, json.dumps({**row, "chose": "green"}) + "\n")
+    assert "Chose: green" in nf.search("widget color", kinds=("decision",))[0]["text"]
+    log.unlink()
+    assert nf.search("widget color", kinds=("decision",)) == []
+
+
 def test_tracker_apps_only_and_extra_globs(notes_env):
     apps = notes_env / ".claude/command-center/apps"
     write(apps / "move/data.json", json.dumps({"plan": [], "checklist": [

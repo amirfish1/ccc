@@ -44,7 +44,7 @@ _CLOSE_MATCH = 0.75  # share of the file's best score a newer passage needs to l
 _DAILY_MATCH = 0.5  # share of the query's words a day summary must mention to be added
 
 _lock = threading.Lock()
-_last_sync: dict[str, float] = {}
+_last_sync: dict[tuple[str, str | None], float] = {}
 
 _STOPWORDS = frozenset("""
     a about all also am an and any are as at be been but by can could did do does
@@ -113,7 +113,7 @@ def _aliases() -> dict[str, list[str]]:
     return {w: [o for o in g if o != w] for g in groups for w in g}
 
 
-def source_files() -> dict[str, tuple[str, float, int]]:
+def source_files(decision_path: str | None = None) -> dict[str, tuple[str, float, int]]:
     """{path: (kind, mtime, size)} for every note file on this machine."""
     out: dict[str, tuple[str, float, int]] = {}
 
@@ -128,6 +128,10 @@ def source_files() -> dict[str, tuple[str, float, int]]:
                 continue
             if 0 < st.st_size and (kind == "decision" or st.st_size <= _MAX_FILE_BYTES):
                 out[p] = (kind, st.st_mtime, st.st_size)
+
+    if decision_path is not None:
+        add("decision", [decision_path])
+        return out
 
     add("memory", (p for p in _projects_dir().glob("*/memory/*.md") if p.name != "MEMORY.md"))
     add("learnings", _learnings_dir().glob("*.md"))
@@ -322,18 +326,25 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
-def sync(conn: sqlite3.Connection, *, force: bool = False) -> int:
-    """Re-read note files that changed. Returns how many were read."""
-    key = str(_get_db_path())
+def sync(conn: sqlite3.Connection, *, force: bool = False,
+         decision_path: str | None = None) -> int:
+    """Re-read changed sources in scope. Returns how many were read."""
+    key = (str(_get_db_path()), decision_path)
     with _lock:
         if not force and time.monotonic() - _last_sync.get(key, -1e9) < _SYNC_MIN_INTERVAL_S:
             return 0
         _last_sync[key] = time.monotonic()
-    version = conn.execute("SELECT v FROM state WHERE k='schema'").fetchone()
-    have = {p: (m, s) for p, m, s in conn.execute("SELECT path, mtime, size FROM src")}
+    schema_key = "schema" if decision_path is None else "decision_schema"
+    version = conn.execute("SELECT v FROM state WHERE k=?", (schema_key,)).fetchone()
+    select_sources = "SELECT path, mtime, size FROM src"
+    params = ()
+    if decision_path is not None:
+        select_sources += " WHERE path=?"
+        params = (decision_path,)
+    have = {p: (m, s) for p, m, s in conn.execute(select_sources, params)}
     if not version or version[0] != _SCHEMA_VERSION:
         have = {p: (0.0, -1) for p in have}  # reread everything
-    files = source_files()
+    files = source_files(decision_path)
     changed = [p for p, (_, m, s) in files.items() if have.get(p) != (m, s)]
     gone = [p for p in have if p not in files]
     if not changed and not gone and version:
@@ -359,7 +370,7 @@ def sync(conn: sqlite3.Connection, *, force: bool = False) -> int:
             span = (nxt, nxt + len(chunks) - 1) if chunks else (None, None)
             conn.execute("INSERT INTO src VALUES (?,?,?,?,?)", (p, mtime, size, *span))
             nxt += len(chunks)
-        conn.execute("INSERT OR REPLACE INTO state VALUES ('schema', ?)", (_SCHEMA_VERSION,))
+        conn.execute("INSERT OR REPLACE INTO state VALUES (?, ?)", (schema_key, _SCHEMA_VERSION))
     return len(changed)
 
 
@@ -437,13 +448,16 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
     terms = query_terms(query)
     if not terms or limit <= 0:
         return []
+    # A decision lookup only needs the desk log. Project notes may live on
+    # slow filesystems and should be discovered by a general notes search.
+    decision_path = str(_desk_log()) if kinds == ("decision",) else None
     try:
         conn = _connect()
     except (OSError, sqlite3.Error):
         return []
     try:
         try:
-            sync(conn)
+            sync(conn, decision_path=decision_path)
         except (OSError, sqlite3.Error):
             pass  # another process is writing; the existing index still answers
         aliases = _aliases()
@@ -453,7 +467,12 @@ def search(query: str, limit: int = 5, *, kinds: tuple[str, ...] | None = None,
             return conn.execute(
                 f"SELECT title, body, path, kind, date, bm25({table}, 3.0, 1.0) FROM {table} "
                 f"WHERE {table} MATCH ? {where} ORDER BY 6 LIMIT {most}", [match, *params]).fetchall()
-        rows = fetch("note", f"AND kind IN ({','.join('?' * len(kinds))})" if kinds else "", kinds or (), 80)
+        where = f"AND kind IN ({','.join('?' * len(kinds))})" if kinds else ""
+        params = kinds or ()
+        if decision_path is not None:
+            where += " AND path=?"
+            params += (decision_path,)
+        rows = fetch("note", where, params, 80)
         daily = [] if kinds else fetch("day", "", (), 20)
     except sqlite3.Error:
         return []
