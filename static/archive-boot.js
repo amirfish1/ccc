@@ -258,11 +258,15 @@
   }
   // A buffered copy keeps the source URL (callers tell direct reads apart by
   // it), status, headers and the time its headers arrived.
-  function bufferedCopy(response, bytes, headersAt) {
+  function bufferedCopy(response, bytes, headersAt, conditionalPoll) {
     const copy = new Response(bytes, {status: response.status,
       statusText: response.statusText, headers: response.headers});
     Object.defineProperty(copy, 'url', {value: response.url});
     copy._cccHeadersAt = headersAt;
+    // Response.json() on a synthetic response can queue a second body
+    // read behind unrelated browser tasks. Keep small polls available
+    // for same-turn decoding, without retaining large archive buffers.
+    if (conditionalPoll && bytes.byteLength <= 256 * 1024) copy._cccPollBytes = bytes;
     return copy;
   }
   // OPS-1118: a cross-origin GET carrying If-None-Match or X-CCC-* headers
@@ -443,7 +447,7 @@
           if (response && response.ok && response.status !== 304 && response.body
               && typeof response.arrayBuffer === 'function') {
             const headersAt = performance.now();
-            return bufferedCopy(response, await response.arrayBuffer(), headersAt);
+            return bufferedCopy(response, await response.arrayBuffer(), headersAt, conditionalPoll);
           }
           return response;
         } finally {
@@ -531,7 +535,7 @@
           }
           progress();
           const bytes = await readDirectBody(response, progress);
-          return {response: bufferedCopy(response, bytes, headersAt)};
+          return {response: bufferedCopy(response, bytes, headersAt, conditionalPoll)};
         }
         try { response.body?.cancel(); } catch (_) {}
         // 503: the reader is loading or declined this read; ask again soon.

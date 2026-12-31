@@ -5341,7 +5341,9 @@
           await opts.afterPaint;
           _perfPaintWaitMs = performance.now() - waitStart;
         }
-        let raw = await (r._cccArchiveParsedBody || r.json());
+        let raw = r._cccPollBytes
+          ? JSON.parse(new TextDecoder().decode(r._cccPollBytes))
+          : await (r._cccArchiveParsedBody || r.json());
         let packedBytes = r._cccArchivePackedBytes;
         if (packedBytes) delete r._cccArchivePackedBytes;
         const layered = raw?.history_layer !== undefined;
