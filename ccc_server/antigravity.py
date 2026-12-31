@@ -13,10 +13,12 @@ from ccc_server.kilo import (
     _parse_kilo_conversation,
     find_kilo_conversations,
 )
+import json
 import sqlite3
 import os
 import shlex
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -98,15 +100,93 @@ def live_cli_session_ids():
     return sids
 
 
+# A child idle longer than this is old enough for the archive snapshot to own it.
+_NATIVE_SUBAGENT_RECENT_S = 3600.0
+_native_subagent_lock = threading.Lock()
+_native_subagent_counts = {}
+_native_subagent_growth = [0]
+
+
+def _native_subagent_receipts(transcript):
+    """Receipt files a parent wrote for its in-process subagents, by child id."""
+    if not transcript:
+        return {}
+    try:
+        with os.scandir(Path(transcript).parent.parent / 'subagents') as entries:
+            return {entry.name[:-5]: entry.path for entry in entries
+                    if entry.name.endswith('.json')
+                    and _core._SESSION_UUID_RE.fullmatch(entry.name[:-5])}
+    except OSError:
+        return {}
+
+
+def note_native_subagents(session_id, transcript):
+    """Record launches seen while polling one open conversation."""
+    count = len(_native_subagent_receipts(transcript))
+    with _native_subagent_lock:
+        previous = _native_subagent_counts.get(session_id)
+        _native_subagent_counts[session_id] = count
+        if previous is not None and count > previous:
+            _native_subagent_growth[0] += count - previous
+
+
+def native_subagent_change_token():
+    """Only grows, so any client can compare it with its last value."""
+    return _native_subagent_growth[0]
+
+
+def _recent_native_subagents(parents, excluded):
+    """Yield (child, parent, proc, role) for launches the snapshot lacks.
+
+    Native subagents run inside the parent's process, so no process or CLI
+    log names them. The parent's receipt is the only early signal.
+    """
+    now = time.time()
+    queue = list(parents.items())
+    seen = set(parents)
+    while queue:
+        parent, proc = queue.pop()
+        receipts = _native_subagent_receipts(_core._antigravity_transcript_path(parent))
+        for child, receipt in receipts.items():
+            if child in seen:
+                continue
+            seen.add(child)
+            transcript = _core._antigravity_transcript_path(child)
+            stamps = []
+            for path in (receipt, transcript):
+                try:
+                    stamps.append(os.stat(path).st_mtime if path else 0)
+                except OSError:
+                    pass
+            if now - max(stamps, default=0) > _NATIVE_SUBAGENT_RECENT_S:
+                continue
+            queue.append((child, proc))  # A subagent can launch its own.
+            if child in excluded:
+                continue
+            try:
+                descriptor = json.loads(Path(receipt).read_text()).get('subagentDescriptor')
+                role = descriptor.get('role')
+            except (OSError, ValueError, AttributeError):
+                role = ''
+            role = ' '.join(role[:160].split()) if isinstance(role, str) else ''
+            yield child, parent, proc, role
+
+
 def archive_terminal_overlay(rows, *, existing_ids=None, process_reader=None):
     """Fill snapshot gaps from terminal-owned logs, without an archive scan."""
-    from ccc_server.engines import _antigravity_native_launch, _antigravity_response_state
+    from ccc_server.engines import (
+        _ANTIGRAVITY_LIVE_WINDOW_S,
+        _antigravity_native_launch,
+        _antigravity_response_state,
+    )
 
     existing = (_core._archive_overlay_existing_ids(rows)
                 if existing_ids is None else existing_ids)
     archived, trashed = _core._load_conversation_lifecycle_sets()
     excluded = existing | archived | trashed
     candidates = {}
+    parents = {}
+    launches = {}
     read_processes = _core.find_live_antigravity_processes if process_reader is None else process_reader
     for proc in read_processes():
         owned = {}
@@ -119,8 +199,13 @@ def archive_terminal_overlay(rows, *, existing_ids=None, process_reader=None):
         if not owned:
             owned = {sid: {} for sid in _command_session_ids(proc.get('command') or '')}
         for sid, meta in owned.items():
+            parents[sid] = proc
             if sid not in excluded:
                 candidates[sid] = (proc, meta)
+    # Parents already in the snapshot count too: only the child is missing.
+    for sid, parent, proc, role in _recent_native_subagents(parents, excluded):
+        candidates[sid] = (proc, {})
+        launches[sid] = (parent, role)
     if not candidates:
         return []
     names = _core._load_session_name_overrides()
@@ -132,10 +217,21 @@ def archive_terminal_overlay(rows, *, existing_ids=None, process_reader=None):
         path = _core._antigravity_transcript_path(sid)
         tail = _core._extract_antigravity_tail_meta(path) if path else {}
         tail = tail or {}
-        cwd = pins.get(sid) or meta.get('cwd') or proc.get('cwd') or tail.get('cwd') or ''
-        parent, native_role, native_prompt = _antigravity_native_launch(sid, tail, parent_tails)
-        prompt = (tail.get('first_message') or native_prompt).strip()
         stamp = tail.get('last_meaningful_ts') or time.time()
+        if sid in launches:
+            # The process belongs to the parent: borrow its folder only as a
+            # fallback, and never offer its pid as the child's.
+            parent, native_role = launches[sid]
+            native_prompt = tail.get('native_launch_prompt') or ''
+            cwd = pins.get(sid) or tail.get('cwd') or proc.get('cwd') or ''
+            pid = None
+            is_live = time.time() - stamp < _ANTIGRAVITY_LIVE_WINDOW_S
+        else:
+            parent, native_role, native_prompt = _antigravity_native_launch(sid, tail, parent_tails)
+            cwd = pins.get(sid) or meta.get('cwd') or proc.get('cwd') or tail.get('cwd') or ''
+            pid = proc['pid']
+            is_live = True
+        prompt = (tail.get('first_message') or native_prompt).strip()
         title = names.get(sid) or titles.get(sid) or native_role or prompt[:80] or 'Antigravity session'
         out.append({
             'id': sid, 'session_id': sid, 'source': 'antigravity', 'engine': 'antigravity',
@@ -145,14 +241,14 @@ def archive_terminal_overlay(rows, *, existing_ids=None, process_reader=None):
             'folder_path': cwd, 'folder_label': Path(cwd).name if cwd else 'Antigravity',
             'session_cwd': cwd, 'session_cwd_exists': bool(cwd and Path(cwd).is_dir()),
             'pinned_repo': bool(pins.get(sid)), 'jsonl_path': str(path) if path else '',
-            'mtime': stamp, 'modified': stamp, 'is_live': True, 'spawn_pid': proc['pid'],
+            'mtime': stamp, 'modified': stamp, 'is_live': is_live, 'spawn_pid': pid,
             'archived': False, 'trashed': False,
             'model': tail.get('model') or meta.get('model') or '',
             'last_event_type': tail.get('last_event_type'),
             'last_assistant_text': tail.get('last_assistant_text'),
             'session_state': _antigravity_response_state(
                 tail.get('last_assistant_text'), tail.get('turn_complete')),
-            **_core._antigravity_activity_fields_from_tail(tail, True, session_id=sid),
+            **_core._antigravity_activity_fields_from_tail(tail, is_live, session_id=sid),
             'can_headless_resume': bool(
                 _core._antigravity_cli_conversation_path(sid).is_file()),
             'can_app_resume': bool(_core._antigravity_app_conversation_path(sid)),

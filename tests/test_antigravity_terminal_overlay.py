@@ -2,7 +2,9 @@
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import threading
+import time
 
 import pytest
 
@@ -263,3 +265,63 @@ def test_native_launch_requires_parent_receipt_at_the_invoke_result_step(tmp_pat
     assert rows[SID]['turn_driver']['id'] == OLD
     assert rows[peer]['parent_session_id'] == ''
     assert rows[peer]['display_name'] == 'Antigravity session'
+
+
+@pytest.fixture
+def native_child(terminal, tmp_path, monkeypatch):
+    """A live parent (SID) that launched one subagent inside its own process."""
+    child = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    paths = {}
+    for sid in (SID, child):
+        logs = tmp_path / 'brain' / sid / '.system_generated' / 'logs'
+        logs.mkdir(parents=True)
+        paths[sid] = logs / 'transcript_full.jsonl'
+        paths[sid].touch()
+    receipts = paths[SID].parent.parent / 'subagents'
+    receipts.mkdir()
+    receipt = receipts / f'{child}.json'
+    receipt.write_text(json.dumps({
+        'conversationId': child, 'subagentDescriptor': {'role': 'Release checker'}}))
+    monkeypatch.setattr(server, '_antigravity_transcript_path', paths.get)
+    monkeypatch.setattr(server, '_extract_antigravity_tail_meta', lambda p: {
+        'native_launch_sender': SID, 'native_launch_prompt': 'Check the release.',
+        'last_meaningful_ts': time.time(), 'cwd': str(terminal),
+    })
+    return child, paths[child], receipt
+
+
+def test_native_subagent_of_a_listed_parent_appears_before_the_rebuild(native_child):
+    child, transcript, _ = native_child
+    rows = antigravity.archive_terminal_overlay([{'session_id': SID}])
+    assert [row['session_id'] for row in rows] == [child]
+    row = rows[0]
+    assert row['parent_session_id'] == SID
+    assert row['display_name'] == 'Release checker'
+    assert row['first_message'] == 'Check the release.'
+    assert row['jsonl_path'] == str(transcript)
+    assert row['is_live']
+    assert row['spawn_pid'] is None  # the pid is the parent's
+
+
+def test_listed_or_old_native_subagents_are_not_read(native_child, monkeypatch):
+    child, transcript, receipt = native_child
+    monkeypatch.setattr(server, '_extract_antigravity_tail_meta', lambda p: pytest.fail('excluded row'))
+    known = [{'session_id': SID}, {'session_id': child}]
+    assert antigravity.archive_terminal_overlay(known) == []
+    old = time.time() - antigravity._NATIVE_SUBAGENT_RECENT_S - 60
+    for path in (transcript, receipt):
+        os.utime(path, (old, old))
+    assert antigravity.archive_terminal_overlay([{'session_id': SID}]) == []
+
+
+def test_new_native_subagent_moves_the_spawn_token_once(native_child):
+    child, _, receipt = native_child
+    transcript = server._antigravity_transcript_path(SID)
+    antigravity._native_subagent_counts.pop(SID, None)
+    start = antigravity.native_subagent_change_token()
+    antigravity.note_native_subagents(SID, transcript)  # existing ones are the baseline
+    assert antigravity.native_subagent_change_token() == start
+    receipt.with_name(f'{OLD}.json').write_text('{}')
+    for _ in range(2):
+        antigravity.note_native_subagents(SID, transcript)
+        assert antigravity.native_subagent_change_token() == start + 1

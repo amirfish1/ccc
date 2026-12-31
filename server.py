@@ -40478,6 +40478,8 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 status.update(_gemini_activity_fields_from_tail(tail, status.get("live")))
             elif is_antigravity_status:
                 path = _antigravity_transcript_path(sid)
+                from ccc_server.antigravity import note_native_subagents
+                note_native_subagents(sid, path)
                 tail = _extract_antigravity_tail_meta(path) if path else {}
                 status.update(_antigravity_activity_fields_from_tail(tail, status.get("live"), session_id=sid))
             elif is_hermes_status:

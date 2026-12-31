@@ -318,4 +318,6 @@ def _spawn_registry_change_token():
         mem = len(_core._spawned_sessions)
     except Exception:
         mem = 0
-    return disk + mem
+    # Antigravity subagents run inside their parent and never register here.
+    from ccc_server.antigravity import native_subagent_change_token
+    return disk + mem + native_subagent_change_token()
