@@ -538,6 +538,28 @@ test('a live reader whose read makes no progress is hedged after the hedge limit
   assert.ok(settled._cccDirectLeg.pings>=2);
 });
 
+test('a buffered poll updates the visible list without reading the synthetic stream again', async () => {
+  const key = '/api/conversations/list?window=8h&stale_ok=1';
+  const sharedState = {
+    archiveLoaded:true, archiveDataWindow:'8h', _dashBootSent:true,
+    _archiveAllData:new Map([[key, [{id:'old'}]]]), _archiveAllEtag:new Map([[key, '"old"']]),
+    _archiveAllDelta:new Map(), _archiveAllInflight:new Map(),
+  };
+  const context = {
+    sharedState, window:{}, performance, URLSearchParams, AbortController, TextDecoder,
+    setTimeout:()=>0, clearTimeout(){}, _clientLog(){}, _scheduleArchiveSidebarCache(){},
+    backgroundApiFetch:async()=>({
+      ok:true, status:200, headers:new Headers(),
+      _cccPollBytes:new TextEncoder().encode('{"conversations":[{"id":"café"}]}'),
+      json(){ throw Error('unexpected second read'); },
+    }),
+  };
+  vm.runInNewContext(archiveLoader, context);
+  const rows = await context.loadArchiveAll({window:'8h'});
+  assert.equal(rows[0].id, 'café');
+  assert.equal(sharedState._archiveAllData.get(key)[0].id, 'café');
+});
+
 test('conditional background polls release a header stall with or without the reader', async () => {
   const setup = (direct) => {
     let now = 0;
@@ -573,6 +595,19 @@ test('conditional background polls release a header stall with or without the re
   };
   const url = '/api/conversations/list?window=1d&stale_ok=1';
   const init = {headers: {'If-None-Match': '"sidebar"'}};
+  for (const size of [137531, 256 * 1024 + 1]) {
+    const {run} = setup(true);
+    const body = JSON.stringify({title:'café'}).padEnd(size - 1);
+    run.window.__fetchImpl = async () => new Response(body);
+    const response = await run.window.__cccListFetch(url, init, null, true);
+    assert.equal(response._cccDirectLeg.bytes, size);
+    if (size === 137531) {
+      assert.equal(new TextDecoder().decode(response._cccPollBytes), body);
+    } else {
+      assert.equal(response._cccPollBytes, undefined);
+    }
+    assert.deepEqual(await response.json(), {title:'café'});
+  }
   for (const direct of [true, false]) {
     const stalled = setup(direct);
     const result = stalled.run.window.__cccListFetch(url, init, (_, options) => stalled.wait(options), true);
