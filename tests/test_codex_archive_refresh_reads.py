@@ -113,3 +113,45 @@ def test_engine_bodies_come_in_archive_order_without_other_engines(monkeypatch, 
     plan = con.execute("EXPLAIN QUERY PLAN SELECT rowid FROM rows WHERE variant=? AND identity>=? AND identity<?",
                        ("v", "a", "b")).fetchall()
     assert "COVERING INDEX sqlite_autoindex_rows_1" in plan[0][3]
+
+
+def test_compact_refresh_validates_digests_and_preserves_mixed_order(tmp_path, monkeypatch):
+    target = tmp_path / "cache.json"
+    rows = [{"engine": engine, "id": str(i), "title": "sample"}
+            for i, engine in enumerate(["codex", "eve", "codex", "claude"])]
+
+    def save(stamp, base=None):
+        data = {"entries": {"v": {"cached_at": stamp, "conversations": rows}}}
+        assert archive_store.save(target, data, complete=True, base_entry=base)
+
+    def read(**options):
+        return archive_store.load(target, key="v", **options)["entries"]["v"]
+
+    save(1)
+    index = read(row_index=True)
+    original = archive_store._load_engine_bodies
+    queried = []
+
+    def trace(con, key, engines, **kwargs):
+        queried.append(set(engines))
+        return original(con, key, engines, **kwargs)
+
+    monkeypatch.setattr(archive_store, "_load_engine_bodies", trace)
+    mixed = read(reuse_engines={"eve", "codex"}, reuse_index=index)
+    assert mixed["conversations"] == rows[:3]
+    assert queried == [{"eve"}]
+
+    with sqlite3.connect(archive_store.database_path(target)) as con:
+        con.execute("UPDATE codex_refresh SET compressed=(SELECT compressed FROM codex_refresh LIMIT 1)")
+    fallback = read(reuse_engines={"codex"}, reuse_index=index)
+    assert fallback["conversations"] == [rows[0], rows[2]]
+    assert fallback["_rebuild_codex"] and queried[-1] == {"codex"}
+    index.update(_rebuild_codex=True, conversations=rows.copy())
+    save(2, index)
+    rows.pop(0)
+    rows[1] = dict(rows[1], title="changed")
+    save(3)
+    assert read(reuse_engines={"codex"}, reuse_index=index)["conversations"] == [rows[1]]
+    assert queried[-1] == {"codex"}  # stale generation
+    assert read(reuse_engines={"codex"}, reuse_index=read(row_index=True))["conversations"] == [rows[1]]
+    assert queried[-1] == set()

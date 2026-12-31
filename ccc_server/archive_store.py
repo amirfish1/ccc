@@ -186,6 +186,10 @@ def _connect(cache_file, *, write=False, shared_reader=False, wal_autocheckpoint
                 ON rows(variant, activity, sticky, sid, parent, position);
             CREATE INDEX IF NOT EXISTS rows_sticky
                 ON rows(variant, sid, parent, position) WHERE sticky=1;
+            CREATE TABLE IF NOT EXISTS codex_refresh (
+                variant TEXT NOT NULL, identity TEXT NOT NULL, compressed BLOB NOT NULL,
+                PRIMARY KEY (variant, identity)
+            );
             CREATE TABLE IF NOT EXISTS session_inventory (
                 variant TEXT NOT NULL, identity TEXT NOT NULL,
                 digest TEXT NOT NULL, body TEXT NOT NULL,
@@ -382,6 +386,11 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
             stable = None
             if base_entry is not None and not point_update:
                 stable = _stable_positions((rid for rid, _ in rows), existing)
+            # A legacy or damaged copy is rebuilt once, when the engine
+            # refresh has already materialized the full set of Codex rows.
+            rebuild_codex = (base_entry or {}).get('_rebuild_codex', False)
+            if rebuild_codex:
+                con.execute('DELETE FROM codex_refresh WHERE variant=?', (key,))
             seen = set()
             for index, (rid, row) in enumerate(rows):
                 if stable is not None:
@@ -393,7 +402,8 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
                         index = next_position
                         next_position += 1
                 seen.add(rid)
-                if rid in existing and rid in base_rows and (
+                pack = rebuild_codex and rid.startswith('["codex",')
+                if not pack and rid in existing and rid in base_rows and (
                         row is base_rows[rid] or row == base_rows[rid]):
                     digest, position = existing[rid]
                     if ((projections_current or (inventory.get(rid) == INVENTORY_VERSION + digest
@@ -410,6 +420,9 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
                 body = json.dumps(row, separators=(',', ':'), sort_keys=True)
                 digest = hashlib.sha256(body.encode()).hexdigest()
                 same_body = existing.get(rid, (None,))[0] == digest
+                if pack or (not same_body and rid.startswith('["codex",')):
+                    con.execute('INSERT OR REPLACE INTO codex_refresh VALUES(?,?,?)',
+                                (key, rid, zlib.compress(body.encode(), 1)))
                 attention_digest = ATTENTION_VERSION + digest
                 if (not same_body if projections_current else attention.get(rid) != attention_digest):
                     projected = json.dumps(attention_row(row), separators=(',', ':'), sort_keys=True)
@@ -464,6 +477,8 @@ def save(cache_file, snapshot, *, complete=False, sidebar_key=None, sidebar_page
                             'SELECT rowid FROM rows WHERE variant=? AND identity=?', (key, rid),
                         ).fetchone()
                         previous_changed.add(old_rowid)
+                con.executemany('DELETE FROM codex_refresh WHERE variant=? AND identity=?',
+                                ((key, rid) for rid in removed if rid.startswith('["codex",')))
                 con.executemany('DELETE FROM rows WHERE variant=? AND identity=?',
                                 ((key, rid) for rid in removed))
                 inventory_keys = existing.keys() if projections_current else inventory.keys()
@@ -822,7 +837,32 @@ def _index_records(con, key):
                 con, archive_read_ahead.ROW_ORDER, range(batch[-1][3] + 1, last + 1), (key,))
 
 
-def _load_engine_bodies(con, key, engines):
+def _compact_codex_rows(con, key, index):
+    """Scan one small table in page order instead of thousands of scattered bodies.
+
+    The caller has already read the canonical index in archive order. A
+    previous writer may not maintain this projection. Match the entire set
+    and every uncompressed digest before trusting it, even after a downgrade.
+    """
+    expected = {rid: digest for rid, (digest, _) in index.items() if rid.startswith('["codex",')}
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_refresh'").fetchone():
+        return None
+    rows = {}
+    try:
+        for rid, packed in con.execute(
+                'SELECT identity,compressed FROM codex_refresh NOT INDEXED WHERE variant=?', (key,)):
+            body = zlib.decompress(packed)
+            if hashlib.sha256(body).hexdigest() != expected.get(rid):
+                return None
+            rows[rid] = json.loads(body)
+    except (zlib.error, ValueError, TypeError):
+        return None
+    if len(rows) != len(expected):
+        return None
+    return [(index[rid][1], rows[rid]) for rid in expected]
+
+
+def _load_engine_bodies(con, key, engines, *, positioned=None):
     """Read some engines' rows in archive order without visiting the others.
 
     Walking the position index fetched every engine's row to test its
@@ -837,7 +877,7 @@ def _load_engine_bodies(con, key, engines):
             "SELECT rowid FROM rows WHERE variant=? AND identity>=? AND identity<?",
             (key, prefix + ",", prefix + "-")))
     rowids.sort()
-    rows = []
+    rows = positioned or []
     ahead = False
     for offset in range(0, len(rowids), 192):
         if not ahead and cold:
@@ -1621,7 +1661,7 @@ class _RowIndexEntry(dict):
 
 
 def load(cache_file, *, hot=False, key=None, now=None, row_index=False, metadata_only=False,
-         reuse_engines=None, include_signature_maps=True, reuse_hot=None, retain_hot_tokens=False,
+         reuse_engines=None, reuse_index=None, include_signature_maps=True, reuse_hot=None, retain_hot_tokens=False,
          checkpoint=None):
     """Read metadata and requested row bodies, with ancestor context.
 
@@ -1670,7 +1710,16 @@ def load(cache_file, *, hot=False, key=None, now=None, row_index=False, metadata
                 rows = _load_hot_bodies(con, variant, now, reuse=reuse_hot, stamp=stamp,
                                         retain_tokens=retain_hot_tokens, checkpoint=checkpoint)
             elif reuse_engines:
-                rows = _load_engine_bodies(con, variant, reuse_engines)
+                engines = set(reuse_engines)
+                compact = None
+                if ('codex' in engines and reuse_index is not None
+                        and reuse_index.get('cached_at') == stamp and '_row_index' in reuse_index):
+                    compact = _compact_codex_rows(con, variant, reuse_index['_row_index'])
+                    if compact is None:
+                        entry['_rebuild_codex'] = True
+                    else:
+                        engines.remove('codex')
+                rows = _load_engine_bodies(con, variant, engines, positioned=compact)
             else:
                 bodies = con.execute('SELECT body FROM rows WHERE variant=? ORDER BY position', (variant,))
                 rows = _decode_full_bodies(bodies)

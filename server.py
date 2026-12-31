@@ -24283,7 +24283,7 @@ def _archive_compute_rows(key, cache_options, serve_generation=None, progress_st
                         _sp = time.perf_counter()
                         reuse_source = merged
                         if indexed and refresh_engines:
-                            scoped = _archive_refresh_read(key, reuse_engines=refresh_engines)
+                            scoped = _archive_refresh_read(key, reuse_engines=refresh_engines, reuse_index=indexed)
                             if not scoped or scoped["cached_at"] != entry["cached_at"]:
                                 raise RuntimeError("archive response changed before the engine refresh")
                             from ccc_server import archive_store
@@ -24291,6 +24291,8 @@ def _archive_compute_rows(key, cache_options, serve_generation=None, progress_st
                             indexed = dict(indexed, conversations=[
                                 engine_rows.get(archive_store.identity(r), r) for r in indexed["conversations"]
                             ])
+                            if scoped.get("_rebuild_codex"):
+                                indexed["_rebuild_codex"] = True
                             reuse_source = scoped["conversations"]
                         if "hermes" in refresh_engines:
                             merged = _archive_merge_engine_rows(
