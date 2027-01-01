@@ -200,9 +200,15 @@ test('desktop and phone render only locally attributed work and retain ticket/se
     });
     for (const width of [1100, 390]) {
       await page.setViewport({width,height:760});
-      const decisionRows = await page.$$eval('section[data-workers-cat="needs-you"] [data-workers-ticket]', nodes => nodes.map(n => n.dataset.workersTicket));
-      assert.equal(decisionRows.length, 13);
-      assert.equal(new Set(decisionRows).size, 13);
+      const decisionsIn = category => page.$$eval(
+        `section[data-workers-cat="${category}"] [data-workers-ticket]`,
+        nodes => nodes.map(n => n.dataset.workersTicket)
+      );
+      const active = await decisionsIn('needs-you');
+      const pending = await decisionsIn('decision-backlog');
+      assert.equal(active.length, 10);
+      assert.equal(pending.length, 3);
+      assert.deepEqual([...active, ...pending].sort(), Array.from({length:13}, (_, i) => 'DECIDE-' + i).sort());
       assert.equal(await page.$eval('[data-workers-ticket="DECIDE-0"] a', el => el.href), 'https://example.test/?ticket=DECIDE-0');
       assert.ok(await page.$('section[data-workers-cat="working"] [data-workers-ticket="EXAMPLE-1"]'));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
