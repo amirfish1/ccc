@@ -11876,6 +11876,9 @@
         sidEl.innerHTML = '';
       }
     }
+    // SMALL-BUGS-151: "Find in session list" shows whenever the id does.
+    const locateEl = pane.querySelector('[data-role="locate-session"]');
+    if (locateEl) locateEl.hidden = !sidEl?.dataset.copyRowSessionId;
     let driverEl = pane.querySelector('[data-role="pane-driver"]');
     if (!driverEl) {
       driverEl = document.createElement('span');
@@ -11914,6 +11917,8 @@
         mobileTitleEl.hidden = !name;
         _markMobileHeaderTitle(mobileTitleEl, name);
       }
+      const mobileLocateEl = document.querySelector('.mobile-conv-locate');
+      if (mobileLocateEl) mobileLocateEl.hidden = !sidEl?.dataset.copyRowSessionId;
     }
     // Mirror the active pane's breadcrumb into the global toolbar slot
     // (#cccBreadcrumb). In single-pane mode the in-pane header is CSS-

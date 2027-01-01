@@ -11046,6 +11046,12 @@
     return id && !/^(?:backlog-issue-|xrepo-issue-|spawning-|__)/.test(id) ? id : '';
   }
 
+  // SMALL-BUGS-151: the header button beside the session id (phone: beside the name).
+  document.addEventListener('click', ev => {
+    const button = ev.target.closest?.('[data-role="locate-session"]');
+    if (button) locateSessionInSidebar(_sessionLocationId(button));
+  });
+
   function renameMobileSession(row) {
     if (!row || !row.id) return;
     startStatusRailTitleRename({

@@ -1,0 +1,1 @@
+- A "Find in session list" button beside the open session's id (beside its name on phones) scrolls the list to that session and highlights it.

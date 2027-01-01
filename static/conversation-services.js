@@ -585,6 +585,8 @@
     if (paneTitle) paneTitle.textContent = '';
     const paneSid = clone.querySelector('[data-role="pane-session-id"]');
     if (paneSid) { paneSid.hidden = true; paneSid.innerHTML = ''; delete paneSid.dataset.copyRowSessionId; }
+    const paneLocate = clone.querySelector('[data-role="locate-session"]');
+    if (paneLocate) paneLocate.hidden = true;
     const paneAvatar = clone.querySelector('[data-role="pane-avatar"]');
     if (paneAvatar) paneAvatar.innerHTML = '';
     const bgPalette = clone.querySelector('[data-role="conv-bg-palette"]');

@@ -3558,6 +3558,30 @@
   .conv-pane-session-id code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }
   .conv-pane-session-id:hover { color: var(--text); }
   .conv-pane-session-id.copied { color: var(--green); }
+  /* SMALL-BUGS-151: sits right after the id. A sibling of the clipped title
+     wrap, so a long name can never push it out of view. */
+  .conv-locate-btn {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .conv-locate-btn[hidden], .mobile-conv-locate,
+  body.conversation-popout .conv-locate-btn,
+  body.ccc-simple-mode .conv-locate-btn { display: none; }
+  .conv-locate-btn:hover { color: var(--text); background: var(--surface-2); }
+  .conv-pane-titlebar .conv-pane-title-wrap:has(+ .conv-pane-locate:not([hidden])) { flex-grow: 0; flex-shrink: 1; }
+  @media (pointer: coarse) {
+    .conv-pane-locate { width: 44px; height: 44px; }
+  }
   /* CCC-129: desktop headers lead with the session name, like the phone
      toolbar title. */
   @media (min-width: 1201px), (min-width: 701px) and (pointer: fine), (min-width: 701px) and (pointer: none) {
@@ -34666,6 +34690,12 @@ body.has-img-lightbox-open .ffv-overlay { visibility: hidden; }
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  body:not(.ccc-simple-mode):not(.conversation-popout) #convToolbar .mobile-conv-locate:not([hidden]) {
+    order: -98;
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
   }
   body:not(.ccc-simple-mode) #convToolbar .mobile-actions-wrap { order: 100; margin-left: 0; flex: 0 0 auto; }
   body:not(.ccc-simple-mode) #convToolbar button.mobile-actions-btn {
