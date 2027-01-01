@@ -1,0 +1,1 @@
+- Settings > Engines no longer shows a percentage from a usage window that has ended, and the Claude weekly figure stays visible, marked stale, when usage checks keep failing.

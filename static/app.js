@@ -53575,12 +53575,18 @@
     if (!u) return null;
     const short = engine === 'claude' ? u.five_hour : u.session;
     const week = engine === 'claude' ? u.seven_day : u.weekly;
-    const num = w => (w && typeof w.pct === 'number') ? Math.max(0, Math.min(100, w.pct)) : null;
+    // Same rule as `ccc quota`: an old reading of a window that has since ended
+    // says nothing about now, so it gives no percentage and no reset.
+    const ended = w => !!u.stale && !!w && Date.parse(w.resets_at || '') <= Date.now();
+    const num = w => (w && typeof w.pct === 'number' && !ended(w)) ? Math.max(0, Math.min(100, w.pct)) : null;
     const s = num(short), w = num(week);
-    if (s == null && w == null) return null;
+    if (s == null && w == null) {
+      const last = [week, short].find(x => x && typeof x.pct === 'number');
+      return last ? { session: null, weekly: null, worst: 0, resets: '', stale: true, endedAt: last.resets_at } : null;
+    }
     const worst = Math.max(s == null ? 0 : s, w == null ? 0 : w);
     return { session: s, weekly: w, worst,
-      resets: (week && week.resets_at) || (short && short.resets_at) || '',
+      resets: (!ended(week) && week && week.resets_at) || (!ended(short) && short && short.resets_at) || '',
       stale: !!u.stale };
   }
 
@@ -53648,6 +53654,10 @@
       }
       return _engHubPill('muted', 'Usage not tracked', 'CCC has no quota signal for this engine.');
     }
+    if (u.endedAt) {
+      const day = new Date(u.endedAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
+      return _engHubPill('muted', 'Usage unknown', 'The last reading covers a usage window that ended ' + day + '.');
+    }
     const pct = Math.round(u.worst);
     const level = pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : 'ok';
     const bits = [];
@@ -53655,9 +53665,10 @@
     if (u.weekly != null) bits.push('Week ' + Math.round(u.weekly) + '%');
     const reset = _engHubResetLabel(u.resets);
     if (reset) bits.push(reset);
+    if (u.stale) bits.push('stale: no recent reading');
     return '<span class="eng-usage is-' + level + '" title="' + escapeHtml(bits.join(' · ')) + '">'
       + '<span class="eng-usage-bar"><span class="eng-usage-fill" style="width:' + Math.max(3, pct) + '%"></span></span>'
-      + '<span class="eng-usage-text">' + (pct >= 100 ? 'Limit reached' : (100 - pct) + '% left') + '</span></span>';
+      + '<span class="eng-usage-text">' + (pct >= 100 ? 'Limit reached' : (100 - pct) + '% left') + (u.stale ? ' (stale)' : '') + '</span></span>';
   }
 
   function _engHubCmd(label, cmd) {

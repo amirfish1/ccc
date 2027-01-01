@@ -2261,6 +2261,7 @@ def usage_pace_payload(live=None, now_epoch=None):
             "elapsed_h": 0.0,
             "total_h": 0.0,
             "source": (live or {}).get("source"),
+            "stale": bool((live or {}).get("stale")),
         }
     now_local = datetime.fromtimestamp(now_epoch, tz=timezone.utc).astimezone(week_start.tzinfo)
     resets_local = resets_at.astimezone(week_start.tzinfo)
@@ -2284,6 +2285,7 @@ def usage_pace_payload(live=None, now_epoch=None):
         "work_start_hour": h_start,
         "work_end_hour": h_end,
         "source": (live or {}).get("source"),
+        "stale": bool((live or {}).get("stale")),
         "codex": _core.codex_usage_pace_payload(now_epoch=now_epoch),
     }
 
@@ -2419,38 +2421,74 @@ def kimi_usage_pace_payload(kimi=None, now_epoch=None):
 
 
 def _live_weekly_usage(now_epoch=None):
-    """Read the last real usage value. Prefer fresh native snapshots, falling
-    back to the legacy menu-bar cache only when native data is absent or stale.
+    """Read the last real usage value: a fresh native snapshot, else the newer
+    of the legacy menu-bar cache and the last native snapshot. A reading past
+    the fresh limit keeps its numbers, marked ``stale``, until the window they
+    describe ends (the rule `ccc quota` uses).
     Returns
-    {weekly_pct, weekly_resets_at, session_pct, sonnet_pct} (any may be None),
-    or None if the cache is missing/unreadable."""
+    {weekly_pct, weekly_resets_at, session_pct, sonnet_pct, stale} (any may be
+    None), or None when no reading describes the current week."""
+    if now_epoch is None:
+        now_epoch = time.time()
     native = _core._latest_native_usage_snapshot(
-        now_epoch=now_epoch,
-        max_age_secs=_core._USAGE_NATIVE_FRESH_SECS,
-        require_claude=True,
+        now_epoch=now_epoch, require_claude=True,
     )
-    if native:
-        return _core._live_usage_from_snapshot(native)
+    fresh_secs = _core._USAGE_NATIVE_FRESH_SECS
+    if native and native["_age_secs"] <= fresh_secs:
+        return {**_core._live_usage_from_snapshot(native), "stale": False}
+    last = None
+    if native and not _usage_window_ended(
+            (native.get("seven_day") or {}).get("resets_at"), now_epoch):
+        last = {**_core._live_usage_from_snapshot(native), "stale": True}
+        # The shorter windows can end while the week is still running.
+        sonnet_reset = (native.get("seven_day_sonnet") or {}).get("resets_at")
+        if _usage_window_ended(last["session_resets_at"], now_epoch):
+            last["session_pct"] = last["session_resets_at"] = None
+        if _usage_window_ended(last["fable_resets_at"], now_epoch):
+            last["fable_pct"] = last["fable_resets_at"] = None
+        if _usage_window_ended(sonnet_reset, now_epoch):
+            last["sonnet_pct"] = None
+    legacy, legacy_epoch = _legacy_weekly_usage(now_epoch)
+    if legacy and (last is None or now_epoch - legacy_epoch < native["_age_secs"]):
+        legacy["stale"] = now_epoch - legacy_epoch > fresh_secs
+        return legacy
+    return last
+
+
+def _usage_window_ended(resets_at, now_epoch):
+    resets = _stats_parse_ts(resets_at)
+    return resets is not None and resets.timestamp() <= now_epoch
+
+
+def _legacy_weekly_usage(now_epoch):
+    """(usage, reading epoch) from the menu-bar cache, or (None, None) when it
+    is missing, unreadable or describes a week that has ended."""
     try:
         with _core._WEEKLY_PCT_FILE.open("r") as f:
             data = json.load(f)
+            file_epoch = os.fstat(f.fileno()).st_mtime
     except (OSError, json.JSONDecodeError, ValueError):
-        return None
+        return None, None
     usage = (data.get("usage") or {}) if isinstance(data, dict) else {}
     sd = usage.get("seven_day") or {}
     fh = usage.get("five_hour") or {}
     sonnet = usage.get("seven_day_sonnet") or {}
+    if _usage_window_ended(sd.get("resets_at"), now_epoch):
+        return None, None
+    session_ended = _usage_window_ended(fh.get("resets_at"), now_epoch)
+    fetched_at = data.get("fetched_at") if isinstance(data, dict) else None
+    fetched = _stats_parse_ts(fetched_at)
     return {
         "weekly_pct": sd.get("utilization"),
         "weekly_resets_at": sd.get("resets_at"),
-        "session_pct": fh.get("utilization"),
-        "session_resets_at": fh.get("resets_at"),
+        "session_pct": None if session_ended else fh.get("utilization"),
+        "session_resets_at": None if session_ended else fh.get("resets_at"),
         "sonnet_pct": sonnet.get("utilization"),
         "fable_pct": None,
         "fable_resets_at": None,
-        "fetched_at": data.get("fetched_at") if isinstance(data, dict) else None,
+        "fetched_at": fetched_at,
         "source": "legacy",
-    }
+    }, fetched.timestamp() if fetched else file_epoch
 
 
 def _weekly_usage_block():
@@ -2530,7 +2568,9 @@ def _weekly_usage_block():
         for t in deduped
     )
     real_pct = (live or {}).get("weekly_pct")
-    if isinstance(real_pct, (int, float)) and real_pct > 0 and claude_tokens > 0 and week_start_dt:
+    stale = bool((live or {}).get("stale"))
+    # An old percentage paired with the current token count would skew the rate.
+    if not stale and isinstance(real_pct, (int, float)) and real_pct > 0 and claude_tokens > 0 and week_start_dt:
         if _core._save_weekly_calibration(week_start_dt, claude_tokens, real_pct):
             cal = _core._weekly_pct_calibration()
     if not cal:
@@ -2566,6 +2606,7 @@ def _weekly_usage_block():
         "source": (live or {}).get("source"),
         "calibrated_at": cal.get("calibrated_at"),
         "fetched_at": (live or {}).get("fetched_at"),
+        "stale": stale,
         "projected_pct": pace.get("projected_pct"),
         "week_start": pace.get("week_start"),
         "week_start_source": pace.get("week_start_source"),

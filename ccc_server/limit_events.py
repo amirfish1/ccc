@@ -160,7 +160,9 @@ def claude_stop(sid, path):
         else:
             window = "weekly" if weekly or _exhausted(live.get("weekly_pct")) else "five_hour"
             reset = _epoch(live.get("weekly_resets_at" if window == "weekly" else "session_resets_at"), detected)
-            if reset is None and not exhausted:
+            # A stale reading has dropped an ended session window, so its missing
+            # session reset does not mean the weekly window is the one that hit.
+            if reset is None and not exhausted and not live.get("stale"):
                 reset = _epoch(live.get("weekly_resets_at"), detected)
                 if reset:
                     window = "weekly"

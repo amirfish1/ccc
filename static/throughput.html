@@ -5261,20 +5261,21 @@
         const pct = d.display_pct;
         setWeeklyPctText(document.getElementById('weekly-pct'), pct);
         setWeeklyFill(document.getElementById('weekly-gauge-fill'), pct);
+        markMeterStale(document.querySelector('.weekly-meter-claude'), document.getElementById('weekly-pct'), d.stale, 'Claude');
         const bits = [];
         const syncBits = [];
         const resetBits = [];
         if (d.real_pct != null) {
           const value = `Claude ${Math.round(d.real_pct)}% synced`;
           syncBits.push(value);
-          bits.push(`${value} from claude.ai`);
+          bits.push(`${value} from claude.ai${d.stale ? ' (stale)' : ''}`);
         }
         if (d.est_pct != null) {
           const value = `~${d.est_pct.toFixed(0)}% live`;
           syncBits.push(value);
           bits.push(`Claude ${value} estimate`);
         }
-        if (d.projected_pct != null) {
+        if (d.projected_pct != null && !d.stale) {
           const value = `Claude ${Math.round(d.projected_pct)}% projected`;
           resetBits.push(value);
           bits.push(`${value} at reset`);
@@ -5287,6 +5288,7 @@
           fableMeter.style.display = 'grid';
           setWeeklyPctText(document.getElementById('weekly-fable-pct'), d.fable_pct);
           setWeeklyFill(document.getElementById('weekly-fable-fill'), d.fable_pct);
+          markMeterStale(fableMeter, document.getElementById('weekly-fable-pct'), d.stale, 'Fable');
           bits.push(`Fable scoped ${Math.round(d.fable_pct)}%`);
         } else if (fableMeter) {
           fableMeter.style.display = 'none';
