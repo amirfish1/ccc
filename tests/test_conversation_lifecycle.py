@@ -707,6 +707,44 @@ def test_bulk_archive_expands_and_deduplicates_groups(archive_group_state):
     assert set(repeated["unchanged"]) == archive_group_state
 
 
+def test_bulk_archive_puts_away_ticket_linked_sessions(archive_group_state, tmp_path, monkeypatch):
+    from ccc_server import idea_tickets
+
+    monkeypatch.setattr(server, "COMMAND_CENTER_STATE_DIR", tmp_path)
+    idea_tickets._mutate(lambda data: (
+        data["tickets"].update({"DEMO-1": {"queue": "DEMO", "sessions": ["origin"], "closed": False}}),
+        data["sessions"].update({"origin": {"ref": "DEMO-1"}}),
+    ))
+
+    def put_away():
+        return idea_tickets.idea_ticket_rows_map()["origin"]["explicitly_archived"]
+
+    # Automatic archiving is not the owner putting the row away.
+    server._set_conversations_archived(["origin"], True, source="autopilot")
+    assert put_away() is False
+
+    # Rows that are already archived but still showing are repaired as well.
+    status, body = _post_json("/api/conversations/archive-bulk", {
+        "session_ids": ["origin"], "archived": True,
+    })
+    assert status == 200
+    assert "origin" in body["unchanged"]
+    assert put_away() is True
+
+    status, _body = _post_json("/api/conversations/archive-bulk", {
+        "session_ids": ["origin"], "archived": False,
+    })
+    assert status == 200
+    assert put_away() is False
+
+    status, body = _post_json("/api/conversations/archive-bulk", {
+        "session_ids": ["origin"], "archived": True,
+    })
+    assert status == 200
+    assert "origin" in body["changed"]
+    assert put_away() is True
+
+
 def test_unticketed_session_archives_only_its_descendants(archive_group_state, monkeypatch):
     from ccc_server import idea_tickets
 

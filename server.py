@@ -50320,7 +50320,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 return
             try:
                 changed, unchanged, to_add, to_remove = _set_conversations_archived(
-                    seen, want,
+                    seen, want, source="archive-bulk",
                 )
                 if changed:
                     for sid in to_add:
