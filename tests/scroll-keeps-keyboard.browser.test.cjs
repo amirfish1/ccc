@@ -18,7 +18,8 @@ const exposed = app.replace(marker, `
  }};
 ` + marker);
 
-// Dragging down closes the phone keyboard; dragging up keeps it and makes room.
+// Scrolling a conversation either way must not close the phone keyboard: that
+// ends a dictation keyboard's recording. Dragging the composer down closes it.
 async function openPhone(run) {
   const viewport = { width: 390, height: 844, isMobile: true, hasTouch: true };
   const browser = await puppeteer.launch({ executablePath: findChromePath(), args: ['--no-sandbox'] });
@@ -63,7 +64,7 @@ async function dragDown(page, x, y, step = 10) {
 const dragUp = (page, x, y) => dragDown(page, x, y, -10);
 const focused = page => page.$eval('#convInput', el => document.activeElement === el);
 
-test('dragging down closes the keyboard; dragging up makes room to read', async () => {
+test('scrolling keeps the keyboard and makes room; dragging the composer closes it', async () => {
   await openPhone(async page => {
     await page.evaluate(() => {
       document.body.classList.add('mobile-show-main');
@@ -104,13 +105,12 @@ test('dragging down closes the keyboard; dragging up makes room to read', async 
     await dragDown(page, ...points.chrome);
     assert.equal(await focused(page), false, 'composer drag drops focus');
     await page.evaluate(() => document.getElementById('convInput').focus());
+    // Finger down is how older messages are read, possibly mid-dictation with
+    // the draft still empty.
     await dragDown(page, ...points.transcript);
-    assert.equal(await focused(page), false, 'dragging the transcript down closes the keyboard');
-    assert.equal((await reading()).on, false, 'with the bars in place');
+    assert.equal(await focused(page), true, 'dragging the transcript down keeps the keyboard');
+    assert.equal((await reading()).on, true, 'and makes room to read');
     // While reading back, the one-line draft itself is the handle.
-    await page.evaluate(() => document.getElementById('convInput').focus());
-    await dragUp(page, ...points.transcript);
-    assert.equal((await reading()).on, true, 'reading again');
     const [dx, dy] = await page.$eval('#convInput', el => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
     await dragDown(page, dx, dy);
     assert.equal(await focused(page), false, 'dragging the draft closes the keyboard');

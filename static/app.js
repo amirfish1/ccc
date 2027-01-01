@@ -12977,9 +12977,9 @@
   }
   wireConvListRowSwipe(document.body);
 
-  // Drag down to dismiss the on-screen keyboard. Capture phase + a document target means it fires even
-  // if a child stops propagation; passive, so scrolling is untouched. iOS
-  // dismisses the keyboard on .blur().
+  // Drag the composer down to dismiss the on-screen keyboard. Capture phase +
+  // a document target means it fires even if a child stops propagation;
+  // passive, so scrolling is untouched. iOS dismisses the keyboard on .blur().
 
   installConversationView1();
 
