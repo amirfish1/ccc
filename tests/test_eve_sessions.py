@@ -48,6 +48,19 @@ def _write_session(folder: Path, sid=SID, cwd=None, send=None):
     return path
 
 
+def _scan_only_eve_files(server, folder, monkeypatch):
+    """Run the real corpus scan but keep only this test's eve files, so live
+    sessions writing on the same machine cannot appear in the delta."""
+    scan = server._archive_corpus_signature_parts
+
+    def scan_eve():
+        extras = {key: value for key, value in scan()[2].items() if Path(key).is_relative_to(folder)}
+        return server._archive_signature_digest({}, extras), {}, extras
+
+    monkeypatch.setattr(server, "_ARCHIVE_SIG_TTL", 0)
+    monkeypatch.setattr(server, "_archive_corpus_signature_parts", scan_eve)
+
+
 def test_eve_session_lists_detects_and_parses(tmp_path, monkeypatch):
     server = _fresh_server()
     folder = tmp_path / "eve-sessions"
@@ -146,7 +159,7 @@ def test_eve_row_without_dated_messages_uses_the_file_time(tmp_path, monkeypatch
 def test_new_eve_row_version_refreshes_saved_eve_rows_only(tmp_path, monkeypatch):
     server = _fresh_server()
     monkeypatch.setattr(server, "EVE_SESSIONS_DIR", tmp_path)
-    monkeypatch.setattr(server, "_ARCHIVE_SIG_TTL", 0)
+    _scan_only_eve_files(server, tmp_path, monkeypatch)
     _write_session(tmp_path)
     monkeypatch.setattr(server, "_EVE_ROW_VERSION", 1)
     old = server._archive_corpus_signature()
@@ -171,7 +184,7 @@ def test_eve_changes_refresh_only_eve_archive_rows(tmp_path, monkeypatch):
     and resolve to an eve-only refresh, never a full rebuild."""
     server = _fresh_server()
     monkeypatch.setattr(server, "EVE_SESSIONS_DIR", tmp_path)
-    monkeypatch.setattr(server, "_ARCHIVE_SIG_TTL", 0)
+    _scan_only_eve_files(server, tmp_path, monkeypatch)
     path = _write_session(tmp_path)
     first = server._archive_corpus_signature()
     assert str(path) in server._ARCHIVE_STATMAP_BY_SIG[first][1]
