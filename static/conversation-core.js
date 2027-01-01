@@ -17403,13 +17403,16 @@
         const fiveHour = usage.five_hour || {};
         const fhPct = Math.round(fiveHour.utilization || 0);
         const fhReset = formatResetTime(fiveHour.resets_at);
-        html += '<div class="pu-limit-row">'
-          + '<div class="pu-limit-label-row">'
-          + '<span class="pu-limit-label">5-hour limit</span>'
-          + '<span class="pu-limit-val">' + fhPct + '% · ' + fhReset + '</span>'
-          + '</div>'
-          + '<div class="pu-progress-bg"><div class="pu-progress-fill" style="width:' + fhPct + '%;"></div></div>'
-          + '</div>';
+        // Some plans have no five-hour window; do not draw it as 0% used.
+        if (fiveHour.utilization != null) {
+          html += '<div class="pu-limit-row">'
+            + '<div class="pu-limit-label-row">'
+            + '<span class="pu-limit-label">5-hour limit</span>'
+            + '<span class="pu-limit-val">' + fhPct + '% · ' + fhReset + '</span>'
+            + '</div>'
+            + '<div class="pu-progress-bg"><div class="pu-progress-fill" style="width:' + fhPct + '%;"></div></div>'
+            + '</div>';
+        }
 
         const sevenDay = usage.seven_day || {};
         const sdPct = Math.round(sevenDay.utilization || 0);

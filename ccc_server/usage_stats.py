@@ -2427,6 +2427,7 @@ def _live_weekly_usage(now_epoch=None):
     native = _core._latest_native_usage_snapshot(
         now_epoch=now_epoch,
         max_age_secs=_core._USAGE_NATIVE_FRESH_SECS,
+        require_claude=True,
     )
     if native:
         return _core._live_usage_from_snapshot(native)

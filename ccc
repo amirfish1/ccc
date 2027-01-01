@@ -2082,8 +2082,9 @@ def _parse_iso(ts):
 def _quota_rows(payload):
     """(engine, weekly_block, note) in display order. weekly_block is the
     /api/usage/current {pct, resets_at} window, where pct is percent USED."""
-    claude_weekly = (payload.get("claude") or {}).get("seven_day") or {}
-    rows = [("claude", claude_weekly, "")]
+    claude = payload.get("claude") or {}
+    claude_note = "stale cache" if claude.get("stale") else ""
+    rows = [("claude", claude.get("seven_day") or {}, claude_note)]
     for engine in ("codex", "kimi"):
         eng = payload.get(engine) or {}
         note = ""
@@ -2116,9 +2117,13 @@ def cmd_quota(args):
     now = datetime.now(timezone.utc)
     for engine, block, note in _quota_rows(payload):
         pct = block.get("pct")
+        reset_dt = _parse_iso(block.get("resets_at"))
+        if note == "stale cache" and reset_dt is not None and reset_dt < now:
+            # A cached reading of a window that has ended says nothing about now.
+            note = f"stale cache, window ended {reset_dt.astimezone().strftime('%b %d')}"
+            pct = reset_dt = None
         remaining = None if pct is None else max(0, round(100 - float(pct)))
         remaining_s = "?%" if remaining is None else f"{remaining}%"
-        reset_dt = _parse_iso(block.get("resets_at"))
         if reset_dt is None:
             when = "?"
         else:

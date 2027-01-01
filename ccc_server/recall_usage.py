@@ -1373,7 +1373,15 @@ def usage_reset_events_payload(days=30, now_epoch=None):
     return {"ok": True, "days": days, "events": out}
 
 
-def _latest_native_usage_snapshot(now_epoch=None, max_age_secs=None):
+def _has_claude_weekly(snapshot):
+    block = snapshot.get("seven_day")
+    return isinstance(block, dict) and isinstance(block.get("utilization"), (int, float))
+
+
+def _latest_native_usage_snapshot(now_epoch=None, max_age_secs=None, require_claude=False):
+    """Newest persisted snapshot. With ``require_claude``, newest one holding a
+    Claude weekly reading: a poll where Claude failed still records Codex/Kimi,
+    and that row must not hide the last good Claude number."""
     if now_epoch is None:
         now_epoch = time.time()
     newest = None
@@ -1381,6 +1389,8 @@ def _latest_native_usage_snapshot(now_epoch=None, max_age_secs=None):
     with _usage_snapshots_lock:
         snapshots = _read_native_usage_snapshots_unlocked()
     for item in snapshots:
+        if require_claude and not _has_claude_weekly(item):
+            continue
         ts_epoch = _usage_snapshot_epoch(item)
         if ts_epoch is None:
             continue
@@ -1458,7 +1468,13 @@ def _usage_provider_stale(usage, now_epoch):
 def usage_current_payload(now_epoch=None):
     if now_epoch is None:
         now_epoch = time.time()
-    snap = _latest_native_usage_snapshot(now_epoch=now_epoch)
+    newest = _latest_native_usage_snapshot(now_epoch=now_epoch)
+    snap = _latest_native_usage_snapshot(now_epoch=now_epoch, require_claude=True)
+    claude_stale = bool(snap) and snap["_age_secs"] > _USAGE_NATIVE_FRESH_SECS
+    if claude_stale:
+        resets = _core._stats_parse_ts(snap["seven_day"].get("resets_at"))
+        if resets is not None and resets.timestamp() < now_epoch:
+            snap = None  # the last reading describes a window that has ended
     live = _core._live_weekly_usage(now_epoch=now_epoch)
     five_hour = (snap or {}).get("five_hour") or {}
     seven_day = (snap or {}).get("seven_day") or {}
@@ -1496,6 +1512,8 @@ def usage_current_payload(now_epoch=None):
                 "resets_at": fable.get("resets_at"),
             },
             "pace": _core.usage_pace_payload(live=live, now_epoch=now_epoch),
+            "snapshot_ts": (snap or {}).get("ts"),
+            "stale": claude_stale,
         },
         "codex": {
             "session": (codex or {}).get("session"),
@@ -1524,7 +1542,7 @@ def usage_current_payload(now_epoch=None):
             "calibrated_at": (cal or {}).get("calibrated_at"),
         },
         "last_reset_events": reset_events[-5:],
-        "fetched_at": (snap or {}).get("ts") or _core._usage_snapshot_iso(now_epoch),
+        "fetched_at": (newest or {}).get("ts") or _core._usage_snapshot_iso(now_epoch),
     }
 
 

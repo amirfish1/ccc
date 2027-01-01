@@ -1,0 +1,1 @@
+- The Claude weekly usage percentage no longer goes blank after a failed usage poll; `ccc quota` no longer shows an ended window from a stale cache, and the plan usage popup hides the five-hour row when the plan has none.
