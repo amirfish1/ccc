@@ -92,11 +92,18 @@ def _probe_route(row):
     return kb >= 300
 
 
+def _is_automated(row):
+    """Posted by a scripted browser or probe, whatever else the row is.
+    _steady_reason names only its first match, so a probe of a server that is
+    still warming reads 'warmup' there (CCC-1119)."""
+    return bool(row.get("automated") or _probe_route(row))
+
+
 def _steady_reason(row):
     """Why a sample is not steady-state ('' when it counts)."""
     if row.get("warmup"):
         return "warmup"
-    if row.get("automated") or _probe_route(row):
+    if _is_automated(row):
         return "automated"
     if _fully_hidden(row):
         return "hidden"

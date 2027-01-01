@@ -325,6 +325,32 @@ def test_boot_list_header_gate_ignores_probe_boots(tmp_path, monkeypatch):
     assert result["status"] == "pass"
 
 
+def test_boot_list_header_gate_ignores_probes_of_a_warming_server(tmp_path, monkeypatch):
+    # CCC-1119: a scripted browser on a throwaway server 12 s after it started.
+    # _steady_reason called the row 'warmup', so the probe filter kept it.
+    scripts = Path(__file__).resolve().parent.parent / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    spec = importlib.util.spec_from_file_location(
+        "check_boot_list_header_gap", scripts / "check-boot-list-header-gap.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    events = tmp_path / "perf-events.jsonl"
+    slow = {"ts": _iso(20), "kind": "list_read", "ms": 2987, "boot_id": "restart",
+            "warmup": True, "up_s": 12, "detail": {"ttfb_ms": 2953, "boot": {}}}
+
+    def score(row):
+        rows = [{"ts": _iso(30 - i), "kind": "list_read", "ms": 200, "boot_id": f"real{i}",
+                 "detail": {"ttfb_ms": 200 + i, "boot": {}}} for i in range(5)]
+        events.write_text("\n".join(map(json.dumps, [*rows, row])) + "\n")
+        return gate.check(str(events), str(scripts.parent), "")
+
+    result = score({**slow, "automated": True})
+    assert result["status"] == "pass"
+    assert result["evidence"]["samples"] == 5
+    # A person opening the page right after a restart still counts (CCC-972).
+    assert score(slow)["status"] == "fail"
+
+
 def test_boot_list_header_gate_reports_but_does_not_score_hidden_boots(tmp_path, monkeypatch):
     # CCC-1009: one iPhone boot that never came on screen failed the gate alone.
     scripts = Path(__file__).resolve().parent.parent / "scripts"

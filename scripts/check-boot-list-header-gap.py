@@ -51,8 +51,10 @@ def check(events, repo, commit, reader_commit=None):
         if row.get('kind') != 'list_read':
             continue
         # CCC-973: probe pages (scripted browsers, local probe proxies and the
-        # boots they started) measure the rig, not a user's boot.
-        if perf_gate._steady_reason(row) == 'automated':
+        # boots they started) measure the rig, not a user's boot. Ask directly:
+        # warmup boots count here, and _steady_reason says 'warmup' for a probe
+        # of a server that just started (CCC-1119).
+        if perf_gate._is_automated(row):
             continue
         if reader_deployed is not None and reader_deployed(row) and _reader_declined(row):
             declined.append(row)
