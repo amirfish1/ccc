@@ -40278,6 +40278,12 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 # a release on purpose; it is not a stuck delivery.
                 "stop_held": len(_stop_held_inputs_view(sid)["items"]),
             })
+        elif path == "/api/send-outcome":
+            # CCC-1122: a composer whose response was lost asks whether that
+            # send was accepted, by the idempotency_key it minted.
+            from ccc_server import send_outcomes as _send_outcomes
+            key = (urllib.parse.parse_qs(parsed.query).get("key") or [""])[0]
+            self.send_json({"ok": True, "accepted": _send_outcomes.accepted(key)})
         elif re.match(r"^/api/session/[a-zA-Z0-9_-]+/stop-held$", path):
             # CCC-237: inspect queued input held by an explicit Stop.
             sid = path.rsplit("/", 2)[-2]
@@ -52232,6 +52238,9 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                     except Exception as exc:
                         _log_activity("inject", "RESUME_STATE_FAILED", f"{sid}: {exc}")
                         result = dict(result, lifecycle_error="Message accepted; session state could not be reopened.")
+                if payload.get("source") == "composer":
+                    from ccc_server import send_outcomes as _send_outcomes
+                    _send_outcomes.record(payload.get("idempotency_key"), result)
                 status_code = (
                     409 if result.get("code") == "queued_message_missing" else 200
                 )
@@ -52250,7 +52259,10 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             else:
                 _record_interaction(sid)
                 _set_control_plane_action_id(payload.get("idempotency_key"))
-                self.send_json(compact_session_context(sid, terminal_app=term_app))
+                result = compact_session_context(sid, terminal_app=term_app)
+                from ccc_server import send_outcomes as _send_outcomes
+                _send_outcomes.record(payload.get("idempotency_key"), result)
+                self.send_json(result)
         elif path == "/api/session/clear":
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length) if length > 0 else b""
@@ -52266,9 +52278,12 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             else:
                 _record_interaction(sid)
                 _set_control_plane_action_id(payload.get("idempotency_key"))
-                self.send_json(clear_session_context(
+                result = clear_session_context(
                     sid, terminal_app=term_app, initial_message=initial_message,
-                ))
+                )
+                from ccc_server import send_outcomes as _send_outcomes
+                _send_outcomes.record(payload.get("idempotency_key"), result)
+                self.send_json(result)
         elif path == "/api/answer-question":
             # Answer a relayed AskUserQuestion (headless sessions only — the
             # PreToolUse hook is blocking on this file). `answers` is aligned

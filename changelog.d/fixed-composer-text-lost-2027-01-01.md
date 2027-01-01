@@ -1,0 +1,1 @@
+- A message you typed no longer disappears when you cancel the "Terminal detected" dialog, when a send fails, or when you switch conversations or reload mid-send. It returns to the conversation it was written for, above anything you typed since, and clears once CCC confirms it was delivered.

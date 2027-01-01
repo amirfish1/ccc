@@ -307,6 +307,7 @@
 
   function restoreInputDraft(input, convId) {
     if (!input) return;
+    adoptOrphanedSends();
     input.value = inputDraftForConversation(convId);
     moveInputCaretToEnd(input);
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -783,13 +784,23 @@
     _autosizeTextareaLike(input, input.closest('.conv-input-bar'));
   }
 
-  // A send whose response was lost may still have arrived. The text goes back
-  // in the composer (never lose it) and is retired only once the transcript
-  // shows that message. Persisted, so the proof can arrive after a reload.
+  // Every composer send is recorded until its outcome is known, so the text
+  // survives a failure, a closed page and a conversation switch (CCC-1122).
+  // A failed or cancelled send puts its text back in the conversation it was
+  // written for. When the response was lost the message may still have
+  // arrived: its text goes back too, and is retired once the transcript shows
+  // the message or the server says it accepted that send.
   const UNCONFIRMED_SENDS_KEY = 'ccc-unconfirmed-sends-v1';
   const UNCONFIRMED_SENDS_MAX = 20;
   const UNCONFIRMED_SENDS_TTL_MS = 24 * 60 * 60 * 1000;
+  // A page that dies without 'pagehide' leaves its send marked in flight.
+  const INFLIGHT_SEND_ORPHAN_MS = 2 * 60 * 1000;
+  // A queued message, or one still being routed when the response was lost,
+  // can be accepted well after the browser gave up.
+  const SEND_OUTCOME_CHECKS_MS = [2500, 5000, 15000, 30000, 60000, 120000, 300000];
+  const SEND_OUTCOME_GIVE_UP_MS = 10 * 60 * 1000;
   const recentUserMessages = [];
+  const liveSendIds = new Set();
   const normalizeSent = value => String(value || '').replace(/\s+/g, ' ').trim();
 
   function loadUnconfirmedSends() {
@@ -797,6 +808,7 @@
       const raw = JSON.parse(localStorage.getItem(UNCONFIRMED_SENDS_KEY) || '[]');
       return Array.isArray(raw)
         ? raw.filter(s => s && s.key && Date.now() - s.at < UNCONFIRMED_SENDS_TTL_MS)
+          .map(s => (s.id ? s : { ...s, id: s.key + ':' + s.at }))
         : [];
     } catch (_) {
       return [];
@@ -809,15 +821,133 @@
     } catch (_) {}
   }
 
-  // `typed` is what the composer held; `delivered` is how the transcript will
-  // show it. Returns true when the transcript already has it.
-  function holdUnconfirmedSend(convId, typed, delivered, at) {
-    const key = inputDraftKeyForConversation(convId);
-    if (!key) return false;
-    const sends = loadUnconfirmedSends().filter(s => s.key !== key || s.typed !== typed);
-    sends.push({ key, typed, delivered: normalizeSent(delivered), at });
+  function updateUnconfirmedSend(id, changes) {
+    const sends = loadUnconfirmedSends();
+    const send = sends.find(s => s.id === id);
+    if (!send) return;
+    Object.assign(send, changes);
     saveUnconfirmedSends(sends);
-    return retireDeliveredSends(convId);
+  }
+
+  // `typed` is what the composer held; `delivered` is how the transcript will
+  // show it; `outcomeKey` is the send's idempotency key, when it has one.
+  function trackComposerSend(convId, typed, { delivered = typed, outcomeKey = '' } = {}) {
+    const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    const at = Date.now();
+    const key = inputDraftKeyForConversation(convId);
+    liveSendIds.add(id);
+    saveUnconfirmedSends([...loadUnconfirmedSends(),
+      { id, key, conv: convId, typed, delivered: normalizeSent(delivered), outcomeKey, at, inflight: true }]);
+    const drop = () => saveUnconfirmedSends(loadUnconfirmedSends().filter(s => s.id !== id));
+    return {
+      describe(changes) {
+        if (changes.delivered) changes = { ...changes, delivered: normalizeSent(changes.delivered) };
+        updateUnconfirmedSend(id, changes);
+      },
+      accepted() {
+        liveSendIds.delete(id);
+        drop();
+      },
+      // Returns 'arrived' when the message turned out to be delivered, else
+      // where its text is now: 'composer' or 'draft'.
+      failed($input, { uncertain = false } = {}) {
+        liveSendIds.delete(id);
+        const conv = helpers.resolvedSpawnConversationId?.(convId) || convId;
+        const returned = returnUnsentText(conv, typed, $input);
+        if (!uncertain) {
+          drop();
+          return returned.place;
+        }
+        updateUnconfirmedSend(id, {
+          inflight: false, conv, key: inputDraftKeyForConversation(conv), merged: returned.merged,
+        });
+        if (retireDeliveredSends(conv)) return 'arrived';
+        checkSendOutcome(id);
+        return returned.place;
+      },
+    };
+  }
+
+  // Both texts are kept: the unsent message goes above anything typed since.
+  function joinUnsentText(text, current) {
+    if (!current.trim()) return text;
+    if (current.trim() === text || current.startsWith(text + '\n\n')) return current;
+    return text + '\n\n' + current;
+  }
+
+  function returnUnsentText(convId, text, $input) {
+    const showing = composerInputsShowing(convId);
+    const input = showing.includes($input) ? $input : showing[0];
+    const current = input ? input.value || '' : inputDraftForConversation(convId);
+    const next = joinUnsentText(text, current);
+    const merged = next !== text && next !== current;
+    if (input && next !== current) {
+      const added = next.length - current.length;
+      const { selectionStart, selectionEnd } = input;
+      setComposerText(input, convId, next);
+      if (merged) {
+        try { input.setSelectionRange(selectionStart + added, selectionEnd + added); } catch (_) {}
+      } else {
+        moveInputCaretToEnd(input);
+      }
+    }
+    setInputDraftForKey(inputDraftKeyForConversation(convId), next);
+    flushSaveInputDrafts();
+    return { place: input ? 'composer' : 'draft', merged };
+  }
+
+  function setComposerText(input, convId, value) {
+    input.value = value;
+    // The input listeners save under the focused conversation, so only
+    // notify them when that is the one being changed.
+    if (state.currentConversation === convId) input.dispatchEvent(new Event('input', { bubbles: true }));
+    _autosizeTextareaLike(input, input.closest('.conv-input-bar'));
+  }
+
+  // Sends whose page closed or reloaded before the outcome was known.
+  function adoptOrphanedSends() {
+    const sends = loadUnconfirmedSends();
+    const orphans = sends.filter(s => s.inflight && !liveSendIds.has(s.id)
+      && (s.orphan || Date.now() - s.at > INFLIGHT_SEND_ORPHAN_MS));
+    if (!orphans.length) return;
+    for (const send of orphans) {
+      const current = inputDrafts[send.key]?.text || '';
+      const next = joinUnsentText(send.typed, current);
+      send.inflight = false;
+      send.merged = next !== send.typed && next !== current;
+      setInputDraftForKey(send.key, next);
+    }
+    // Drafts first: a page killed here must still find the text.
+    flushSaveInputDrafts();
+    saveUnconfirmedSends(sends);
+    orphans.forEach(({ id }) => checkSendOutcome(id));
+  }
+
+  root.addEventListener?.('pagehide', () => {
+    if (!liveSendIds.size) return;
+    saveUnconfirmedSends(loadUnconfirmedSends().map(
+      s => (liveSendIds.has(s.id) ? { ...s, orphan: true } : s)));
+  });
+
+  for (const { id, inflight } of loadUnconfirmedSends()) if (!inflight) checkSendOutcome(id);
+  adoptOrphanedSends();
+
+  // Ask the server about one send until it is settled or the checks run out.
+  function checkSendOutcome(id, attempt = 0) {
+    const delay = SEND_OUTCOME_CHECKS_MS[attempt];
+    if (!delay || !loadUnconfirmedSends().find(s => s.id === id)?.outcomeKey) return;
+    setTimeout(async () => {
+      const send = loadUnconfirmedSends().find(s => s.id === id);
+      if (!send) return;
+      try {
+        const res = await fetch('/api/send-outcome?key=' + encodeURIComponent(send.outcomeKey));
+        if (res.ok && (await res.json()).accepted) {
+          retireSends(send.conv, [send]);
+          return;
+        }
+      } catch (_) {}
+      if (Date.now() - send.at < SEND_OUTCOME_GIVE_UP_MS) checkSendOutcome(id, attempt + 1);
+    }, delay);
   }
 
   function noteDeliveredMessages(convId, messages) {
@@ -833,25 +963,31 @@
 
   function retireDeliveredSends(convId) {
     const key = inputDraftKeyForConversation(convId);
-    const sends = loadUnconfirmedSends();
     // Same clock slack as the pending-echo acknowledgement (CCC-205).
-    const arrived = sends.filter(s => s.key === key && recentUserMessages.some(
+    const arrived = loadUnconfirmedSends().filter(s => !s.inflight && s.key === key && recentUserMessages.some(
       m => m.key === key && m.text === s.delivered && m.at + 2000 >= s.at));
     if (!arrived.length) return false;
-    saveUnconfirmedSends(sends.filter(s => !arrived.includes(s)));
-    for (const { typed } of arrived) {
-      // Anything edited since is the owner's next message: leave it.
-      if (inputDraftForConversation(convId).trim() === typed) clearInputDraftForConversation(convId);
+    retireSends(convId, arrived);
+    return true;
+  }
+
+  function retireSends(convId, arrived) {
+    const ids = arrived.map(s => s.id);
+    saveUnconfirmedSends(loadUnconfirmedSends().filter(s => !ids.includes(s.id)));
+    for (const { typed, merged } of arrived) {
+      // What is left once the delivered text is gone. Anything edited since is
+      // the owner's next message: null leaves it alone.
+      const without = value => {
+        if (value.trim() === typed) return '';
+        return merged && value.startsWith(typed + '\n\n') ? value.slice(typed.length + 2) : null;
+      };
+      const draft = without(inputDraftForConversation(convId));
+      if (draft !== null) setInputDraftForKey(inputDraftKeyForConversation(convId), draft);
       for (const input of composerInputsShowing(convId)) {
-        if ((input.value || '').trim() !== typed) continue;
-        input.value = '';
-        // The input listeners save under the focused conversation, so only
-        // notify them when that is the one being cleared.
-        if (state.currentConversation === convId) input.dispatchEvent(new Event('input', { bubbles: true }));
-        _autosizeTextareaLike(input, input.closest('.conv-input-bar'));
+        const value = input.value ? without(input.value) : null;
+        if (value !== null) setComposerText(input, convId, value);
       }
     }
-    return true;
   }
 
   function composerInputsShowing(convId) {
@@ -870,14 +1006,6 @@
   root.addEventListener?.('ccc:transcript-user-text', event => {
     noteDeliveredMessages(event.detail.conversationId, event.detail.messages);
   });
-
-  function restoreInputAfterSendFailure($input, text) {
-    if (!$input) return;
-    if (($input.value || '').trim()) return;
-    $input.value = text;
-    moveInputCaretToEnd($input);
-    $input.dispatchEvent(new Event('input', { bubbles: true }));
-  }
 
   function _autosizeTextareaLike(el, barEl) {
     if (!el || el.tagName !== 'TEXTAREA') return;
@@ -1132,7 +1260,7 @@
   }
 
 
-    return { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, restoreInputAfterSendFailure, holdUnconfirmedSend, noteDeliveredMessages, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend };
+    return { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, trackComposerSend, noteDeliveredMessages, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend };
   }
   root.CCCConversationInput = Object.freeze({ createController });
 })(typeof window === 'undefined' ? globalThis : window);

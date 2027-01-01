@@ -84,7 +84,7 @@
   });
 
 
-  const { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, restoreInputAfterSendFailure, holdUnconfirmedSend, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend } = window.CCCConversationInput.createController({
+  const { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, trackComposerSend, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend } = window.CCCConversationInput.createController({
     state: {
       get conversationsData() { return conversationsData; },
       get currentConversation() { return window.currentConversation; },
@@ -183,6 +183,7 @@
       get renderSessionUsageIntoStrip() { return renderSessionUsageIntoStrip; },
       get syncInputContextVisibility() { return syncInputContextVisibility; },
       get composerUploadIsPending() { return composerUploadIsPending; },
+      get resolvedSpawnConversationId() { return resolvedSpawnConversationId; },
       get showOpToast() { return showOpToast; },
       get _uxqRenderRecentWork() { return _uxqRenderRecentWork; },
     },
@@ -3182,8 +3183,7 @@
       handleCompactTimeout,
       formatInjectFailure,
       _isCompactTimeoutReason,
-      restoreInputAfterSendFailure,
-      holdUnconfirmedSend,
+      trackComposerSend,
       failCompactRun,
       isCursorUsageLimitFailure,
       appendSendFailureNotice,
@@ -8738,7 +8738,7 @@
 
   // Shared conversation-input.js: clearAcceptedComposerInput.
 
-  // Shared conversation-input.js: restoreInputAfterSendFailure.
+  // Shared conversation-input.js: trackComposerSend.
   // ── Submit+ (phone mode) ─────────────────────────────────────────────
   // Appends a "reply as if on a phone call" instruction to the typed text,
   // sends it like a normal message, then — once the reply lands — auto-reads
@@ -47147,11 +47147,12 @@
       $cpInput.style.height = '';
       if ($cpInput.__cpRefresh) $cpInput.__cpRefresh();
       let sendAccepted = false;
+      const SAVED_ELSEWHERE = ' - your text is saved in the conversation it was written for.';
       // True until a response says whether the message got in.
       let unconfirmed = true;
-      const sentAt = Date.now();
-      const holdForProof = () => unconfirmed && holdUnconfirmedSend(
-        draftConversation, text, announcedInjectionPreview(text, announcedFrom), sentAt);
+      const tracked = trackComposerSend(draftConversation, text, {
+        delivered: announcedInjectionPreview(text, announcedFrom), outcomeKey: idempotencyKey,
+      });
       try {
         let res;
         if (currentSession.source === 'pkood') {
@@ -47198,6 +47199,7 @@
         unconfirmed = [502, 503, 504].includes(res.status) || (res.ok && data.ok === undefined);
         if (sendAccepted && data.delivery_id) bindPendingSendDeliveryId(pendingSend, data.delivery_id);
         if (sendAccepted) clearAcceptedComposerInput($cpInput, text, draftConversation, submittedRevision);
+        if (res.ok && data.ok) tracked.accepted();
         if (res.ok && data.ok && data.submitted === false) {
           removePendingSendEcho(pendingSend);
           showOpToast(data.warning || 'Text typed into Terminal but was not submitted. Press Enter in that terminal tab.', 'error');
@@ -47261,10 +47263,9 @@
           } else {
             removePendingSendEcho(pendingSend);
           }
-          restoreInputAfterSendFailure($cpInput, text);
-          holdForProof();
-          flashRed();
-          showOpToast('Send failed: ' + reason, 'error', repoNotAllowedToastAction(data));
+          const returned = tracked.failed($cpInput, { uncertain: unconfirmed });
+          if (returned === 'composer') flashRed();
+          showOpToast('Send failed: ' + reason + (returned === 'draft' ? SAVED_ELSEWHERE : ''), 'error', repoNotAllowedToastAction(data));
         }
       } catch (err) {
         if (sendAccepted) {
@@ -47272,10 +47273,10 @@
           showOpToast('Message accepted. Reload to refresh its status.', 'info');
         } else {
           removePendingSendEcho(pendingSend);
-          restoreInputAfterSendFailure($cpInput, text);
-          if (!holdForProof()) {
-            flashRed();
-            showOpToast('Send failed: ' + (err.message || 'network error'), 'error');
+          const returned = tracked.failed($cpInput, { uncertain: true });
+          if (returned !== 'arrived') {
+            if (returned === 'composer') flashRed();
+            showOpToast('Send failed: ' + (err.message || 'network error') + (returned === 'draft' ? SAVED_ELSEWHERE : ''), 'error');
           }
         }
       }

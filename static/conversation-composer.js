@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   function createComposer({ state, helpers }) {
-    const { setActivePaneById, liveStatusMatchesOpenConv, activePaneId, guardComposerSend, announcedFromForPane, hideSlashCommandMenu, rememberComposerCommand, stopTextToSpeech, spawnFromBacklogIssue, replyToIssueFromInputBar, closeIssueFromInputBar, currentConversationRow, applyOptimisticConversationGoalAction, renderConversationGoalStrip, showOpToast, _autosizeTextareaLike, clearInputDraftForConversation, spawnFromInlineInput, devinSteerCapableNow, hasPendingSendEchoBeforeCompact, getConvViewForPane, _compactRunBlocksResend, isCompactionCapableSource, beginCompactRun, appendPendingSendEcho, announcedInjectionPreview, markSessionSending, updateInputBar, composerUserEditRevision, looksDormantNoProcess, getConvView, startCodexWakeBreakdown, durableActionId, isClaudeSource, markPendingSendQueued, tapbackTakePending, fetchInjectWithRetry, tapbackRestorePending, _showTerminalSuspectedDialog, removePendingSendEcho, bindPendingSendDeliveryId, clearAcceptedComposerInput, renderConvWakeOutcome, clearOptimisticAgentIndicator, refreshConversationList, syncQueuedSteerTray, markPendingSendDelivered, refreshLiveStatus, scheduleFireAndWatchRefresh, applyClearSuccession, beginWtReceiptTracking, compactResponseIsComplete, adoptCompactRunResult, completeCompactRun, clearSessionSending, markCompactRunWorking, scheduleCompactUsageRefresh, handleCompactTimeout, formatInjectFailure, _isCompactTimeoutReason, restoreInputAfterSendFailure, holdUnconfirmedSend, failCompactRun, isCursorUsageLimitFailure, appendSendFailureNotice, renderInlineWakeError, isTouchPrimary } = helpers;
+    const { setActivePaneById, liveStatusMatchesOpenConv, activePaneId, guardComposerSend, announcedFromForPane, hideSlashCommandMenu, rememberComposerCommand, stopTextToSpeech, spawnFromBacklogIssue, replyToIssueFromInputBar, closeIssueFromInputBar, currentConversationRow, applyOptimisticConversationGoalAction, renderConversationGoalStrip, showOpToast, _autosizeTextareaLike, clearInputDraftForConversation, spawnFromInlineInput, devinSteerCapableNow, hasPendingSendEchoBeforeCompact, getConvViewForPane, _compactRunBlocksResend, isCompactionCapableSource, beginCompactRun, appendPendingSendEcho, announcedInjectionPreview, markSessionSending, updateInputBar, composerUserEditRevision, looksDormantNoProcess, getConvView, startCodexWakeBreakdown, durableActionId, isClaudeSource, markPendingSendQueued, tapbackTakePending, fetchInjectWithRetry, tapbackRestorePending, _showTerminalSuspectedDialog, removePendingSendEcho, bindPendingSendDeliveryId, clearAcceptedComposerInput, renderConvWakeOutcome, clearOptimisticAgentIndicator, refreshConversationList, syncQueuedSteerTray, markPendingSendDelivered, refreshLiveStatus, scheduleFireAndWatchRefresh, applyClearSuccession, beginWtReceiptTracking, compactResponseIsComplete, adoptCompactRunResult, completeCompactRun, clearSessionSending, markCompactRunWorking, scheduleCompactUsageRefresh, handleCompactTimeout, formatInjectFailure, _isCompactTimeoutReason, trackComposerSend, failCompactRun, isCursorUsageLimitFailure, appendSendFailureNotice, renderInlineWakeError, isTouchPrimary } = helpers;
   const newSessionSpawnsInFlight = new Set();
   async function sendToTerminal(paneId, mode = 'send') {
     if (paneId) {
@@ -267,6 +267,10 @@
     $input.value = '';
     _autosizeTextareaLike($input, $input.closest('.conv-input-bar'));
     clearInputDraftForConversation(draftConversation);
+    const actionKey = durableActionId(compactCommand ? 'compact' : (clearCommand ? 'clear' : 'inject'));
+    const tracked = trackComposerSend(draftConversation, text, {
+      delivered: announcedInjectionPreview(text, announcedFrom), outcomeKey: actionKey,
+    });
     const touchPrimary = isTouchPrimary();
     // On a phone, sending switches to reading: the keyboard would cover the
     // reply, so it stays down until the composer is tapped again (CCC-948).
@@ -292,15 +296,12 @@
         startCodexWakeBreakdown($wv, sid);
       }
     }
-    if (state._ttsActive) await stopTextToSpeech();
     let sendAccepted = false;
     // True until a response says whether the message got in.
     let unconfirmed = true;
-    let deliveredText = announcedInjectionPreview(text, announcedFrom);
-    const sentAt = Date.now();
-    const holdForProof = () => unconfirmed && !!holdUnconfirmedSend
-      && holdUnconfirmedSend(draftConversation, text, deliveredText, sentAt);
+    const SAVED_ELSEWHERE = ' - your text is saved in the conversation it was written for.';
     try {
+      if (state._ttsActive) await stopTextToSpeech();
       let res;
       let payload;
       let _tapbackPrefix = '';
@@ -322,7 +323,7 @@
           body: JSON.stringify({
             session_id: sid,
             terminal_app: state.liveStatus && state.liveStatus.terminalApp,
-            idempotency_key: durableActionId('compact'),
+            idempotency_key: actionKey,
           }),
         });
       } else if (clearCommand && isClaudeSource(state.currentSession.source) && !(state.liveStatus && state.liveStatus.terminalPresent)) {
@@ -346,7 +347,7 @@
             session_id: sid,
             terminal_app: state.liveStatus && state.liveStatus.terminalApp,
             initial_message: clearRest ? clearRest[1].trim() : '',
-            idempotency_key: durableActionId('clear'),
+            idempotency_key: actionKey,
           }),
         });
         const preClearData = await res.clone().json().catch(() => ({}));
@@ -366,13 +367,17 @@
             });
             const d = await r.json().catch(() => ({}));
             if (r.ok && d.ok) {
+              tracked.accepted();
               markPendingSendQueued(pendingSend, 'Opened a terminal to run /clear (no live headless to clear in place).');
               showOpToast('Opened a terminal - /clear runs there.', 'info');
             } else {
-              markPendingSendQueued(pendingSend, '/clear could not be routed to a terminal.');
+              removePendingSendEcho(pendingSend);
+              tracked.failed($input);
               showOpToast('Could not open a terminal for /clear: ' + (d.error || ('HTTP ' + r.status)), 'error');
             }
           } catch (e) {
+            removePendingSendEcho(pendingSend);
+            tracked.failed($input);
             showOpToast('Could not open a terminal for /clear: ' + (e && e.message ? e.message : e), 'error');
           }
           if ($actionBtn) $actionBtn.disabled = false;
@@ -384,7 +389,7 @@
           bridge = root.CCCClientStrip?.managerFor?.(sid);
           suffix = bridge?.context() || '';
         }
-        if (_tapbackPrefix) deliveredText = announcedInjectionPreview(_tapbackPrefix + '\n' + text, announcedFrom);
+        if (_tapbackPrefix) tracked.describe({ delivered: announcedInjectionPreview(_tapbackPrefix + '\n' + text, announcedFrom) });
         payload = {
           session_id: sid,
           text: _tapbackPrefix ? _tapbackPrefix + '\n' + text : text + (suffix || ''),
@@ -394,7 +399,7 @@
           // (force_queue), even on a tty session where regular "send" lets
           // the Claude TUI accept input mid-turn on its own.
           mode: injectMode === 'send_queue' ? 'send' : injectMode,
-          idempotency_key: durableActionId('inject'),
+          idempotency_key: actionKey,
         };
         if (injectMode === 'send_queue') payload.force_queue = true;
         if (injectMode === 'send'
@@ -416,47 +421,34 @@
       // couldn't route to it. Ask the user before delivering to the headless.
       if (res.ok && data.soft_block && data.code === 'terminal_suspected') {
         const choice = await _showTerminalSuspectedDialog(data.message || 'A terminal may be running on this session. Send there instead?');
-        if (choice === 'terminal') {
-          // Retry with force_terminal — route to the terminal via osascript.
-          payload.force_terminal = true;
-          try {
-            res = await fetchInjectWithRetry('/api/inject-input', {
-              method: 'POST',
-              headers: {'Content-Type': 'application/json'},
-              body: JSON.stringify(payload),
-            });
-            data = await res.json();
-          } catch (e) {
-            removePendingSendEcho(pendingSend);
-            showOpToast('Failed to send to terminal: ' + (e && e.message ? e.message : e), 'error');
-            return;
-          }
-        } else if (choice === 'headless') {
-          // Retry with force_headless — skip the soft-block and deliver.
-          payload.force_headless = true;
-          try {
-            res = await fetchInjectWithRetry('/api/inject-input', {
-              method: 'POST',
-              headers: {'Content-Type': 'application/json'},
-              body: JSON.stringify(payload),
-            });
-            data = await res.json();
-          } catch (e) {
-            removePendingSendEcho(pendingSend);
-            showOpToast('Failed to send: ' + (e && e.message ? e.message : e), 'error');
-            return;
-          }
-        } else {
-          // User dismissed the dialog — remove the pending echo and abort.
+        if (!choice) {
+          // Cancelled: nothing was sent, so the message goes back as it was.
           removePendingSendEcho(pendingSend);
+          if (_tapbackPrefix) tapbackRestorePending(sid, _tapbackPrefix);
+          if (tracked.failed($input) === 'draft') showOpToast('Not sent' + SAVED_ELSEWHERE, 'info');
+          if ($actionBtn) $actionBtn.disabled = false;
+          if (!touchPrimary) $input.focus();
           return;
         }
+        // Resend to the chosen place. A failure here ends like any other
+        // failed send.
+        payload[choice === 'terminal' ? 'force_terminal' : 'force_headless'] = true;
+        res = await fetchInjectWithRetry('/api/inject-input', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload),
+        });
+        data = {};
+        try { data = await res.json(); } catch (_) {}
+        if (_tapbackPrefix && !res.ok) tapbackRestorePending(sid, _tapbackPrefix);
       }
       sendAccepted = !!(res.ok && data.ok && !data.soft_block && data.submitted !== false);
       unconfirmed = [502, 503, 504].includes(res.status) || (res.ok && data.ok === undefined);
       if (sendAccepted && bridge) bridge.accepted(text, suffix);
       if (sendAccepted && data.delivery_id) bindPendingSendDeliveryId(pendingSend, data.delivery_id);
       if (sendAccepted) clearAcceptedComposerInput($input, text, draftConversation, submittedRevision);
+      // Unsubmitted text is in the terminal, so it does not come back here.
+      if (res.ok && data.ok) tracked.accepted();
       if (res.ok && data.ok && data.submitted === false) {
         removePendingSendEcho(pendingSend);
         showOpToast(data.warning || 'Text typed into Terminal but was not submitted. Press Enter in that terminal tab.', 'error');
@@ -606,6 +598,7 @@
           markPendingSendDelivered(pendingSend, data);
         }
       } else if (compactCommand && data && data.code === 'compact_timeout') {
+        tracked.accepted();
         handleCompactTimeout(sid);
       } else if (compactCommand) {
         // A real refusal from the engine (e.g. "Not enough messages to
@@ -614,11 +607,11 @@
           || formatInjectFailure(data, res.status) || 'unknown error';
         if (_isCompactTimeoutReason(_reason)) {
           // Not a refusal — nobody knows yet. Keep watching.
+          tracked.accepted();
           handleCompactTimeout(sid);
         } else {
           removePendingSendEcho(pendingSend);
-          restoreInputAfterSendFailure($input, text);
-          flashRed();
+          if (tracked.failed($input) === 'composer') flashRed();
           failCompactRun(sid, _reason);
         }
       } else {
@@ -662,11 +655,10 @@
             restoreFolder,
           );
         }
-        restoreInputAfterSendFailure($input, text);
-        holdForProof();
-        flashRed();
+        const returned = tracked.failed($input, { uncertain: unconfirmed });
+        if (returned === 'composer') flashRed();
         const failurePrefix = compactCommand ? '/compact failed' : ((injectMode === 'steer' ? 'Steer' : (injectMode === 'answer' ? 'Answer' : 'Send')) + ' failed');
-        showOpToast(failurePrefix + ': ' + reason, 'error', restoreFolder);
+        showOpToast(failurePrefix + ': ' + reason + (returned === 'draft' ? SAVED_ELSEWHERE : ''), 'error', restoreFolder);
       }
     } catch (err) {
       // Delivery and presentation are separate outcomes. A rendering error
@@ -676,9 +668,9 @@
         showOpToast('Message accepted. Reload to refresh its status.', 'info');
       } else {
         removePendingSendEcho(pendingSend);
-        restoreInputAfterSendFailure($input, text);
-        const arrived = holdForProof();
-        if (!arrived) flashRed();
+        const returned = tracked.failed($input, { uncertain: true });
+        const arrived = returned === 'arrived';
+        if (returned === 'composer') flashRed();
         if (compactRunStarted) {
           if (_isCompactTimeoutReason((err && (err.name + ' ' + err.message)) || '')) {
             // The request gave up; the engine may well still be compacting.
@@ -688,7 +680,7 @@
           }
         } else if (!arrived) {
           const failurePrefix = (injectMode === 'steer' ? 'Steer' : (injectMode === 'answer' ? 'Answer' : 'Send')) + ' failed';
-          showOpToast(failurePrefix + ': ' + (err.message || 'network error'), 'error');
+          showOpToast(failurePrefix + ': ' + (err.message || 'network error') + (returned === 'draft' ? SAVED_ELSEWHERE : ''), 'error');
         }
       }
     }

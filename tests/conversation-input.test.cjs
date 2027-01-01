@@ -7,7 +7,7 @@ function fixture(saved={}) {
  const storage=new Map(Object.entries(saved)), timers=new Map();let timerId=0;
  const localStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
  const classes=()=>({toggle(){},add(){},remove(){}});
- const input={value:'',classList:classes(),dispatchEvent(){},setSelectionRange(){}};
+ const input={value:'',style:{},closest:()=>null,classList:classes(),dispatchEvent(){},setSelectionRange(){}};
  const send={classList:classes()},steer={classList:classes()},compact={classList:classes()};
  const controls={'textarea, input[type="text"]':input,'.send-btn':send,'.steer-btn':steer,'.compact-btn':compact,'#convTtyLabel, .tty-label, [data-role="tty-label"]':{}};
  const bar={dataset:{},closest:()=>null,classList:classes(),querySelector:s=>controls[s]||null};
@@ -24,10 +24,10 @@ test('draft storage survives controller reload, pane changes and failed delivery
  h.controller.restoreComposerDraftForPane('p1','one');assert.equal(h.input.value,'legacy saved draft');
  h.input.value='next edit';h.controller.rememberComposerDraftForPane('p1');h.controller.flushSaveInputDrafts();
  const reload=fixture(Object.fromEntries(h.storage));reload.controller.restoreComposerDraftForPane('p1','one');assert.equal(reload.input.value,'next edit');
- reload.input.value='';reload.controller.restoreInputAfterSendFailure(reload.input,'failed send');assert.equal(reload.input.value,'failed send');
- reload.input.value='new human edit';reload.controller.restoreInputAfterSendFailure(reload.input,'failed send');assert.equal(reload.input.value,'new human edit');
+ reload.input.value='';reload.controller.trackComposerSend('one','failed send').failed(reload.input);assert.equal(reload.input.value,'failed send');
+ reload.input.value='new human edit';reload.controller.trackComposerSend('one','failed send').failed(reload.input);assert.equal(reload.input.value,'failed send\n\nnew human edit');
  reload.pane.conversationId='two';reload.input.value='second pane draft';reload.controller.rememberComposerDraftForPane('p1');
- assert.equal(reload.controller.inputDraftForConversation('one'),'next edit');assert.equal(reload.controller.inputDraftForConversation('two'),'second pane draft');
+ assert.equal(reload.controller.inputDraftForConversation('one'),'failed send\n\nnew human edit');assert.equal(reload.controller.inputDraftForConversation('two'),'second pane draft');
 });
 test('backlog draft identity follows repo and command recall uses the same storage',()=>{
  const h=fixture();h.state.conversationsData=[{id:'backlog-issue-1',source:'backlog',repo_path:'/repo-one'}];
