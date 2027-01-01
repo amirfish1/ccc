@@ -71,3 +71,37 @@ def test_spawn_crash_is_readable_over_http(route):
             connection.close()
             httpd.shutdown()
             thread.join(timeout=5)
+
+
+@pytest.mark.parametrize('path,started,answered', [
+    ('/api/telemetry/health-report?hours=168', False, True),
+    ('/api/telemetry/health-report?hours=168', True, False),
+    ('/static/app.js', False, False),
+])
+def test_crashed_read_answers_500_instead_of_dropping_the_connection(
+        monkeypatch, path, started, answered):
+    """CCC-1117: an empty reply makes browsers and proxies replay the GET."""
+    def crash(request):
+        request.path = path
+        if started:
+            request.send_response(200)
+            request.end_headers()
+        raise TypeError('private implementation detail')
+
+    monkeypatch.setattr(BaseHTTPRequestHandler, 'handle_one_request', crash)
+    request = object.__new__(server.CommandCenterHandler)
+    request.command = 'GET'
+    request.request_version = 'HTTP/1.1'
+    request.requestline = 'GET ' + path + ' HTTP/1.1'
+    request.headers = {}
+    request.wfile = io.BytesIO()
+    request.close_connection = False
+    with pytest.raises(TypeError):
+        request.handle_one_request()
+    response = request.wfile.getvalue()
+    assert (b'500 Internal Server Error' in response) is answered
+    assert b'private implementation detail' not in response
+    if answered:
+        payload = json.loads(response.split(b'\r\n\r\n', 1)[1])
+        assert payload['code'] == 'read_handler_crash'
+        assert request.close_connection

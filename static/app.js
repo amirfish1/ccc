@@ -49974,9 +49974,11 @@
     // Wait for diagnostics still being collected, so what is sent matches
     // the finished preview rather than a "(collecting…)" placeholder.
     if ($bugDiagInclude && $bugDiagInclude.checked) {
-      if ($bugSubmitBtn) { $bugSubmitBtn.disabled = true; $bugSubmitBtn.textContent = 'Sending…'; }
-      if ($bugCancelBtn) $bugCancelBtn.disabled = true;
+      // Nothing has been sent yet, so Cancel stays usable and stops the send.
+      const opened = bugDiag;
+      if ($bugSubmitBtn) { $bugSubmitBtn.disabled = true; $bugSubmitBtn.textContent = 'Collecting diagnostics…'; }
       await bugLoadDiagnostics();
+      if (bugDiag !== opened || !$bugModal.classList.contains('open')) return;
       bugRenderPreview();
       if ($bugSubmitBtn) $bugSubmitBtn.disabled = false;
     }

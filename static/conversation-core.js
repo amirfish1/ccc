@@ -21249,7 +21249,11 @@
     if (sharedState.$bugDiagInclude && sharedState.$bugDiagInclude.checked) bugDiagSetStatus('Preparing…');
     const url = '/api/telemetry/health-report?hours=' + sharedState.BUG_DIAG_HOURS +
       (dest === 'private' ? '&exact=1' : '');
-    fresh.promise = fetch(url, { cache: 'no-store' })
+    // The person is waiting to send: give up on a slow report instead of
+    // holding theirs back (CCC-1117).
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 12000);
+    fresh.promise = fetch(url, { cache: 'no-store', signal: abort.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
       .then((data) => {
         fresh.state = 'ok';
@@ -21257,9 +21261,10 @@
       })
       .catch((e) => {
         fresh.state = 'error';
-        fresh.error = (e && e.message) || 'unknown error';
+        fresh.error = abort.signal.aborted ? 'took too long' : (e && e.message) || 'unknown error';
       })
       .then(() => {
+        clearTimeout(timer);
         if (sharedState.bugDiag[dest] !== fresh) return;  // modal reopened meanwhile
         if (bugDestination() === dest) {
           if (fresh.state === 'ok') bugDiagSetStatus(sharedState.BUG_DIAG_NOTE);

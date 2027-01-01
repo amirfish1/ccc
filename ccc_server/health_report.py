@@ -28,9 +28,10 @@ reports):
 ``?hours=N`` (default 24, at most 168) sets the look-back window; the
 "Report a problem" form attaches a 7-day report.
 
-Cost: one bounded tail read of perf-events.jsonl and of activity.log, the session
-row list the dashboard already caches, decision-inbox cards, and two ``wt``
-calls cached for an hour. It runs only when someone requests a report,
+Cost: one bounded tail read of perf-events.jsonl and of activity.log, the 7-day
+session rows the sidebar already caches, decision-inbox cards, and two ``wt``
+calls cached for an hour and given a few seconds: someone is waiting on the
+"Report a problem" form, so a slow section is left out, not waited for. It runs only when someone requests a report,
 never on a poll.
 """
 
@@ -71,6 +72,8 @@ _PERF_ROW_RE = re.compile(r'^\{"ts": "([^"]+)", "kind": "(\w+)", "ms": (-?\d+)')
 _WT_CACHE_TTL_S = 3600
 _wt_cache = {"at": 0.0, "value": None}
 _wt_lock = threading.Lock()
+_wt_thread = None
+_WT_DEADLINE_S = 6.0
 
 
 def bucket_count(n):
@@ -220,9 +223,9 @@ def _wt_counts():
             return _wt_cache["value"]
     from ccc_server import decision_inbox as _di
     status = _di._di_wt_run(["status", "--json"], timeout=30)
-    workers = _di._di_wt_run(["workers", "--json"], timeout=30)
     if not isinstance(status, list):
         return None
+    workers = _di._di_wt_run(["workers", "--json"], timeout=30)
     workers = workers if isinstance(workers, list) else []
     value = (
         len(status),
@@ -233,6 +236,33 @@ def _wt_counts():
     with _wt_lock:
         _wt_cache.update(at=time.time(), value=value)
     return value
+
+
+def _wt_refresh():
+    try:
+        _wt_counts()
+    except Exception:
+        pass
+
+
+def _start_wt_counts():
+    """Fill the wt cache on one shared thread; a late result serves the next report."""
+    global _wt_thread
+    with _wt_lock:
+        if _wt_thread is None or not _wt_thread.is_alive():
+            _wt_thread = threading.Thread(target=_wt_refresh, daemon=True,
+                                          name="ccc-health-report-wt")
+            _wt_thread.start()
+        return _wt_thread
+
+
+def _session_rows():
+    """The sidebar's 7-day rows, which cover the longest report window."""
+    try:
+        rows, _, _ = _core._archive_list_source_rows_cached({}, window="7d")
+        return [row for row in rows or [] if isinstance(row, dict)]
+    except Exception:
+        return []
 
 
 def read_perf_window(since_ts, path=None, max_bytes=_PERF_TAIL_BYTES):
@@ -286,27 +316,27 @@ def build_report(exact=False, now=None, rows=None, cards=None, wt_counts=None,
     except (TypeError, ValueError):
         hours = 24
     since = now - hours * 3600
+    wt_deadline = time.monotonic() + _WT_DEADLINE_S
+    wt_thread = _start_wt_counts() if wt_counts is None else None
     if events is None:
         events = read_perf_window(since)
     if rows is None:
-        from ccc_server import decision_inbox as _di
-        rows = _di._server_rows()
+        rows = _session_rows()
     if cards is None:
         try:
             from ccc_server import decision_inbox as _di
             cards = list((_di.load_cards() or {}).values())
         except Exception:
             cards = []
-    if wt_counts is None:
-        try:
-            wt_counts = _wt_counts()
-        except Exception:
-            wt_counts = None
     if activity_path is None:
         from ccc_server import activity_log as _al
         activity_path = _al.ACTIVITY_LOG_FILE
 
     latency, view_switch, rail = _latency_section(events)
+    if wt_thread is not None:
+        wt_thread.join(max(0.0, wt_deadline - time.monotonic()))
+        with _wt_lock:
+            wt_counts = _wt_cache["value"]
     wt = None
     if wt_counts:
         q, t, alive, known = wt_counts

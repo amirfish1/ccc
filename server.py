@@ -54404,6 +54404,24 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                     }, 500)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
+            elif (not self._ccc_response_started
+                    and getattr(self, "command", "") == "GET"
+                    and self.path.startswith("/api/")):
+                # CCC-1117: closing without a response makes browsers and
+                # proxies replay a GET on every pooled connection, so a read
+                # that always crashes looked like one that never finishes.
+                reference = uuid.uuid4().hex[:12]
+                print(f"[read-crash] reference={reference} type={type(exc).__name__}",
+                      file=sys.stderr, flush=True)
+                self.close_connection = True
+                try:
+                    self.send_json({
+                        "ok": False, "code": "read_handler_crash", "reference": reference,
+                        "error": f"CCC could not complete this request ({type(exc).__name__}; "
+                                 f"reference {reference}). Server logs contain the details.",
+                    }, 500)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             else:
                 _record_server_error()
             # Keep the full traceback server-side; exception text can contain

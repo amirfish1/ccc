@@ -3,6 +3,7 @@
 import json
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -144,6 +145,49 @@ class ReportTest(unittest.TestCase):
         t = time.time()
         self._report()
         self.assertLess(time.time() - t, 2.0)
+
+
+class LiveSourceTest(unittest.TestCase):
+    """CCC-1117: the endpoint's own default sources, which every other test injects."""
+
+    def setUp(self):
+        for patch in (mock.patch.object(hr, "_wt_thread", None),
+                      mock.patch.object(hr, "_wt_cache", {"at": 0.0, "value": None})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def _report(self, wt_run):
+        from ccc_server import decision_inbox as di
+        rows = [{"session_id": "s1", "mtime": NOW - 60}]
+        with mock.patch.object(server, "_archive_list_source_rows_cached",
+                               return_value=(rows, True, "v")) as source, \
+                mock.patch.object(di, "_di_wt_run", side_effect=wt_run):
+            report = hr.build_report(exact=True, now=NOW, cards=[], events=[],
+                                     activity_path="/nonexistent", hours=168)
+        self.assertEqual(source.call_args.kwargs, {"window": "7d"})
+        return report
+
+    def test_default_sources_build_a_report(self):
+        def wt_run(args, timeout=30):
+            return [{"depth": 4}] if args[0] == "status" else [{"alive": True}]
+        r = self._report(wt_run)
+        self.assertEqual(r["sessions"]["active"], 1)
+        self.assertEqual(r["watchtower"]["tickets_open"], 4)
+
+    def test_slow_watchtower_is_left_out(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with mock.patch.object(hr, "_WT_DEADLINE_S", 0.1):
+            t = time.monotonic()
+            r = self._report(lambda args, timeout=30: release.wait(10) and None)
+            self.assertLess(time.monotonic() - t, 5)
+        self.assertIsNone(r["watchtower"])
+        self.assertEqual(r["sessions"]["active"], 1)
+
+    def test_failing_row_source_degrades(self):
+        with mock.patch.object(server, "_archive_list_source_rows_cached",
+                               side_effect=RuntimeError("boom")):
+            self.assertEqual(hr._session_rows(), [])
 
 
 class PerfWindowReadTest(unittest.TestCase):

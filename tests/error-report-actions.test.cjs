@@ -77,3 +77,51 @@ for (const width of [1280, 390]) test('error report review works without a local
     assert.deepEqual(errors, []);
   } finally {await browser.close();}
 });
+
+test('a stuck diagnostics read neither blocks Cancel nor holds the report back', async () => {
+  const browser = await puppeteer.launch({executablePath: findChromePath(), args: ['--no-sandbox']});
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({width: 1280, height: 900});
+    await page.setRequestInterception(true);
+    page.on('request', r => r.respond({status: 200, contentType: 'text/html', body: '<!doctype html><title>Report fixture</title>'}));
+    await page.goto('http://ccc.test/');
+    await page.setContent('<style>' + css + '</style>' + modal);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addScriptTag({content: `
+      const currentSession = null;
+      const isImeKey = () => false;
+      // Only the 12 s diagnostics limit is shortened.
+      const setTimeout = (fn, ms) => window.setTimeout(fn, ms === 12000 ? 1500 : ms);
+      window.sent = [];
+      window.fetch = async (url, opts = {}) => {
+        if (url === '/api/version') return {ok: true, json: async () => ({version: 'test'})};
+        if (url.startsWith('/api/telemetry/health-report')) return new Promise((_, reject) =>
+          opts.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+        if (url === '/api/bug-report/private') {
+          sent.push(JSON.parse(opts.body).report_text);
+          return {ok: true, json: async () => ({ok: true, report_id: 'R1'})};
+        }
+        throw Error('Unexpected request: ' + url);
+      };
+      ${toast}
+      ${report}
+    `});
+    const sleep = ms => new Promise(done => setTimeout(done, ms));
+    await page.evaluate(() => bugOpenModal({error: 'Send failed: first'}));
+    await page.click('#bugReportSubmitBtn');
+    assert.equal(await page.$eval('#bugReportSubmitBtn', b => b.textContent), 'Collecting diagnostics…');
+    assert.equal(await page.$eval('#bugReportCancelBtn', b => b.disabled), false);
+    await page.click('#bugReportCancelBtn');
+    assert.equal(await page.$eval('#bugReportModal', e => e.classList.contains('open')), false);
+    await sleep(1800);
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    await page.evaluate(() => bugOpenModal({error: 'Send failed: second'}));
+    await page.click('#bugReportSubmitBtn');
+    await page.waitForFunction(() => sent.length === 1, {timeout: 6000});
+    assert.match(await page.evaluate(() => sent[0]), /Send failed: second[\s\S]*unavailable: took too long/);
+    await page.waitForFunction(() => document.getElementById('bugReportSubmitBtn').textContent === 'Sent');
+    assert.deepEqual(errors, []);
+  } finally {await browser.close();}
+});
