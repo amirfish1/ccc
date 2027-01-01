@@ -407,6 +407,18 @@
         && events.some(ev => ev.type === 'user_text' && !ev.peer && !ev.pending && !ev.provisional)) {
       try { root.dispatchEvent(new CustomEvent('ccc:user-message', { detail: { view: $view } })); } catch (_) {}
     }
+    // Proof of delivery for a send whose response was lost. Peer-tagged human
+    // input is still the owner's own message.
+    if (!opts.cachedPreview && !opts.prepending) {
+      const messages = events.filter(ev => ev.type === 'user_text' && !ev.pending && !ev.provisional
+        && !ev.skill && (!ev.peer || ['human', 'unknown'].includes(ev.attribution?.author?.kind)));
+      if (messages.length) {
+        try {
+          root.dispatchEvent(new CustomEvent('ccc:transcript-user-text',
+            { detail: { conversationId: renderedConversationId, messages } }));
+        } catch (_) {}
+      }
+    }
     if (!opts.cachedPreview) _refreshTokenEconomizerAnnotation(paneId);
     // Webui panes (kimi + codex) render kimi-web style: merged turns,
     // right-aligned user bubbles, ToolGroup cards. Gated here so the Claude

@@ -13,8 +13,9 @@ function harness(split, options = {}) {
   const input = { addEventListener(type, listener) { if (type === 'input') inputListeners.push(listener); }, value: 'Submitted message', style: {}, closest() { return {}; }, focus() {}, dispatchEvent() {} };
   const button = { disabled: false };
   const notices = [], removed = [], warnings = [], requests = [], restoredTapbacks = [];
-  let resolve;
-  const response = new Promise(r => { resolve = r; });
+  let resolve, reject;
+  const response = new Promise((r, j) => { resolve = r; reject = j; });
+  const store = options.store || new Map();
   const noop = () => {};
   const ctx = {
     console: { warn: (...args) => warnings.push(args) }, Event: class {},
@@ -45,6 +46,7 @@ function harness(split, options = {}) {
     moveInputCaretToEnd: noop, isTouchPrimary: () => false,
     bound: [], bindPendingSendDeliveryId: (pending, id) => ctx.bound.push([pending, id]),
   };
+  ctx.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
   // Browser scripts publish helpers on `window` while their controllers start.
   ctx.window = ctx;
   vm.createContext(ctx);
@@ -52,14 +54,14 @@ function harness(split, options = {}) {
   ctx.fetchInjectWithRetry = ctx.CCCConversationCore.createController({ state: ctx, helpers: ctx }).fetchInjectWithRetry;
   vm.runInContext(fs.readFileSync('static/conversation-input.js', 'utf8'), ctx);
   const inputController = ctx.CCCConversationInput.createController({ state: ctx, helpers: ctx });
-  for (const name of ['composerUserEditRevision', 'clearAcceptedComposerInput', 'restoreInputAfterSendFailure']) ctx[name] = inputController[name];
+  for (const name of ['composerUserEditRevision', 'clearAcceptedComposerInput', 'restoreInputAfterSendFailure', 'holdUnconfirmedSend']) ctx[name] = inputController[name];
   if (split) vm.runInContext(fn('sendToSplitTerminal', 4), ctx);
   else {
     vm.runInContext(fs.readFileSync('static/conversation-composer.js', 'utf8'), ctx);
     ctx.sendToTerminal = ctx.CCCConversationComposer.createComposer({ state: ctx, helpers: ctx }).sendToTerminal;
   }
   const send = split ? ctx.sendToSplitTerminal : ctx.sendToTerminal;
-  return { input, requests, restoredTapbacks, bound: ctx.bound, edit(value) { input.value = value; inputListeners.forEach(listener => listener({ isTrusted: true })); }, switchConversation() { ctx.currentConversation = 'other'; }, button, notices, removed, warnings, send, respond(data, ok = true, status = ok ? 200 : 500) { resolve({ ok, status, json: async () => data }); } };
+  return { input, store, inputController, drop() { reject(new TypeError('Failed to fetch')); }, requests, restoredTapbacks, bound: ctx.bound, edit(value) { input.value = value; inputListeners.forEach(listener => listener({ isTrusted: true })); }, switchConversation() { ctx.currentConversation = 'other'; }, button, notices, removed, warnings, send, respond(data, ok = true, status = ok ? 200 : 500) { resolve({ ok, status, json: async () => data }); } };
 }
 for (const split of [false, true]) {
   const label = split ? 'split composer' : 'pane composer';
@@ -159,6 +161,65 @@ for (const split of [false, true]) {
     h.respond({ ok: false, error: 'Rejected' }, false);
     await sending;
     assert.equal(h.input.value, 'Next message');
+  });
+}
+
+// SMALL-BUGS-23: the response is lost (network drop, reload mid-send) although
+// the server delivers the message.
+const said = (text, ts = new Date().toISOString()) => [{ text, ts }];
+for (const split of [false, true]) {
+  const label = split ? 'split composer' : 'pane composer';
+  const dropped = async () => {
+    const h = harness(split);
+    const sending = h.send();
+    h.drop();
+    await sending;
+    return h;
+  };
+  test(label + ': a lost response keeps the text until the transcript shows it', async () => {
+    const h = await dropped();
+    assert.equal(h.input.value, 'Submitted message');
+    h.inputController.noteDeliveredMessages('conversation', said('Submitted  message'));
+    assert.equal(h.input.value, '');
+  });
+  test(label + ': a draft restored by a reload is cleared once delivery shows', async () => {
+    const first = await dropped();
+    first.store.set('ccc-input-drafts-v1', JSON.stringify({ 'conv:conversation': { text: 'Submitted message' } }));
+    const reloaded = harness(split, { store: first.store });
+    assert.equal(reloaded.inputController.inputDraftForConversation('conversation'), 'Submitted message');
+    reloaded.inputController.noteDeliveredMessages('conversation', said('Submitted message'));
+    assert.equal(reloaded.inputController.inputDraftForConversation('conversation'), '');
+    assert.equal(reloaded.input.value, '');
+  });
+  test(label + ': older, different or other-conversation messages prove nothing', async () => {
+    const h = await dropped();
+    h.inputController.noteDeliveredMessages('conversation', said('Submitted message', '2020-01-01T00:00:00Z'));
+    h.inputController.noteDeliveredMessages('conversation', said('Something else'));
+    h.inputController.noteDeliveredMessages('other', said('Submitted message'));
+    assert.equal(h.input.value, 'Submitted message');
+  });
+  test(label + ': late delivery proof preserves edited text', async () => {
+    const h = await dropped();
+    h.edit('Submitted message, plus more');
+    h.inputController.noteDeliveredMessages('conversation', said('Submitted message'));
+    assert.equal(h.input.value, 'Submitted message, plus more');
+  });
+  test(label + ': delivery shown before the response is lost still clears', async () => {
+    const h = harness(split);
+    const sending = h.send();
+    h.inputController.noteDeliveredMessages('conversation', said('Submitted message'));
+    h.drop();
+    await sending;
+    assert.equal(h.input.value, '');
+    assert.equal(h.notices.length, 0);
+  });
+  test(label + ': a definite rejection is never cleared by an identical message', async () => {
+    const h = harness(split);
+    const sending = h.send();
+    h.respond({ ok: false, error: 'Rejected' }, false);
+    await sending;
+    h.inputController.noteDeliveredMessages('conversation', said('Submitted message'));
+    assert.equal(h.input.value, 'Submitted message');
   });
 }
 

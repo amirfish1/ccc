@@ -84,7 +84,7 @@
   });
 
 
-  const { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, restoreInputAfterSendFailure, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend } = window.CCCConversationInput.createController({
+  const { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, restoreInputAfterSendFailure, holdUnconfirmedSend, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend } = window.CCCConversationInput.createController({
     state: {
       get conversationsData() { return conversationsData; },
       get currentConversation() { return window.currentConversation; },
@@ -3183,6 +3183,7 @@
       formatInjectFailure,
       _isCompactTimeoutReason,
       restoreInputAfterSendFailure,
+      holdUnconfirmedSend,
       failCompactRun,
       isCursorUsageLimitFailure,
       appendSendFailureNotice,
@@ -47139,6 +47140,11 @@
       $cpInput.style.height = '';
       if ($cpInput.__cpRefresh) $cpInput.__cpRefresh();
       let sendAccepted = false;
+      // True until a response says whether the message got in.
+      let unconfirmed = true;
+      const sentAt = Date.now();
+      const holdForProof = () => unconfirmed && holdUnconfirmedSend(
+        draftConversation, text, announcedInjectionPreview(text, announcedFrom), sentAt);
       try {
         let res;
         if (currentSession.source === 'pkood') {
@@ -47182,6 +47188,7 @@
         let data = {};
         try { data = await res.json(); } catch (_) {}
         sendAccepted = !!(res.ok && data.ok && !data.soft_block && data.submitted !== false);
+        unconfirmed = [502, 503, 504].includes(res.status) || (res.ok && data.ok === undefined);
         if (sendAccepted && data.delivery_id) bindPendingSendDeliveryId(pendingSend, data.delivery_id);
         if (sendAccepted) clearAcceptedComposerInput($cpInput, text, draftConversation, submittedRevision);
         if (res.ok && data.ok && data.submitted === false) {
@@ -47248,6 +47255,7 @@
             removePendingSendEcho(pendingSend);
           }
           restoreInputAfterSendFailure($cpInput, text);
+          holdForProof();
           flashRed();
           showOpToast('Send failed: ' + reason, 'error', repoNotAllowedToastAction(data));
         }
@@ -47258,8 +47266,10 @@
         } else {
           removePendingSendEcho(pendingSend);
           restoreInputAfterSendFailure($cpInput, text);
-          flashRed();
-          showOpToast('Send failed: ' + (err.message || 'network error'), 'error');
+          if (!holdForProof()) {
+            flashRed();
+            showOpToast('Send failed: ' + (err.message || 'network error'), 'error');
+          }
         }
       }
       if ($cpInput.__cpRefresh) $cpInput.__cpRefresh();

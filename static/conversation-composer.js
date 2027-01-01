@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   function createComposer({ state, helpers }) {
-    const { setActivePaneById, liveStatusMatchesOpenConv, activePaneId, guardComposerSend, announcedFromForPane, hideSlashCommandMenu, rememberComposerCommand, stopTextToSpeech, spawnFromBacklogIssue, replyToIssueFromInputBar, closeIssueFromInputBar, currentConversationRow, applyOptimisticConversationGoalAction, renderConversationGoalStrip, showOpToast, _autosizeTextareaLike, clearInputDraftForConversation, spawnFromInlineInput, devinSteerCapableNow, hasPendingSendEchoBeforeCompact, getConvViewForPane, _compactRunBlocksResend, isCompactionCapableSource, beginCompactRun, appendPendingSendEcho, announcedInjectionPreview, markSessionSending, updateInputBar, composerUserEditRevision, looksDormantNoProcess, getConvView, startCodexWakeBreakdown, durableActionId, isClaudeSource, markPendingSendQueued, tapbackTakePending, fetchInjectWithRetry, tapbackRestorePending, _showTerminalSuspectedDialog, removePendingSendEcho, bindPendingSendDeliveryId, clearAcceptedComposerInput, renderConvWakeOutcome, clearOptimisticAgentIndicator, refreshConversationList, syncQueuedSteerTray, markPendingSendDelivered, refreshLiveStatus, scheduleFireAndWatchRefresh, applyClearSuccession, beginWtReceiptTracking, compactResponseIsComplete, adoptCompactRunResult, completeCompactRun, clearSessionSending, markCompactRunWorking, scheduleCompactUsageRefresh, handleCompactTimeout, formatInjectFailure, _isCompactTimeoutReason, restoreInputAfterSendFailure, failCompactRun, isCursorUsageLimitFailure, appendSendFailureNotice, renderInlineWakeError, isTouchPrimary } = helpers;
+    const { setActivePaneById, liveStatusMatchesOpenConv, activePaneId, guardComposerSend, announcedFromForPane, hideSlashCommandMenu, rememberComposerCommand, stopTextToSpeech, spawnFromBacklogIssue, replyToIssueFromInputBar, closeIssueFromInputBar, currentConversationRow, applyOptimisticConversationGoalAction, renderConversationGoalStrip, showOpToast, _autosizeTextareaLike, clearInputDraftForConversation, spawnFromInlineInput, devinSteerCapableNow, hasPendingSendEchoBeforeCompact, getConvViewForPane, _compactRunBlocksResend, isCompactionCapableSource, beginCompactRun, appendPendingSendEcho, announcedInjectionPreview, markSessionSending, updateInputBar, composerUserEditRevision, looksDormantNoProcess, getConvView, startCodexWakeBreakdown, durableActionId, isClaudeSource, markPendingSendQueued, tapbackTakePending, fetchInjectWithRetry, tapbackRestorePending, _showTerminalSuspectedDialog, removePendingSendEcho, bindPendingSendDeliveryId, clearAcceptedComposerInput, renderConvWakeOutcome, clearOptimisticAgentIndicator, refreshConversationList, syncQueuedSteerTray, markPendingSendDelivered, refreshLiveStatus, scheduleFireAndWatchRefresh, applyClearSuccession, beginWtReceiptTracking, compactResponseIsComplete, adoptCompactRunResult, completeCompactRun, clearSessionSending, markCompactRunWorking, scheduleCompactUsageRefresh, handleCompactTimeout, formatInjectFailure, _isCompactTimeoutReason, restoreInputAfterSendFailure, holdUnconfirmedSend, failCompactRun, isCursorUsageLimitFailure, appendSendFailureNotice, renderInlineWakeError, isTouchPrimary } = helpers;
   const newSessionSpawnsInFlight = new Set();
   async function sendToTerminal(paneId, mode = 'send') {
     if (paneId) {
@@ -294,6 +294,12 @@
     }
     if (state._ttsActive) await stopTextToSpeech();
     let sendAccepted = false;
+    // True until a response says whether the message got in.
+    let unconfirmed = true;
+    let deliveredText = announcedInjectionPreview(text, announcedFrom);
+    const sentAt = Date.now();
+    const holdForProof = () => unconfirmed && !!holdUnconfirmedSend
+      && holdUnconfirmedSend(draftConversation, text, deliveredText, sentAt);
     try {
       let res;
       let payload;
@@ -378,6 +384,7 @@
           bridge = root.CCCClientStrip?.managerFor?.(sid);
           suffix = bridge?.context() || '';
         }
+        if (_tapbackPrefix) deliveredText = announcedInjectionPreview(_tapbackPrefix + '\n' + text, announcedFrom);
         payload = {
           session_id: sid,
           text: _tapbackPrefix ? _tapbackPrefix + '\n' + text : text + (suffix || ''),
@@ -446,6 +453,7 @@
         }
       }
       sendAccepted = !!(res.ok && data.ok && !data.soft_block && data.submitted !== false);
+      unconfirmed = [502, 503, 504].includes(res.status) || (res.ok && data.ok === undefined);
       if (sendAccepted && bridge) bridge.accepted(text, suffix);
       if (sendAccepted && data.delivery_id) bindPendingSendDeliveryId(pendingSend, data.delivery_id);
       if (sendAccepted) clearAcceptedComposerInput($input, text, draftConversation, submittedRevision);
@@ -655,6 +663,7 @@
           );
         }
         restoreInputAfterSendFailure($input, text);
+        holdForProof();
         flashRed();
         const failurePrefix = compactCommand ? '/compact failed' : ((injectMode === 'steer' ? 'Steer' : (injectMode === 'answer' ? 'Answer' : 'Send')) + ' failed');
         showOpToast(failurePrefix + ': ' + reason, 'error', restoreFolder);
@@ -668,7 +677,8 @@
       } else {
         removePendingSendEcho(pendingSend);
         restoreInputAfterSendFailure($input, text);
-        flashRed();
+        const arrived = holdForProof();
+        if (!arrived) flashRed();
         if (compactRunStarted) {
           if (_isCompactTimeoutReason((err && (err.name + ' ' + err.message)) || '')) {
             // The request gave up; the engine may well still be compacting.
@@ -676,7 +686,7 @@
           } else {
             failCompactRun(sid, (err && err.message) || 'network error');
           }
-        } else {
+        } else if (!arrived) {
           const failurePrefix = (injectMode === 'steer' ? 'Steer' : (injectMode === 'answer' ? 'Answer' : 'Send')) + ' failed';
           showOpToast(failurePrefix + ': ' + (err.message || 'network error'), 'error');
         }

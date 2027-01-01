@@ -783,6 +783,94 @@
     _autosizeTextareaLike(input, input.closest('.conv-input-bar'));
   }
 
+  // A send whose response was lost may still have arrived. The text goes back
+  // in the composer (never lose it) and is retired only once the transcript
+  // shows that message. Persisted, so the proof can arrive after a reload.
+  const UNCONFIRMED_SENDS_KEY = 'ccc-unconfirmed-sends-v1';
+  const UNCONFIRMED_SENDS_MAX = 20;
+  const UNCONFIRMED_SENDS_TTL_MS = 24 * 60 * 60 * 1000;
+  const recentUserMessages = [];
+  const normalizeSent = value => String(value || '').replace(/\s+/g, ' ').trim();
+
+  function loadUnconfirmedSends() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(UNCONFIRMED_SENDS_KEY) || '[]');
+      return Array.isArray(raw)
+        ? raw.filter(s => s && s.key && Date.now() - s.at < UNCONFIRMED_SENDS_TTL_MS)
+        : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveUnconfirmedSends(sends) {
+    try {
+      localStorage.setItem(UNCONFIRMED_SENDS_KEY, JSON.stringify(sends.slice(-UNCONFIRMED_SENDS_MAX)));
+    } catch (_) {}
+  }
+
+  // `typed` is what the composer held; `delivered` is how the transcript will
+  // show it. Returns true when the transcript already has it.
+  function holdUnconfirmedSend(convId, typed, delivered, at) {
+    const key = inputDraftKeyForConversation(convId);
+    if (!key) return false;
+    const sends = loadUnconfirmedSends().filter(s => s.key !== key || s.typed !== typed);
+    sends.push({ key, typed, delivered: normalizeSent(delivered), at });
+    saveUnconfirmedSends(sends);
+    return retireDeliveredSends(convId);
+  }
+
+  function noteDeliveredMessages(convId, messages) {
+    const key = inputDraftKeyForConversation(convId);
+    if (!key) return;
+    for (const message of messages || []) {
+      const at = Date.parse(message.ts || '');
+      if (Number.isFinite(at)) recentUserMessages.push({ key, text: normalizeSent(message.text), at });
+    }
+    recentUserMessages.splice(0, recentUserMessages.length - 50);
+    retireDeliveredSends(convId);
+  }
+
+  function retireDeliveredSends(convId) {
+    const key = inputDraftKeyForConversation(convId);
+    const sends = loadUnconfirmedSends();
+    // Same clock slack as the pending-echo acknowledgement (CCC-205).
+    const arrived = sends.filter(s => s.key === key && recentUserMessages.some(
+      m => m.key === key && m.text === s.delivered && m.at + 2000 >= s.at));
+    if (!arrived.length) return false;
+    saveUnconfirmedSends(sends.filter(s => !arrived.includes(s)));
+    for (const { typed } of arrived) {
+      // Anything edited since is the owner's next message: leave it.
+      if (inputDraftForConversation(convId).trim() === typed) clearInputDraftForConversation(convId);
+      for (const input of composerInputsShowing(convId)) {
+        if ((input.value || '').trim() !== typed) continue;
+        input.value = '';
+        // The input listeners save under the focused conversation, so only
+        // notify them when that is the one being cleared.
+        if (state.currentConversation === convId) input.dispatchEvent(new Event('input', { bubbles: true }));
+        _autosizeTextareaLike(input, input.closest('.conv-input-bar'));
+      }
+    }
+    return true;
+  }
+
+  function composerInputsShowing(convId) {
+    const inputs = new Set();
+    for (const paneEl of document.querySelectorAll?.('.conv-pane') || []) {
+      const pane = (0, state.paneByPaneId)(paneEl.dataset.paneId);
+      if (pane && pane.conversationId === convId) inputs.add(composerInputForPane(pane.id));
+    }
+    if (state.currentConversation === convId) {
+      if (!state.$convInput?.closest?.('.conv-pane')) inputs.add(state.$convInput);
+      inputs.add(state.$cpInput);
+    }
+    return [...inputs].filter(Boolean);
+  }
+
+  root.addEventListener?.('ccc:transcript-user-text', event => {
+    noteDeliveredMessages(event.detail.conversationId, event.detail.messages);
+  });
+
   function restoreInputAfterSendFailure($input, text) {
     if (!$input) return;
     if (($input.value || '').trim()) return;
@@ -1044,7 +1132,7 @@
   }
 
 
-    return { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, restoreInputAfterSendFailure, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend };
+    return { initConversationActionsMenu, setCurrentSession, inputControlsForBar, saveInputDrafts, scheduleSaveInputDrafts, flushSaveInputDrafts, clearInputDraftKeyCache, inputDraftKeyForConversation, setInputDraftForKey, clearInputDraftForConversation, inputDraftForConversation, rememberInputDraft, loadComposerHistory, saveComposerHistory, rememberComposerCommand, recallLastComposerCommand, composerInputForPane, announcedFromInputForPane, announcedFromForPane, announcedInjectionPreview, rememberComposerDraftForPane, restoreInputDraft, moveInputCaretToEnd, restoreComposerDraftForPane, restoreSplitPanelDraft, issueInputPlaceholder, currentConversationRow, updateInputBar, composerUserEditRevision, clearAcceptedComposerInput, restoreInputAfterSendFailure, holdUnconfirmedSend, noteDeliveredMessages, _autosizeTextareaLike, seedSessionInputContext, updateSplitInputBar, guardComposerSend };
   }
   root.CCCConversationInput = Object.freeze({ createController });
 })(typeof window === 'undefined' ? globalThis : window);
