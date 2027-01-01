@@ -142,7 +142,11 @@ def test_local_holds_require_exact_tip_and_clean_worktree(gate):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=checkout, text=True).strip()
 
-    def check():
+    def check(aged=True):
+        if aged:  # past the 24-hour grace for work in progress
+            for name in ("logs/refs/heads/topic", "logs/HEAD"):
+                log = git("-C", str(tree), "rev-parse", "--path-format=absolute", "--git-path", name)
+                os.utime(log, (0, 0))
         result = subprocess.run([checkout / "scripts/repo-clean-check.sh", checkout],
                                 text=True, capture_output=True)
         assert result.returncode == 1 and "BLOCK " in result.stdout  # dirty main
@@ -152,6 +156,8 @@ def test_local_holds_require_exact_tip_and_clean_worktree(gate):
     commit = ("-C", str(tree), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
               "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Change")
     git(*commit)
+    fresh = check(aged=False)
+    assert "WARN " not in fresh and fresh.count("active in the last 24h") == 2
     assert check().count("WARN ") == 2
     hold = git("rev-parse", "topic") + " refs/heads/topic"
     for value in (hold, f"{hold} {tree}"):

@@ -4,6 +4,7 @@
 #
 # BLOCK (exit 1): not on main, uncommitted/untracked files, unpushed commits on main.
 # WARN (exit 0): extra worktrees, local branches with commits on no remote.
+# INFO: the same, but reviewed (held) or with Git activity in the last 24 hours.
 #
 # Usage:   scripts/repo-clean-check.sh <repo-path> [--block-key]
 # Remote:  ssh host "sudo -u user -H bash -s -- <repo-path>" < scripts/repo-clean-check.sh
@@ -57,6 +58,13 @@ fi
 # Remove with git config --local --unset-all releaseCheck.hold
 holds="$(g config --local --get-all releaseCheck.hold || true)"
 held() { grep -Fxq -- "$1" <<< "$holds"; }
+# Work in progress is not stale. Creating a worktree or branch, committing and
+# resetting all write its reflog; a missing reflog counts as old, so it warns.
+recent() {  # $1=checkout $2=reflog path inside the git dir
+  local log
+  log="$(g -C "$1" rev-parse --path-format=absolute --git-path "$2" 2>/dev/null)" &&
+    [ -n "$(find "$log" -mtime -1 2>/dev/null)" ]
+}
 extra="$(g worktree list --porcelain | grep '^worktree ' | tail -n +2 | sed 's/^worktree //')"
 while IFS= read -r path; do
   [ -n "$path" ] || continue
@@ -64,6 +72,8 @@ while IFS= read -r path; do
      tip="$(g -C "$path" rev-parse HEAD)" && held "$tip $ref $path" &&
      changes="$(g -C "$path" status --porcelain -uall)" && [ -z "$changes" ]; then
     echo "INFO $r: reviewed worktree $path at $tip"
+  elif recent "$path" logs/HEAD; then
+    echo "INFO $r: worktree active in the last 24h: $path"
   else
     w "open worktree(s): $path"
   fi
@@ -74,6 +84,8 @@ while read -r tip ref; do
   [ "$(g rev-list --count "$tip" --not --remotes 2>/dev/null)" != 0 ] || continue
   if held "$tip $ref"; then
     echo "INFO $r: reviewed branch $ref at $tip"
+  elif recent "$r" "logs/$ref"; then
+    echo "INFO $r: branch active in the last 24h: ${ref#refs/heads/}"
   else
     unpushed="$unpushed ${ref#refs/heads/}"
   fi
