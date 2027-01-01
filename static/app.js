@@ -32610,6 +32610,9 @@
     input.className = 'conv-title-input';
     input.value = currentText.startsWith('(') && currentText.endsWith(')') ? '' : currentText;
     input.placeholder = 'Session name…';
+    // CSS spreads the edit box over the row; pin the height it had at rest.
+    item.style.setProperty('min-height', item.getBoundingClientRect().height + 'px', 'important');
+    item.classList.add('is-renaming');
     titleEl.replaceWith(input);
     const previousDraggable = item.getAttribute('draggable');
     item.draggable = false;
@@ -32712,6 +32715,8 @@
       // mode (CCC-72). Optimistically show the saved name.
       if (save && input.value.trim()) titleEl.textContent = input.value.trim();
       if (input.parentNode) input.replaceWith(titleEl);
+      item.classList.remove('is-renaming');
+      item.style.removeProperty('min-height');
       if (editBtn) editBtn.style.display = '';
       // Keep the guard up while the asynchronous rename is saving. An
       // already-running archive refresh may otherwise redraw this row with

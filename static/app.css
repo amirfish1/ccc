@@ -9263,6 +9263,28 @@
     border-radius: 4px; padding: 4px 6px; outline: none;
     font-family: inherit;
   }
+  /* Renaming: the edit box spans the whole row in every layout. The rest of
+     the row is only made invisible, so the row keeps its height. */
+  .conv-item.is-renaming { position: relative !important; }
+  .conv-item.is-renaming * { visibility: hidden !important; }
+  .conv-item.is-renaming :is(.conv-title-input, .conv-rename-spinner) { visibility: visible !important; }
+  .conv-item.is-renaming :is(.conv-title-row, .conv-main-row, .conv-title-stack) { position: static !important; }
+  .conv-item.is-renaming .conv-title-input {
+    position: absolute; z-index: 20; left: 8px; top: 50%; transform: translateY(-50%);
+    width: calc(100% - 16px);
+  }
+  .conv-item.is-renaming .conv-rename-spinner { position: absolute; z-index: 21; right: 16px; top: calc(50% - 7px); }
+  /* Phones hide the title line (the chat-style .wa-row stands in for it), so
+     bring it back over the row while renaming. Same query as that preset; the
+     doubled id outranks its !important. */
+  @media (max-width: 1200px) and (pointer: coarse), (max-width: 700px) {
+    #convList#convList .conv-item.is-renaming > .conv-title-row {
+      display: block !important; position: absolute !important; inset: 0; margin: 0 !important;
+    }
+  }
+  @media (pointer: coarse) {
+    .conv-item.is-renaming .conv-title-input { font-size: 16px; } /* no iOS focus zoom */
+  }
   /* Shown while a rename is being saved (write-through to the .jsonl can take
      a beat over the network). The input dims and a spinner sits beside it. */
   .conv-item .conv-title-input.is-saving { opacity: 0.55; }
