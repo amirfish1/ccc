@@ -206,9 +206,10 @@ test('desktop and phone render only locally attributed work and retain ticket/se
       );
       const active = await decisionsIn('needs-you');
       const pending = await decisionsIn('decision-backlog');
-      assert.equal(active.length, 10);
-      assert.equal(pending.length, 3);
-      assert.deepEqual([...active, ...pending].sort(), Array.from({length:13}, (_, i) => 'DECIDE-' + i).sort());
+      assert.equal(active.length, 13);
+      assert.equal(pending.length, 0);
+      assert.equal(await page.$('section[data-workers-cat="decision-backlog"]'), null);
+      assert.deepEqual(active.sort(), Array.from({length:13}, (_, i) => 'DECIDE-' + i).sort());
       assert.equal(await page.$eval('[data-workers-ticket="DECIDE-0"] a', el => el.href), 'https://example.test/?ticket=DECIDE-0');
       assert.ok(await page.$('section[data-workers-cat="working"] [data-workers-ticket="EXAMPLE-1"]'));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
