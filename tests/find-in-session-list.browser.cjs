@@ -79,8 +79,12 @@ const inView = selector => {
       // Collapsed group: fold the group holding the open session, then find it.
       const toggle = '#convList [data-role="repeat-row-group"] [data-role="repeat-row-group-toggle"]';
       await page.waitForSelector(toggle);
-      await page.$eval(toggle, el => el.click());
-      await page.waitForFunction(s => !document.querySelector(s)?.getClientRects().length, {}, rowSelector);
+      // A repaint reopens the open session's group, so fold and check in one step.
+      await page.waitForFunction((button, s) => {
+        const el = document.querySelector(button);
+        if (el?.getAttribute('aria-expanded') === 'true') el.click();
+        return !document.querySelector(s)?.getClientRects().length;
+      }, { polling: 250 }, toggle, rowSelector);
       await page.$eval('#convList', el => { el.scrollTop = 0; });
       await press();
       await page.waitForSelector(rowSelector + '.session-locate-highlight', { visible: true });
