@@ -12665,7 +12665,10 @@
       items.push({role, label, icon: glyph && [...glyph].length <= 2 ? glyph : '', danger: role === 'trash', btn});
     }
     if (row.classList.contains('conv-item') && row.dataset.id && typeof startInlineRename === 'function') {
-      items.unshift({role: 'rename', label: 'Rename', icon: '✎', run: () => startInlineRename(row)});
+      // Like _rowLiveButton: renaming a replaced row shows nothing and, with
+      // no edit box to leave, pauses list refreshes for good.
+      const live = () => row.isConnected ? row : document.querySelector('.conv-item[data-id="' + CSS.escape(row.dataset.id) + '"]');
+      items.unshift({role: 'rename', label: 'Rename', icon: '✎', run: () => startInlineRename(live())});
     }
     return items;
   }
@@ -12684,13 +12687,18 @@
     return _swipeOwnButton(fresh, '[data-role="' + CSS.escape(item.role) + '"]' + laneSelector);
   }
   let _rowSheetEl = null;
+  // Simple Home and History skip refreshes during a hold; catch them up after.
+  function _endRowHold() {
+    endSidebarDrag();
+    if (isSimpleMode()) requestAnimationFrame(() => { _simpleHistoryApply(); _simpleHomeRefresh(); });
+  }
   function closeRowActionSheet() {
     const el = _rowSheetEl;
     if (!el) return;
     _rowSheetEl = null;
     el.classList.remove('is-open');
     document.removeEventListener('keydown', el._onKey, true);
-    endSidebarDrag();
+    _endRowHold();
     setTimeout(() => el.remove(), 200);
   }
   function openRowActionSheet(row) {
@@ -12768,8 +12776,7 @@
     const hold = () => { if (!held) { held = true; beginSidebarDrag(); } };
     const release = () => {
       if (!held) return;
-      held = false; endSidebarDrag();
-      if (isSimpleMode()) requestAnimationFrame(() => { _simpleHistoryApply(); _simpleHomeRefresh(); });
+      held = false; _endRowHold();
     };
     const setOffset = (row, px) => {
       offset = px;

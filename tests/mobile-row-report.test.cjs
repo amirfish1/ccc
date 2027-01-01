@@ -40,7 +40,7 @@ test('touching the phone actions sheet report or target edge opens its editor wi
       ${button}
       document.querySelector('#reportSlot').outerHTML=rowDecisionReportButton({session_id:'test-row'});
       ${editor}
-      const beginSidebarDrag=()=>{}, endSidebarDrag=()=>{};
+      const beginSidebarDrag=()=>{}, endSidebarDrag=()=>{}, isSimpleMode=()=>false;
       ${sheet}
       ${taps}
       document.querySelector('.conv-item').addEventListener('click',ev=>{
