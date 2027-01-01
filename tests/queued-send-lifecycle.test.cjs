@@ -1093,3 +1093,20 @@ for (const cancel of [false, true]) test(`deferred Steer ${cancel ? 'stops on ca
   assert.deepEqual(result, {ids: Array(cancel ? 2 : 3).fill('queued-id'), accepted: '✓ Accepted',
     delivered: !cancel, tray: false});
 });
+
+test('web UI keeps the purple frame on queued external messages only', async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(`<div class="conv-pane is-webui-session" style="--purple: #9933ff; --border: #444">
+      <div class="queued-steer-tray">
+        <div class="event user_text pending server-queued queued-external">Peer</div>
+        <div class="event user_text pending server-queued">Composer</div>
+      </div></div>`);
+    await page.addStyleTag({ path: path.join(__dirname, '../static/app.css') });
+    const borders = await page.evaluate(() => Array.from(document.querySelectorAll('.event'),
+      row => getComputedStyle(row).borderLeft));
+    assert.deepEqual(borders, ['3px solid rgb(153, 51, 255)', '1px solid rgb(68, 68, 68)']);
+  } finally {
+    await page.close();
+  }
+});

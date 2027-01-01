@@ -1657,6 +1657,7 @@
   /* Sent by another session, WatchTower or a service, not typed in the
      composer: a purple frame and a "From:" line so it never reads as the
      user's own words. */
+  .conv-pane.is-webui-session .queued-steer-tray .event.user_text.queued-external,
   .queued-steer-tray .event.user_text.queued-external {
     background: color-mix(in srgb, var(--purple) 6%, transparent);
     border: 1px solid color-mix(in srgb, var(--purple) 55%, transparent);
