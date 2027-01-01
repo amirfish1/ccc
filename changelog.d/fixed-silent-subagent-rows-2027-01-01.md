@@ -1,0 +1,1 @@
+- A subagent that spends more than 10 minutes in one silent command stays listed as running in the sidebar and lane map. A stopped subagent no longer shows as working for up to 10 minutes, and the read-only subagent pop-out no longer tells you to type in a message box it does not have.

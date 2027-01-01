@@ -37,7 +37,7 @@ def notice(agent, at, status="killed", kind="user"):
     return row
 
 
-class SubagentRunTest(unittest.TestCase):
+class _SubagentFixture(unittest.TestCase):
     def setUp(self):
         for cache in (sr._PATHS, sr._TAILS, bw._STATES):
             cache.clear()
@@ -67,6 +67,8 @@ class SubagentRunTest(unittest.TestCase):
     def run_at(self, offset):
         return sr.run_state(self.path, lambda sid: self.live if sid == PARENT else {}, now=T0 + offset)
 
+
+class SubagentRunTest(_SubagentFixture):
     def test_long_silent_command_is_running(self):
         self.write(self.path, call("t1", 0, msg="m0"), result("t1", 5),
                    call("t2", 10, command="npm run typecheck", description="Typecheck"))
@@ -141,6 +143,49 @@ class SubagentRunTest(unittest.TestCase):
                 self.assertEqual((got["command"], got["description"]), ("npm run typecheck", "Typecheck"))
                 self.assertNotIn("input", got)
             self.assertIsNone(server._claude_subagent_run(PARENT))
+
+
+class SubagentRowLivenessTest(_SubagentFixture):
+    """CCC-1120: the sidebar row and lane map use the same evidence."""
+
+    def live_at(self, offset, registry=None):
+        registry = {PARENT: {"pid": 77}} if registry is None else registry
+        return server._claude_task_agent_transcript_live(self.path, now=T0 + offset, registry=registry)
+
+    def write(self, path, *rows):
+        super().write(path, *rows)
+        if path == self.path:
+            os.utime(path, (T0 + 10, T0 + 10))
+
+    def test_silent_running_command_stays_live_past_ten_minutes(self):
+        self.write(self.path, call("t1", 10, command="npm test"))
+        self.assertTrue(self.live_at(60))
+        self.assertTrue(self.live_at(5000))
+
+    def test_silent_row_ends_with_its_parent_or_its_end_notice(self):
+        self.write(self.path, call("t1", 10, command="npm test"))
+        self.assertFalse(self.live_at(5000, registry={}))
+        self.write(self.parent, notice("abc123", 20))
+        self.assertFalse(self.live_at(5000))
+
+    def test_old_subagents_are_not_read(self):
+        self.write(self.path, call("t1", 10, command="npm test"))
+        with mock.patch.object(server, "_agent_transcript_active") as tail, \
+             mock.patch.object(sr, "run_state") as run:
+            self.assertFalse(self.live_at(5000, registry={}))  # parent not running
+            self.pid_started = T0 + 100  # parent restarted since
+            self.assertFalse(self.live_at(5000))
+        tail.assert_not_called()
+        run.assert_not_called()
+
+    def test_killed_subagent_is_not_live(self):
+        for content in ("[Request interrupted by user for tool use]",
+                        [{"type": "text", "text": "[Request interrupted by user]"}]):
+            self.path.write_text("")
+            self.write(self.path, call("t1", 0), {"type": "user", "timestamp": iso(10), "message": {"content": content}})
+            self.assertFalse(self.live_at(60))
+        self.write(self.path, {"type": "user", "timestamp": iso(11), "message": {"content": "Carry on"}})
+        self.assertTrue(self.live_at(60))
 
 
 if __name__ == "__main__":

@@ -4149,12 +4149,13 @@
         // subagents use a different synthetic id (`kimi-subagent:...`) with
         // no viewer built for it yet, so they stay unclickable for now.
         const canOpen = node.source === 'claude-task-tool' && sid.startsWith('agent-') && parentSid;
-        // Liveness from the transcript itself (server-side tail check): an
-        // `active` node whose file moved recently is still working. The
-        // mtime freshness bound keeps a crashed lane (tail forever mid-tool,
-        // file never written again) from reading "working" indefinitely.
+        // The server's `running` verdict also covers a subagent sitting in one
+        // long silent command (CCC-1120). Nodes without it (Kimi) fall back to
+        // `active` plus a freshness bound, which keeps a crashed lane (tail
+        // forever mid-tool) from reading "working" indefinitely.
         const nmt = Number(node.mtime || 0);
-        const working = !!node.active && nmt > 0 && (Date.now() / 1000 - nmt) < 600;
+        const working = typeof node.running === 'boolean' ? node.running
+          : !!node.active && nmt > 0 && (Date.now() / 1000 - nmt) < 600;
         const born = orchParseSpawnedAt(node.spawned_at) || (nmt ? (nmt - 1) : 0);
         out.push({
           id: sid,

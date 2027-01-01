@@ -16257,7 +16257,7 @@ def _is_claude_task_agent_row(row):
     return os.sep + "subagents" + os.sep in str(row.get("jsonl_path") or "")
 
 
-def _claude_task_agent_transcript_live(agent_path, stat_result=None, now=None):
+def _claude_task_agent_transcript_live(agent_path, stat_result=None, now=None, registry=None):
     """Is this Task-tool subagent transcript still mid-run?
 
     A subagent has no process, spawn-registry entry, or sidecar of its own,
@@ -16266,18 +16266,34 @@ def _claude_task_agent_transcript_live(agent_path, stat_result=None, now=None):
     plus a freshness bound is the truth: a crashed lane stops writing but its
     tail still reads mid-tool, so without the mtime gate it would look live
     forever.
+
+    Past that bound the subagent may still sit in one long silent command
+    (CCC-1120). Only one whose parent process is running, and was already
+    running at its last write, is read for that, so the scan over every old
+    subagent stays a stat and a dict lookup.
     """
     try:
         st = stat_result if stat_result is not None else agent_path.stat()
     except (OSError, AttributeError):
         return False
     now = time.time() if now is None else now
-    if (now - st.st_mtime) >= _LIVE_MTIME_WINDOW:
-        return False
     try:
-        return bool(_agent_transcript_active(
-            str(agent_path), st.st_mtime, st.st_size,
-        ))
+        parent = None
+        silent = (now - st.st_mtime) >= _LIVE_MTIME_WINDOW
+        if silent:
+            registry = _load_session_registry() if registry is None else registry
+            # <parent sid>/subagents/agent-*.jsonl; split as text, this runs
+            # for every old subagent on each serve.
+            parent = registry.get(str(agent_path).rsplit(os.sep, 3)[-3])
+            if not parent:
+                return False
+            from ccc_server import background_waits, subagent_run
+            if st.st_mtime < background_waits._pid_start_epoch(parent.get("pid")) - 5:
+                return False
+        if not _agent_transcript_active(str(agent_path), st.st_mtime, st.st_size):
+            return False
+        return not silent or bool(subagent_run.run_state(
+            agent_path, lambda _sid: {"live": True, "pid": parent.get("pid")}, now=now))
     except Exception:
         return False
 
@@ -16285,7 +16301,7 @@ def _claude_task_agent_transcript_live(agent_path, stat_result=None, now=None):
 def _claude_subagent_run(sid):
     """What an open Claude subagent is running now, or None (CCC-1118).
 
-    Unlike the row's mtime-window verdict above, this holds for a command
+    Like the row verdict above past its mtime window, this holds for a command
     that stays silent for any length of time, and drops as soon as the
     parent process is gone.
     """
@@ -25823,6 +25839,7 @@ def _rehydrate_archive_hot_rows(rows, *, inputs=None, checkpoint=None):
                 try:
                     is_live = _claude_task_agent_transcript_live(
                         Path(row["jsonl_path"]), now=_now_rehydrate,
+                        registry=inputs.session_registry,
                     )
                 except Exception:
                     is_live = False

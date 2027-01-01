@@ -76,3 +76,10 @@ test('an ordinary stopped session keeps its banner', async () => {
   const got = await inPage(`window.currentConversation = 's1'; sharedState.currentSession = { id: 's1' }; reply = { live: false }; await paint(); return shown();`);
   assert.match(got.join(), /stopped before finishing/);
 });
+
+test('the read-only popout does not point at its missing message box', async () => {
+  const ended = `reply = { live: false }; await paint(); return shown();`;
+  const popout = await inPage(`document.body.classList.add('subagent-readonly'); ${ended}`);
+  assert.match(popout[0], /No final response was produced\.$/);
+  assert.match((await inPage(ended))[0], /type below to resume it\.$/);
+});

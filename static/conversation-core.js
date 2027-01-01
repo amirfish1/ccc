@@ -12960,7 +12960,9 @@
       const lbl = lastNode.querySelector('.tcg-label');
       const action = lbl ? (lbl.textContent || '').trim() : '';
       detail = (action ? 'Last action: ' + action + '. ' : '')
-        + 'No final response was produced - type below to resume it.';
+        + 'No final response was produced'
+        // A read-only subagent popout has no message box to point at.
+        + (document.body.classList.contains('subagent-readonly') ? '.' : ' - type below to resume it.');
     }
     if (!kind) { clearExisting(); return; }
 

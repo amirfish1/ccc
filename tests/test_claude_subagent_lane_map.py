@@ -100,6 +100,21 @@ class ClaudeSubagentLaneMapTests(unittest.TestCase):
         self.assertTrue(self._active_for([thinking, narration]))
         self.assertFalse(self._active_for([thinking, final, attachment]))
 
+    def test_family_tree_reports_the_running_verdict(self):
+        # CCC-1120: the lane map shows `running`, not the age of the file.
+        folder = self.projects_root / "proj" / "parent-sid-123" / "subagents"
+        folder.mkdir(parents=True)
+        (folder / "agent-k1.jsonl").write_text(json.dumps(
+            {"type": "user", "message": {"content": "[Request interrupted by user]"}}) + "\n")
+        (folder / "agent-r1.jsonl").write_text(json.dumps(
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t"}]}}) + "\n")
+        with mock.patch.object(server, "_session_graph", self.graph), \
+             mock.patch.object(server, "PROJECTS_ROOT", self.projects_root):
+            _session_graph_enrich_claude_task_subagents("parent-sid-123")
+            tree = self.graph.family_tree("parent-sid-123")
+        self.assertEqual({c["session_id"]: c["running"] for c in tree["children"]},
+                         {"agent-k1": False, "agent-r1": True})
+
 
 if __name__ == "__main__":
     unittest.main()

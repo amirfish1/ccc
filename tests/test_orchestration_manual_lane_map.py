@@ -82,3 +82,37 @@ def test_family_tree_is_walked_from_the_map_root_not_the_top_ancestor():
     assert got["orch"] == [["lane-1", 0], ["lane-1-kid", 1]]
     assert set(got["top"]) == {"sibling-a", "orch", "sibling-b", "lane-1", "lane-1-kid"}
     assert got["missing"] == 0
+
+
+def test_lane_follows_the_server_running_verdict_over_file_age():
+    """CCC-1120: a subagent silent for an hour inside one command is working;
+    a killed one is done however fresh its file is."""
+    import json
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    app_js = dashboard_source(PROJECT_ROOT / "static" / "app.js")
+    fn = app_js[
+        app_js.index("  function orchFlattenTree(tree, rootSid) {"):
+        app_js.index("  // Manual sidebar links are explicit user assertions")
+    ]
+    script = (
+        "const conversationsData = []; const _orchSpawnedRegistry = [];\n"
+        "const orchLaneMetaGet = () => ({}); const orchParseSpawnedAt = () => 0;\n"
+        "const orchLane = () => ({});\n" + fn + """
+        const now = Date.now() / 1000;
+        const lane = (session_id, age, extra, source = 'claude-task-tool') =>
+          ({ session_id, source, resumable: false, mtime: now - age, active: true, ...extra });
+        const rows = orchFlattenTree({ session_id: 'p', children: [
+          lane('agent-silent', 3600, { running: true }), lane('agent-dead', 5, { running: false }),
+          lane('kimi-fresh', 5, {}, 'kimi-subagent'), lane('kimi-old', 3600, {}, 'kimi-subagent')] }, 'p');
+        console.log(JSON.stringify(Object.fromEntries(rows.map(l => [l.id, l.status]))));
+        """)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == {"agent-silent": "working", "agent-dead": "done",
+                               "kimi-fresh": "working", "kimi-old": "done"}

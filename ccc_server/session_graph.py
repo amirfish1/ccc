@@ -586,6 +586,8 @@ class _SessionGraph:
                         out["active"] = _agent_transcript_active(
                             f, st.st_mtime, st.st_size
                         )
+                        # `active` alone stays true for a crashed lane.
+                        out["running"] = _core._claude_task_agent_transcript_live(f, st)
                         birth = getattr(st, "st_birthtime", None) or st.st_mtime
                         out["spawned_at"] = time.strftime("%Y%m%dT%H%M%S", time.localtime(birth))
                         break
@@ -776,7 +778,13 @@ def _agent_transcript_active(path, mtime, size):
                 )
                 break
             elif rtype == "user":
-                active = True
+                # Claude Code closes a killed subagent with this user record;
+                # nothing will answer it (CCC-1120).
+                content = (rec.get("message") or {}).get("content")
+                if isinstance(content, list):
+                    content = next((b.get("text") for b in content
+                                    if isinstance(b, dict) and b.get("type") == "text"), "")
+                active = not str(content or "").lstrip().startswith("[Request interrupted by user")
                 break
     except OSError:
         active = False
