@@ -36023,7 +36023,6 @@
   const WORKERS_TICKET_CATS = [
     ['working', 'Working'],
     ['needs-you', 'Needs you'],
-    ['decision-backlog', 'Pending decisions'],
     ['waiting', 'Waiting'],
     ['awaiting-release', 'Awaiting release'],
     ['resolved', 'Resolved'],
@@ -36058,19 +36057,6 @@
         + '<div class="workers-cat-body"' + (collapsed ? ' hidden' : '') + '>' + grouped[id].join('') + '</div></div>';
     }).join('');
   }
-  // Apply one limit after merging all machines and session-only questions.
-  // Promoting the oldest undated waits prevents new arrivals starving them.
-  function _workersDecisionWindow(buckets) {
-    const rows = buckets['needs-you'] || [];
-    if (rows.length <= 10) return buckets;
-    const ranked = rows.slice().sort((a, b) =>
-      (a.deadline || Infinity) - (b.deadline || Infinity)
-      || Number(!!b.urgent) - Number(!!a.urgent)
-      || (a.since || Infinity) - (b.since || Infinity));
-    return {...buckets, 'needs-you': ranked.slice(0, 10),
-      'decision-backlog': ranked.slice(10).map(row => row.html)};
-  }
-
   function _workersCategorySections(buckets) {
     return WORKERS_TICKET_CATS.map(function (pair) {
       const id = pair[0];
@@ -36439,17 +36425,13 @@
           + '<div class="workers-ticket-session-body"' + (expanded ? '' : ' hidden') + '>' + sessions.html + '</div></div>';
       }
       (catBuckets[cat] || catBuckets.waiting).push(
-        cat === 'needs-you' ? {
-          group: _workersNeedsYouGroup(item), html: entry, since: row.ms,
-          deadline: Date.parse(item.wait?.decide_by || ''),
-          urgent: ['urgent', 'express', 'p0', 'p1'].includes(String(item.priority).toLowerCase()),
-        } : entry
+        cat === 'needs-you' ? { group: _workersNeedsYouGroup(item), html: entry } : entry
       );
     });
     const unavailable = _workersOwnerUnavailable.length
       ? '<div class="fq-recent-empty" role="status">Owner decisions unavailable on '
         + escapeHtml(_workersOwnerUnavailable.join(', ')) + '.</div>' : '';
-    const html = _workersPendingHtml(pending) + unavailable + (_workersCategorySections(_workersDecisionWindow(catBuckets))
+    const html = _workersPendingHtml(pending) + unavailable + (_workersCategorySections(catBuckets)
       || '<div class="fq-recent-empty">No recorded work yet.</div>');
     hosts.forEach($el => {
       const $awaiting = $el.querySelector('[data-role="workers-awaiting"]');
