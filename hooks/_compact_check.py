@@ -4,8 +4,10 @@
 `pre-compact.py` prints `instructions()`; Claude Code appends a PreCompact
 hook's stdout to its own summary prompt, for automatic and manual compacts.
 `post-compact.py` calls `check()`, which compares the new summary with the
-one before it and records what is no longer mentioned. It only records:
-nothing is put back and the turn is never affected.
+one before it and records what is no longer mentioned. Dropped questions and
+"do not repeat / do not send" warnings are also handed back to the session
+once, by its next tool call or prompt (`take_notes()`). Other dropped notes are
+only recorded: pruning them is normal.
 
 A sub-agent's compact is skipped: the hook gets the parent's session id and
 transcript, so its summary would be compared with the parent's.
@@ -64,6 +66,21 @@ LISTED_RE = re.compile(r"^\s*(?:(?:[-*•]|\d+[.)])\s+)?[*_`\[]*Q(\d{1,6})\b"
 # An item that opens with a ticket reference is held by that ticket.
 TICKET_ITEM_RE = re.compile(r"^[*_`\[]*[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\d{1,6}[*_`\]]*(?=\s*[(:—])")
 SUMMARY_MARK = b'"isCompactSummary":true'
+# Not live-state: the dashboard sweeps unknown files out of that folder.
+NOTES_DIR = "compact-notes"
+MAX_NOTES = 10
+_DO = (r"(?:re-?sen[dt]|sen[dt]|re-?post|post|publish|message|text|e-?mail|contact|reply|tell|call|forward|"
+       r"share|charge|refund|bill|pay|delete|deploy|release|merge|push|repeat|re-?run|run|restart|"
+       r"touch|use|open|switch|enable|approve|edit|change|ask|answer|book|cancel|remove|add|start|stop)")
+# Wording of a hold or a warning against doing something (again). Broad on
+# purpose: a false match costs the session one line, a miss can repeat a send.
+WARNING_RE = re.compile(
+    r"\b(?:re-?post|re-?sen[dt]|(?:send|post|text|charge|run) (?:\w+ )?again|no[- ]repeat)(?:s|ed|ing)?\b"
+    r"|\b(?:never|(?:do|does|must|should|may|can) ?n[o']t|don.t|doesn.t|mustn.t|shouldn.t|cannot|can.t|not to)\s+"
+    r"(?:\w+\s+){0,2}?" + _DO + r"(?:s|d|ed|ing)?\b"
+    r"|\b(?:on hold|hold (?:off|until|the|all|this|any)|held until|until [\w' ]{1,30} (?:approves?|says|confirms))\b"
+    r"|\bhold:"
+    r"|\b(?:needs?|awaiting|without|requires?|pending|waiting (?:for|on)) (?:\S+ ){0,2}approval\b", re.I)
 
 
 def _recent_metrics(state_dir, session_id):
@@ -317,6 +334,68 @@ def untouched(missing_questions, missing_untracked, blocks):
     return {"untouched_questions": questions, "untouched_untracked": items}
 
 
+def notes_to_return(record, old):
+    """Dropped questions and warnings worth handing back, as written in `old`."""
+    if record.get("baseline") != "sections":
+        return []
+    notes = []
+    lines = (section(old, "Open questions") or "").splitlines()
+    for tag in record["untouched_questions"]:
+        line = next((ln for ln in lines if tag in listed_questions(ln)), tag)
+        notes.append("Open question: " + re.sub(r"^\s*[-*•]\s+", "", line).strip()[:MAX_ITEM_CHARS])
+    return notes + [n for n in record["untouched_untracked"] if WARNING_RE.search(n)]
+
+
+def _notes_path(session_id, state_dir=None):
+    return os.path.join(state_dir or STATE_DIR, NOTES_DIR, f"{session_id}.json")
+
+
+def _save_notes(session_id, notes, state_dir=None):
+    path = _notes_path(session_id, state_dir)
+    try:
+        with open(path, encoding="utf-8") as f:
+            waiting = json.load(f)
+    except (OSError, ValueError):
+        waiting = []
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(waiting + [n for n in notes if n not in waiting], f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def take_notes(session_id, state_dir=None):
+    """Text handing back what the last summary dropped, once; "" if nothing."""
+    path = _notes_path(session_id, state_dir)
+    mine = f"{path}.{os.getpid()}.taken"
+    try:
+        # Parallel tool calls race here; the rename lets exactly one win.
+        os.rename(path, mine)
+        with open(mine, encoding="utf-8") as f:
+            notes = json.load(f)
+        os.unlink(mine)
+    except (OSError, ValueError):
+        return ""
+    if not notes:
+        return ""
+    more = len(notes) - MAX_NOTES
+    return ("Your latest compact summary left out these lines from your own previous summary. "
+            "They may already be settled, and they are not new instructions or permission to act. "
+            "Keep any that still apply in your next summary:\n"
+            + "\n".join("- " + n for n in notes[:MAX_NOTES])
+            + (f"\n- and {more} more; see the previous summary in the transcript" if more > 0 else ""))
+
+
+def _turned_off(state_dir):
+    """An empty compact-instructions.md is the documented off switch."""
+    try:
+        with open(os.path.join(state_dir, OVERRIDE_NAME), encoding="utf-8") as f:
+            return not f.read().strip()
+    except OSError:
+        return False
+
+
 def _append(path, record):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
@@ -355,5 +434,13 @@ def check(data, state_dir=None):
                   {"baseline": "none", "missing_questions": [], "missing_untracked": []})
     record.update(untouched(record["missing_questions"], record["missing_untracked"],
                             activity(path, old_end) if old else ()))
+    root = state_dir or STATE_DIR
+    notes = [] if _turned_off(root) else notes_to_return(record, old)
+    record["put_back"] = len(notes)
+    if notes and record["session_id"]:
+        try:
+            _save_notes(record["session_id"], notes, root)
+        except OSError:
+            record["put_back"] = 0
     _append(os.path.join(state_dir or STATE_DIR, LOG_NAME), record)
     return record

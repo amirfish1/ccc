@@ -63,7 +63,9 @@ approve. You do not configure attachment for each session. See
   to `compact-checks.jsonl` in the same folder with the summary's length and
   any open question or untracked item from the previous summary that the new
   one no longer mentions. It also notes which of those the session never
-  brought up again in between. Sub-agent compacts are not logged. Claude Code
+  brought up again in between. A dropped open question, or a warning such as
+  "do not resend", is handed back to the session once, with its next tool
+  result or prompt. Sub-agent compacts are not logged. Claude Code
   sessions only.
 - **Session task list:** when one message carries several asks, the agent
   records them with `ccc tasks add`, marks the ones it is working on with

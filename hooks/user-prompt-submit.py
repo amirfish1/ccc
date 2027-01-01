@@ -102,6 +102,18 @@ def _open_task_count(sid):
     return sum(1 for t in tasks if isinstance(t, dict) and not t.get("done"))
 
 
+def _dropped_compact_notes(sid):
+    """Questions and warnings the last compact summary left out, once (CCC-1124)."""
+    if not os.path.exists(os.path.join(STATE_DIR, "compact-notes", sid + ".json")):
+        return ""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from _compact_check import take_notes
+        return take_notes(sid, STATE_DIR)
+    except Exception:
+        return ""
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -133,6 +145,9 @@ def main():
         context = UNCHANGED_FOOTER_CONTEXT
     else:
         context = REPLY_CHIP_CONTEXT + "\n" + TASKS_CONTEXT
+    dropped = "" if payload.get("agent_id") else _dropped_compact_notes(sid)
+    if dropped:
+        context += "\n" + dropped
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
         "additionalContext": context + (

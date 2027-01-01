@@ -1,0 +1,1 @@
+- When Claude Code's compact summary leaves out an open question or a "do not repeat this" warning, CCC now hands that line back to the session instead of only logging it.

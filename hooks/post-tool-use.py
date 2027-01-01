@@ -214,6 +214,18 @@ def stale_tasks_nudge(session_id, now=None):
             % (len(left), len(tasks), state, (now - changed) // 60))
 
 
+def dropped_compact_notes(session_id):
+    """Questions and warnings the last compact summary left out, once (CCC-1124)."""
+    root = os.path.dirname(LIVE_STATE_DIR)
+    if not os.path.exists(os.path.join(root, "compact-notes", f"{session_id}.json")):
+        return ""
+    try:
+        from _compact_check import take_notes
+        return take_notes(session_id, root)
+    except Exception:
+        return ""
+
+
 def main():
     try:
         raw = sys.stdin.read()
@@ -317,7 +329,8 @@ def main():
         os.replace(tmp_path, state_path)
 
         # A subagent's calls carry the parent's session id; the list is not its.
-        nudge = "" if data.get("agent_id") else stale_tasks_nudge(session_id)
+        nudge = "" if data.get("agent_id") else "\n".join(
+            filter(None, (dropped_compact_notes(session_id), stale_tasks_nudge(session_id))))
         if nudge:
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PostToolUse", "additionalContext": nudge}}))

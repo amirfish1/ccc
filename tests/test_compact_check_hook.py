@@ -237,3 +237,57 @@ def test_large_summary_bookmark_only_for_saved_main_session(tmp_path):
     del payload["agent_id"]
     (state / cc.OVERRIDE_NAME).write_text("custom")
     assert prompt().strip() == "custom"
+
+
+WARNED = OLD.replace("- Website Analytics", "- Posted once; make sure Becky doesn't repost it\n- Website Analytics")
+
+
+def _compact(home, summary="Nothing kept.", sid="abc"):
+    _run("post-compact.py", home, {"session_id": sid, "trigger": "auto", "compact_summary": summary,
+                                   "transcript_path": _transcript(home, WARNED)})
+
+
+def _context(hook, home, **payload):
+    out = _run(hook, home, {"session_id": "abc", **payload}).stdout
+    return json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+
+
+def test_dropped_warnings_and_questions_come_back_once(tmp_path):
+    _compact(tmp_path)
+    tool = {"tool_name": "Read", "tool_input": {}}
+    assert _context("post-tool-use.py", tmp_path, agent_id="a1", **tool) == ""  # not a helper's business
+    text = _context("post-tool-use.py", tmp_path, **tool)
+    assert "make sure Becky doesn't repost it" in text
+    assert "[Q12:font] Which font?" in text and "When to launch?" in text
+    assert "Website Analytics" not in text  # an ordinary note may be pruned
+    assert _context("post-tool-use.py", tmp_path, **tool) == ""
+    assert not list((tmp_path / ".claude/command-center/compact-notes").iterdir())
+
+
+def test_dropped_warnings_come_back_with_the_next_prompt(tmp_path):
+    _compact(tmp_path)
+    assert "doesn't repost it" in _context("user-prompt-submit.py", tmp_path, prompt="go on")
+    assert "doesn't repost it" not in _context("user-prompt-submit.py", tmp_path, prompt="go on")
+
+
+def test_nothing_comes_back_when_kept_or_turned_off(tmp_path):
+    _compact(tmp_path, WARNED + "\nmore")
+    assert cc.take_notes("abc", str(tmp_path / ".claude/command-center")) == ""
+    (tmp_path / ".claude/command-center" / cc.OVERRIDE_NAME).write_text("")
+    _compact(tmp_path)
+    assert cc.take_notes("abc", str(tmp_path / ".claude/command-center")) == ""
+
+
+def test_undelivered_notes_survive_a_second_compact(tmp_path):
+    cc._save_notes("abc", ["Do not resend A"], str(tmp_path))
+    cc._save_notes("abc", ["Do not resend A", "Never text B"], str(tmp_path))
+    text = cc.take_notes("abc", str(tmp_path))
+    assert text.count("Do not resend A") == 1 and "Never text B" in text
+
+
+def test_warning_wording():
+    for w in ("Do not send the Jan 5 email again.", "Don’t text clients before 9.", "Must not be re-sent.",
+              "Campaign is on hold until Amir approves.", "HOLD: no texts.", "Never message the client."):
+        assert cc.WARNING_RE.search(w), w
+    for w in ("Passed: full suite, CI 123.", "Still to check: consent.", "New file `a.py`."):
+        assert not cc.WARNING_RE.search(w), w
