@@ -130,6 +130,16 @@ def test_items_dealt_with_since_are_not_untouched(tmp_path):
     assert rec["untouched_untracked"] == ["Portal calendar shows wrong timezone for travellers"]
 
 
+def test_warning_late_in_a_long_note_is_recorded():
+    note = "Campaign letters for spring clients " + "background detail " * 20 + "never resend them"
+    missing = cc.compare(f"## Open questions\nNone\n\n## Untracked\n- {note}\n",
+                         "## Open questions\nNone\n\n## Untracked\nNone\n")["missing_untracked"]
+    assert missing == [note]
+    # Matching still goes by the opening, so a longer record adds no false leads.
+    assert cc.untouched([], missing, ["campaign letters spring clients background detail"]) == {
+        "untouched_questions": [], "untouched_untracked": []}
+
+
 def test_referenced_or_answered_tags_and_ticketed_items_are_not_losses():
     old = """## Open questions
 (Q2282 is answered: from Amir, visit promised.)

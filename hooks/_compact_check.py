@@ -29,7 +29,10 @@ LOG_MAX_BYTES = 1_000_000
 # Only the end of a huge transcript is searched for the previous summary.
 SEARCH_BYTES = 64_000_000
 MAX_ITEMS = 40
-MAX_ITEM_CHARS = 200
+# Long enough that a warning late in a note is still recorded (CCC-1121).
+MAX_ITEM_CHARS = 1000
+# Words used to recognise a note; the opening names its subject.
+MATCH_CHARS = 200
 # Separate samples collected under different summary policies.
 RECORD_VERSION = 7
 MEASURED_SECTIONS = ("User limits", "Open questions", "Untracked")
@@ -310,7 +313,7 @@ def untouched(missing_questions, missing_untracked, blocks):
         found = tags(block)
         words = {w.lower() for w in WORD_RE.findall(block)}
         questions = [q for q in questions if q not in found]
-        items = [i for i in items if not still_mentioned(i, words)]
+        items = [i for i in items if not still_mentioned(i[:MATCH_CHARS], words)]
     return {"untouched_questions": questions, "untouched_untracked": items}
 
 
