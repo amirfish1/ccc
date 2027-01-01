@@ -7283,6 +7283,7 @@
       const bv = window.cccBrowserVoice;
       out.bv_status = bv ? String(bv.status || '').slice(0, 200) : 'missing';
       out.bv_enabled = !!(bv && bv.enabled);
+      out.bv_saved = String(localStorage.getItem('ccc-browser-voice'));
       out.audio_session = navigator.audioSession ? String(navigator.audioSession.type) : 'none';
       out.device_voices = window.speechSynthesis ? window.speechSynthesis.getVoices().length : -1;
     } catch (_) {}

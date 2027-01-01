@@ -2,11 +2,17 @@
 // Settings: turning it on downloads a ~65 MB voice pack to ~/.ccc/browser-voice.
 // A browser with no stored choice keeps it on only when that pack is already
 // on disk (an install from before this default), so nothing downloads unasked.
+// A saved off without the switch marker predates it: failed loads once saved the
+// same '0', so it counts as no stored choice and is dropped once the pack is found.
 (() => {
   'use strict';
   const key = 'ccc-browser-voice';
-  let stored = null;
-  try { stored = localStorage.getItem(key); } catch (_) {}
+  const offKey = 'ccc-browser-voice-switched-off';
+  let stored = null, unexplainedOff = false;
+  try {
+    stored = localStorage.getItem(key);
+    unexplainedOff = stored === '0' && localStorage.getItem(offKey) !== '1';
+  } catch (_) {}
   let enabled = stored === '1';
   let worker, context, loading, ready = false, epoch = 0, nextId = 0, active = null, voiceList = [];
   let message = enabled ? 'Preparing browser voice…' : 'Off. Your current voice is used.';
@@ -171,7 +177,11 @@
     epoch++; cancel(); ready = false; loading = null;
     worker?.terminate(); worker = null;
     enabled = !!value;
-    try { localStorage.setItem(key, enabled ? '1' : '0'); } catch (_) {}
+    unexplainedOff = false;
+    try {
+      localStorage.setItem(key, enabled ? '1' : '0');
+      if (enabled) localStorage.removeItem(offKey); else localStorage.setItem(offKey, '1');
+    } catch (_) {}
     message = enabled ? 'Preparing browser voice. Your current voice is available.' : 'Off. Your current voice is used.';
     paint();
     if (enabled) warm();
@@ -211,12 +221,16 @@
   }
   if (enabled) {
     schedulePrepare();
-  } else if (stored === null) {
+  } else if (stored === null || unexplainedOff) {
     // Status only reads the disk; it never starts a download.
     fetch('/api/browser-voice/status', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(status => {
         if (!status || !status.installed || enabled) return;
+        if (stored !== null) {
+          if (!unexplainedOff) return; // Switched off while this check was running.
+          try { localStorage.removeItem(key); } catch (_) {}
+        }
         enabled = true;
         message = 'Preparing browser voice…';
         paint();

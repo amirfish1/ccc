@@ -26,7 +26,7 @@ test('default-on, audio-thread playback through page stalls, pause, cancellation
     page.on('request', r => requests.push(r.url()));
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(url, {waitUntil: 'load'});
-    assert.equal(await page.evaluate(() => cccBrowserVoice.enabled), true);
+    await page.waitForFunction(() => cccBrowserVoice.enabled);
     await page.waitForFunction(() => cccBrowserVoice.ready);
     // A child conversation can finish loading its scripts before its real
     // transcript is painted. Do not initialize a second audio stack then.
@@ -37,7 +37,7 @@ test('default-on, audio-thread playback through page stalls, pause, cancellation
       document.body.appendChild(frame); await loaded;
     });
     const frame = await (await page.$('#voiceEmbed')).contentFrame();
-    assert.equal(await frame.evaluate(() => cccBrowserVoice.enabled), true);
+    await frame.waitForFunction(() => cccBrowserVoice.enabled);
     assert.equal(await frame.evaluate(() => audioContextStarts.length), 0);
     await frame.evaluate(() => {
       window.conversationPaintedAt = performance.now();
