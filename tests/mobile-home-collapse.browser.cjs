@@ -47,7 +47,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
     const settled = () => page.waitForFunction(()=>!document.querySelector('.mobile-home-folding, .mobile-home-list-moving'));
     const traces = [];
     for (const width of [390,320,768]) {
-      await page.setViewport({width,height:844});
+      await page.setViewport({width,height:844,hasTouch:true});
       await page.goto(url,{waitUntil:'load'});
       const geometry = () => page.evaluate(() => {
         const rect = el => el.getBoundingClientRect().toJSON();
