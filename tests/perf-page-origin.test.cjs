@@ -62,3 +62,12 @@ test('beacons carry the host the page was loaded from (CCC-968)', () => {
   bare.send('dash_boot', 400, { detail: {} });
   assert.strictEqual(bare.posted[0].body.page_host, '');
 });
+
+test('beacons carry when they were sent and the page protocol (CCC-1126)', () => {
+  const p = loadPerfEvent(1764300000000);
+  const before = Date.now();
+  p.send('list_read', 1, { detail: { status: 'threw' } });
+  const body = p.posted[0].body;
+  assert.ok(body.sent_at >= before && body.sent_at <= Date.now());
+  assert.equal(body.page_proto, '');
+});

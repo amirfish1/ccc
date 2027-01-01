@@ -1,0 +1,1 @@
+- A device that loses its connection while the session list refreshes no longer files a false "slow list" performance ticket.

@@ -64,6 +64,12 @@
       // another port is a local probe proxy/tunnel, not a person (CCC-968).
       const body = Object.assign({ kind: kind, ms: ms, boot_id: sharedState._cccBootId,
         automated: !!navigator.webdriver, page_host: (window.location && window.location.host) || '' }, extra || {});
+      // A report sent while the page has no connection arrives late. The
+      // server uses these to tell that from a slow read (CCC-1126).
+      body.sent_at = Date.now();
+      const nav = window.performance && performance.getEntriesByType
+        && performance.getEntriesByType('navigation')[0];
+      body.page_proto = (nav && nav.nextHopProtocol) || '';
       // When this page loaded: a tab left open runs the scripts it booted
       // with, so acceptance gates count only pages loaded after the fix
       // (scripts/perf_gate.py page_loaded_at, CCC-735).

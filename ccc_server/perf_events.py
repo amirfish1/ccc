@@ -40,6 +40,7 @@ import time
 
 from ccc_server import cgroup_pressure as _cgroup_pressure
 from ccc_server import core as _core
+from ccc_server import cpu_accounting as _cpu_accounting
 from ccc_server import state_shrink as _state_shrink
 
 # ---------------------------------------------------------------------------
@@ -463,8 +464,60 @@ def _is_automated(row):
     return bool(row.get("automated")) or _probe_route(row)
 
 
+# A list read that timed out because the page had no connection (CCC-1126). Its
+# report waits for the connection too, so it arrives late. Unproven cases count
+# as slow reads.
+OFFLINE_LAG_S = 30.0
+_OFFLINE_KINDS = ("list_read", "list_poll", "list_fill")
+_PAGE_LAGS = collections.OrderedDict()  # boot_id -> lowest (arrival - sent_at) s
+_PAGE_LAGS_MAX = 200
+_PAGE_LAGS_LOCK = threading.Lock()
+
+
+def _page_report_delay(boot_id, sent_at, now):
+    """Seconds this report took beyond the page's quickest one, or None when
+    there is no earlier report to compare with. The comparison cancels the
+    difference between the two clocks."""
+    if (not boot_id or isinstance(sent_at, bool) or not isinstance(sent_at, (int, float))
+            or not math.isfinite(sent_at) or sent_at <= 0):
+        return None
+    lag = now - sent_at / 1000.0
+    with _PAGE_LAGS_LOCK:
+        known = _PAGE_LAGS.pop(boot_id, None)
+        _PAGE_LAGS[boot_id] = lag if known is None else min(known, lag)
+        while len(_PAGE_LAGS) > _PAGE_LAGS_MAX:
+            _PAGE_LAGS.popitem(last=False)
+    return None if known is None else max(0.0, lag - known)
+
+
+def _offline_read(kind, ms, detail, page_proto, delay_s, now):
+    """True when the page, not the server, was unreachable during this read:
+    no response at all, the report itself held back OFFLINE_LAG_S or more, and
+    the server answering other requests from the read's start until now.
+
+    HTTP/1.1 pages never qualify: a page that has used up its six connections
+    looks the same, and that is a CCC bug.
+    """
+    if kind not in _OFFLINE_KINDS or delay_s is None or delay_s < OFFLINE_LAG_S:
+        return False
+    if str(page_proto or "") not in ("h2", "h3") or not isinstance(detail, dict):
+        return False
+    if (detail.get("status") not in ("threw", "poll_timeout")
+            or detail.get("ttfb_ms") is not None or detail.get("server_ms") is not None):
+        return False
+    try:
+        wall_s = max(float(detail.get("wall_ms") or 0), ms) / 1000.0
+    except (TypeError, ValueError):
+        return False
+    return _cpu_accounting.answered_throughout(now - delay_s - wall_s, now, OFFLINE_LAG_S)
+
+
+def _is_offline(row):
+    return row.get("offline") is True
+
+
 def record_event(kind, ms, boot_id="", conv_id="", detail=None, automated=False,
-                 page_host="", server_port=None):
+                 page_host="", server_port=None, sent_at=None, page_proto=""):
     """Validate + persist one perf sample; returns the breach verdict.
 
     Raises ValueError on a bad kind or non-numeric/negative ms (the route
@@ -538,6 +591,11 @@ def record_event(kind, ms, boot_id="", conv_id="", detail=None, automated=False,
         # deliberate empty-cache probes are not what a person waited for
         # (CCC-600). Kept for attribution; steady stats leave it out.
         row["automated"] = True
+    delay_s = _page_report_delay(row["boot_id"], sent_at, now)
+    if delay_s is not None and delay_s >= 1:
+        row["report_delay_ms"] = int(delay_s * 1000)
+    if _offline_read(kind, ms_f, detail, page_proto, delay_s, now):
+        row["offline"] = True
     try:
         path = _events_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -959,7 +1017,7 @@ def _alert_rows(events):
         # nor do boots measured through a local probe proxy (CCC-968).
         if _is_automated(event):
             continue
-        if _fully_hidden(event):
+        if _fully_hidden(event) or _is_offline(event):
             continue
         if _popout_boot(event) or _app_open_boot(event):
             continue
@@ -1023,6 +1081,8 @@ def _exclusion_reason(row):
         return "automated"
     if _fully_hidden(row):
         return "hidden"
+    if _is_offline(row):
+        return "offline"
     if _popout_boot(row):
         return "popout"
     if _app_open_boot(row):

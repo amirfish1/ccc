@@ -20,6 +20,7 @@ only; every hook is best-effort and never raises into the request path.
 
 from __future__ import annotations
 
+import collections
 import json
 import os
 import re
@@ -52,6 +53,29 @@ _thread_cpu0 = {}       # native tid -> cpu seconds at window start
 _exited = {}            # thread name -> cpu ms of threads that ended this window
 _installed = False
 _CLK = None
+
+# When recent requests finished, for answered_throughout(). Long polls and
+# slow requests are left out: they do not show the server was responsive.
+_ANSWER_FAST_S = 3.0
+_answers = collections.deque(maxlen=20000)
+
+
+def answered_throughout(start, end, max_gap_s):
+    """True when quick requests finished all through [start, end] (epoch s)
+    with no gap over max_gap_s. False when that cannot be shown."""
+    times = sorted(list(_answers))
+    if not times or times[0] > start:
+        return False
+    last = start
+    for t in times:
+        if t <= start:
+            continue
+        if t >= end:
+            break
+        if t - last > max_gap_s:
+            return False
+        last = t
+    return end - last <= max_gap_s
 
 
 def route_of(path):
@@ -151,6 +175,8 @@ def install_thread_exit_accounting():
 def record(path, cpu_s, wall_s, now=None):
     """Account one finished request; closes the window when it is due."""
     try:
+        if wall_s < _ANSWER_FAST_S:
+            _answers.append(time.time())
         route = route_of(path)
         with _route_lock:
             row = _routes.get(route)

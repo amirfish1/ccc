@@ -107,6 +107,9 @@ def _steady_reason(row):
         return "automated"
     if _fully_hidden(row):
         return "hidden"
+    if row.get("offline") is True:
+        # The page had no connection (perf_events._offline_read, CCC-1126).
+        return "offline"
     if _popout_boot(row):
         return "popout"
     if _app_open_boot(row):

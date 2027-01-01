@@ -84,7 +84,7 @@ def phone_hold_ms(list_read_row):
 def _excluded(row):
     """Warmup, fully hidden-tab or saturated-host samples; post-warmup
     boot samples count."""
-    return perf_gate._steady_reason(row) in ('warmup', 'automated', 'hidden', 'load')
+    return perf_gate._steady_reason(row) in ('warmup', 'automated', 'hidden', 'offline', 'load')
 
 
 def _window_hours(kind):
