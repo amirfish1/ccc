@@ -52,7 +52,7 @@ _PID_START = {}  # pid -> (proc_stamp, epoch)
 
 def _new_state():
     return {"offset": 0, "size": 0, "mtime": 0.0, "labels": {}, "running": {}, "done": set(), "stopped": {},
-            "subs": {}, "sid": "", "command_ends": {}}
+            "subs": {}, "sid": "", "command_ends": {}, "task_ends": {}, "task_notices": set()}
 
 
 def _ts(value):
@@ -88,6 +88,16 @@ def _label_for(name, inp):
     return label if len(label) <= _MAX_LABEL else label[:_MAX_LABEL - 1] + "…"
 
 
+def _note_task_end(state, tid, ts, notice):
+    # The transcript repeats one notice in later rows (queued, delivered, and
+    # an undated copy). Only its first dated row tells when the task ended; a
+    # repeat must not look like a second end after the task was resumed.
+    key = (tid, hash(notice))
+    if ts and key not in state["task_notices"]:
+        state["task_notices"].add(key)
+        state["task_ends"][tid] = max(ts, state["task_ends"].get(tid, 0.0))
+
+
 def _consume_line(state, line):
     # A killed watch stays "stopped" until the agent answers after the kill
     # (then it has seen the notice and chose whether to re-arm).
@@ -118,6 +128,7 @@ def _consume_line(state, line):
         for tid, body in _NOTIF_RE.findall(line):
             if "<status>" in body or "Monitor expired" in body or "Monitor stopped" in body:
                 state["done"].add(tid)
+                _note_task_end(state, tid, _ts(row.get("timestamp")), body)
                 item = state["running"].pop(tid, None)
                 if item and "<status>killed</status>" in body:
                     state["stopped"][tid] = dict(item, ended_at=ts)
@@ -139,6 +150,7 @@ def _consume_line(state, line):
                 tid = str(inp.get("task_id") or inp.get("shell_id") or "")
                 if tid:
                     state["done"].add(tid)
+                    _note_task_end(state, tid, _ts(row.get("timestamp")), b.get("id"))
                     state["running"].pop(tid, None)
         elif b.get("type") == "tool_result":
             text = _text_of(b.get("content"))
@@ -490,6 +502,14 @@ def stopped_waits(path, now=None):
                     "has_output": bool(_safe_output_path(it)) and os.path.exists(_safe_output_path(it))})
     out.sort(key=lambda x: x["started_at"])
     return out
+
+
+def task_ended_at(path, task_id):
+    """When this transcript last reported the task (a subagent or background
+    command) ended, in unix seconds; 0.0 if it never did."""
+    with _LOCK:
+        state = _scan(path)
+        return state["task_ends"].get(task_id, 0.0) if state else 0.0
 
 
 def ticket_subscriptions(path):

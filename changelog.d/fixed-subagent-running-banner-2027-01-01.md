@@ -1,0 +1,1 @@
+- A subagent that is busy with one long command no longer shows "This session stopped before finishing": the pane names the command and how long it has run, and the sidebar keeps it as working.

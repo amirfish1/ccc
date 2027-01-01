@@ -16282,6 +16282,37 @@ def _claude_task_agent_transcript_live(agent_path, stat_result=None, now=None):
         return False
 
 
+def _claude_subagent_run(sid):
+    """What an open Claude subagent is running now, or None (CCC-1118).
+
+    Unlike the row's mtime-window verdict above, this holds for a command
+    that stays silent for any length of time, and drops as soon as the
+    parent process is gone.
+    """
+    from ccc_server import subagent_run
+    if not subagent_run.is_subagent_id(sid):
+        return None
+
+    def _resolve(agent_sid):
+        if ":" in agent_sid:
+            return _resolve_conversation_path(agent_sid)
+        parent = _claude_subagent_parent_session_id(agent_sid)
+        return _resolve_conversation_path(f"{parent}:{agent_sid}") if parent else None
+
+    try:
+        path = subagent_run.transcript_path(sid, _resolve)
+        run = path and subagent_run.run_state(path, lambda parent: session_live_status(parent, ""))
+    except Exception:
+        return None
+    if not run:
+        return None
+    inp = run.pop("input")
+    command = str(inp.get("command") or "")
+    run["command"] = _shell_command_activity_label(command, max_len=300) if command else ""
+    run["description"] = str(inp.get("description") or "")[:200]
+    return run
+
+
 def _claude_task_agent_row(
     agent_path, parent_sid, *,
     slug, folder_label, folder_path, worktree_label=None,
@@ -40740,6 +40771,12 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
             }
             status["state"] = _stamp_session_state(_state_view)
             status["ended_blocked"] = _session_ended_blocked(_state_view)
+            # A Claude subagent runs inside its parent, so `live` (a process
+            # of its own) stays false; agent_run says what it is doing.
+            status["agent_run"] = _claude_subagent_run(sid)
+            if status["agent_run"]:
+                status["state"] = "working"
+                status["ended_blocked"] = False
             # WIP timer epoch for the open-session header. Engine-specific
             # providers (codex_state_fields, ACP turn tracking) already set it;
             # the fallback derives it from an in-flight sidecar tool's

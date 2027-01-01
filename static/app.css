@@ -1194,6 +1194,10 @@
   .conv-outcome-banner.conv-outcome-incomplete .cob-icon { color: var(--orange, #d29922); }
   .conv-outcome-banner .cob-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
   .conv-outcome-banner .cob-detail { color: var(--text-muted); font-size: 12px; word-break: break-word; }
+  .conv-outcome-banner .cob-command {
+    font-family: var(--mono, ui-monospace, monospace);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   .conv-outcome-banner .cob-wake-btn {
     flex: 0 0 auto; align-self: center;
     border: 1px solid color-mix(in srgb, var(--cyan) 45%, transparent);

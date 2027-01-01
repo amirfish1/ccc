@@ -3332,6 +3332,9 @@
         // Watches that died with the process and the agent has not answered.
         stoppedWaits: Array.isArray(data.stopped_waits) ? data.stopped_waits : [],
         ticketWaits: Array.isArray(data.ticket_waits) ? data.ticket_waits : [],
+        // A running Claude subagent: the command it is on and since when.
+        // `live` stays false for it, it has no process of its own (CCC-1118).
+        agentRun: data.agent_run || null,
         // App-server live overlay (contract with the server-side owner): the
         // current in-flight item and running token usage while a turn is
         // active — including turns owned by an external writer (mobile /
@@ -3484,7 +3487,7 @@
           (c) => c.session_id === sharedState.currentSession.id || c.id === sharedState.currentSession.id,
         );
         if (row) {
-          row.is_live = !!data.live;
+          row.is_live = !!(data.live || data.agent_run);
           // Server-emitted single-source-of-truth state (working/idle/waiting/
           // ended). The kanban in-card "agent running" indicator binds to this
           // instead of re-deriving from sidecar_status + a divergent age gate.
@@ -3523,7 +3526,7 @@
         }
       }
       _rememberLiveOverlay(sharedState.currentSession.id, {
-        is_live: !!data.live,
+        is_live: !!(data.live || data.agent_run),
         state: Object.prototype.hasOwnProperty.call(data, 'state') ? (data.state || null) : undefined,
         sidecar_tool: data.sidecar_tool || null,
         sidecar_file: data.sidecar_file || null,
@@ -12918,6 +12921,13 @@
     // "so many errors! what is this one" complaint. If the agent did anything
     // after the error (the next node isn't the failing group), it recovered.
     const tailQuiet = _conversationIsQuiet(view);
+    const sid = _outcomeSessionId();
+    const agentRun = sharedState.liveStatus && sharedState.liveStatus.forSessionId === sid
+      ? sharedState.liveStatus.agentRun : null;
+    if (agentRun) {
+      if (tailQuiet) _renderAgentRunning(view, agentRun); else clearExisting();
+      return;
+    }
     const errNode = (lastNode && tailQuiet)
       ? lastNode.querySelector('.tool-result-output.is-error')
       : null;
@@ -12960,9 +12970,11 @@
     const sig = kind + '|' + title + '|' + detail;
     const keep = !!(existing && existing.dataset.outcomeSig === sig
       && (!lastNode || (lastNode.compareDocumentPosition(existing) & Node.DOCUMENT_POSITION_FOLLOWING)));
-    if (!keep) clearExisting();
+    const subagent = sid.includes('agent-');
+    // A subagent's running notice stays up until the server answers below.
+    if (!keep && !(subagent && existing && existing.matches('.conv-outcome-running'))) clearExisting();
 
-    if (kind === 'incomplete') {
+    if (kind === 'incomplete' || subagent) {
       // A long extended-thinking pause after a big context reload writes
       // nothing to the transcript for a while, which the quiet-time
       // heuristic above can't tell apart from "actually stopped" — a
@@ -12973,7 +12985,6 @@
       // checked can already be stale by the time we get here. 'error' skips
       // this: an actual error message already IN the transcript is a much
       // stronger signal and isn't subject to this race.
-      const sid = (sharedState.currentSession && sharedState.currentSession.id) ? String(sharedState.currentSession.id) : '';
       if (sid) {
         _confirmSessionNotLiveThenRenderOutcomeBanner(view, sid, kind, title, detail);
         return;
@@ -12983,23 +12994,79 @@
     _renderOutcomeBanner(view, kind, title, detail);
   }
 
+  // The session an outcome banner speaks for. A subagent lane popout has no
+  // currentSession; its conversation id ("<parent>:agent-<id>") serves.
+  function _outcomeSessionId() {
+    const id = sharedState.currentSession && sharedState.currentSession.id;
+    if (id) return String(id);
+    const conv = String(sharedState.currentConversation || '');
+    return conv.includes(':agent-') ? conv : '';
+  }
+
+  // A subagent that is still running but has written nothing for a while:
+  // name the command and how long it has run, in place of a "stopped" banner.
+  // Between commands (the model is thinking) there is nothing to name.
+  function _renderAgentRunning(view, run) {
+    const existing = view.querySelector(outcomeBannerSelector);
+    if (!run.tool) { if (existing) existing.remove(); return; }
+    const sig = 'running|' + run.tool_use_id;
+    const title = (run.tool === 'Bash' ? 'Running a command' : 'Running ' + run.tool)
+      + ' for ' + _optimisticAgeLabel(Date.now() - Number(run.started_at) * 1000);
+    if (existing && existing.dataset.outcomeSig === sig) {
+      const strong = existing.querySelector('strong');
+      if (strong.textContent !== title) strong.textContent = title;
+      if (view.lastElementChild !== existing) view.appendChild(existing);
+      return;
+    }
+    if (existing) existing.remove();
+    const banner = document.createElement('div');
+    banner.className = 'conv-outcome-banner conv-outcome-running';
+    banner.dataset.outcomeSig = sig;
+    banner.innerHTML = '<span class="cob-icon" aria-hidden="true">⏳</span><span class="cob-body"><strong></strong>'
+      + (run.description ? '<span class="cob-detail"></span>' : '')
+      + (run.command ? '<code class="cob-detail cob-command"></code>' : '') + '</span>';
+    banner.querySelector('strong').textContent = title;
+    if (run.description) banner.querySelector('.cob-detail').textContent = run.description;
+    if (run.command) banner.querySelector('.cob-command').textContent = run.command;
+    view.appendChild(banner);
+  }
+
   async function _confirmSessionNotLiveThenRenderOutcomeBanner(view, sid, kind, title, detail) {
     const convIdAtStart = window.currentConversation;
     let fresh = null;
+    let agentRun = null;
     try {
       const params = new URLSearchParams({
         session_id: sid, cwd: (sharedState.currentSession && sharedState.currentSession.cwd) || '',
       });
       const res = await fetch('/api/session-status?' + params.toString(), { cache: 'no-store', signal: convScopeSignal() });
+      if (!res.ok) throw new Error('status ' + res.status);
       const data = await res.json();
       if (data) {
         fresh = !!(data.live || data.sidecar_in_flight || data.question_waiting
           || data.codex_state === 'working');
+        agentRun = data.agent_run || null;
       }
     } catch (_) { /* couldn't confirm either way — fall through, still show it */ }
     // The pane may have switched sessions, or a newer render already handled
     // this, while the confirm fetch was in flight.
     if (!view.isConnected || window.currentConversation !== convIdAtStart) return;
+    // Lane popouts have no status poll, so a running subagent asks again here.
+    if ((agentRun || (fresh === null && sid.includes('agent-')))
+        && !(sharedState.liveStatus && sharedState.liveStatus.forSessionId === sid)) {
+      clearTimeout(view._agentRunTimer);
+      view._agentRunTimer = setTimeout(() => {
+        if (view.isConnected && window.currentConversation === convIdAtStart) updateSessionOutcomeBanner(view);
+      }, document.hidden ? 60000 : 15000);
+    }
+    if (agentRun) {
+      if (_conversationIsQuiet(view)) _renderAgentRunning(view, agentRun);
+      return;
+    }
+    // No answer proves nothing about a subagent: keep what is on screen.
+    if (fresh === null && sid.includes('agent-')) return;
+    const running = view.querySelector(outcomeBannerSelector + '.conv-outcome-running');
+    if (running) running.remove();
     if (fresh === true) {
       // Confirmed live after all — say nothing, and drop a banner kept from
       // an earlier (not-live) pass.
