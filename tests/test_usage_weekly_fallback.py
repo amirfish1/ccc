@@ -2,6 +2,7 @@
 poll, and an ended window is not reported as current."""
 import argparse
 import contextlib
+import functools
 import importlib
 import importlib.machinery
 import importlib.util
@@ -50,6 +51,14 @@ class WeeklyUsageFallbackTests(unittest.TestCase):
             patcher = mock.patch.object(self.server, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # The request path refreshes calibration on a daemon thread, which would
+        # still be writing into the temp directory while cleanup removes it.
+        recall_usage = importlib.import_module("ccc_server.recall_usage")
+        patcher = mock.patch.object(
+            recall_usage, "quota_cost_calibration",
+            functools.partial(recall_usage.quota_cost_calibration, synchronous=True))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _payload(self, *rows):
         self.snapshots.write_text("".join(json.dumps(r) + "\n" for r in rows))
