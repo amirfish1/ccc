@@ -356,3 +356,22 @@ test('Workers recent-work signature matches post-attach session state and does n
   assert.equal(renders.length, 1, 'repeat recent-work ticks with unchanged order do not re-schedule');
 });
 
+
+test('ten active decisions across hosts, with lossless backlog and automatic promotion', () => {
+  const start = app.indexOf('  function _workersDecisionWindow(');
+  const split = vm.runInNewContext(app.slice(start, app.indexOf('  function _workersCategorySections(', start)) + '\n_workersDecisionWindow');
+  const rows = Array.from({length:79}, (_, i) => ({html:'row'+i, since:79-i}));
+  rows[0].urgent = true;
+  rows[1].deadline = 100;
+  const buckets = {'needs-you':rows, waiting:['other']};
+  const view = split(buckets);
+  assert.equal(view['needs-you'].length, 10);
+  assert.equal(view['decision-backlog'].length, 69);
+  assert.equal(new Set([...view['needs-you'].map(r => r.html), ...view['decision-backlog']]).size, 79);
+  assert.equal(view['needs-you'][0], rows[1]);
+  assert.equal(view['needs-you'][1], rows[0]);
+  assert.equal(view['needs-you'][2], rows[78]);
+  assert.equal(view.waiting, buckets.waiting);
+  assert.equal(split({'needs-you':rows.slice(1)})['needs-you'][9].html,view['decision-backlog'][0]);
+  assert.equal(split({'needs-you':rows.slice(0,10)})['decision-backlog'],undefined);
+});
