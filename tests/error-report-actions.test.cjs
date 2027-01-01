@@ -78,7 +78,7 @@ for (const width of [1280, 390]) test('error report review works without a local
   } finally {await browser.close();}
 });
 
-test('a stuck diagnostics read neither blocks Cancel nor holds the report back', async () => {
+test('stuck diagnostics and version reads neither block Cancel nor hold the report back', async () => {
   const browser = await puppeteer.launch({executablePath: findChromePath(), args: ['--no-sandbox']});
   try {
     const page = await browser.newPage();
@@ -96,7 +96,8 @@ test('a stuck diagnostics read neither blocks Cancel nor holds the report back',
       const setTimeout = (fn, ms) => window.setTimeout(fn, ms === 12000 ? 1500 : ms);
       window.sent = [];
       window.fetch = async (url, opts = {}) => {
-        if (url === '/api/version') return {ok: true, json: async () => ({version: 'test'})};
+        if (url === '/api/version') return new Promise((_, reject) =>
+          opts.signal.addEventListener('abort', () => reject(new Error('aborted'))));
         if (url.startsWith('/api/telemetry/health-report')) return new Promise((_, reject) =>
           opts.signal.addEventListener('abort', () => reject(new Error('aborted'))));
         if (url === '/api/bug-report/private') {
@@ -119,7 +120,7 @@ test('a stuck diagnostics read neither blocks Cancel nor holds the report back',
     assert.deepEqual(await page.evaluate(() => sent), []);
     await page.evaluate(() => bugOpenModal({error: 'Send failed: second'}));
     await page.click('#bugReportSubmitBtn');
-    await page.waitForFunction(() => sent.length === 1, {timeout: 6000});
+    await page.waitForFunction(() => sent.length === 1, {timeout: 9000});
     assert.match(await page.evaluate(() => sent[0]), /Send failed: second[\s\S]*unavailable: took too long/);
     await page.waitForFunction(() => document.getElementById('bugReportSubmitBtn').textContent === 'Sent');
     assert.deepEqual(errors, []);

@@ -21208,7 +21208,8 @@
   async function bugFetchVersion() {
     if (sharedState.bugCachedVersion) return sharedState.bugCachedVersion;
     try {
-      const r = await fetch('/api/version', { cache: 'no-store' });
+      // Sending waits for this, so a congested page must not hold it open.
+      const r = await fetch('/api/version', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
       const d = await r.json();
       sharedState.bugCachedVersion = d && d.version ? String(d.version) : '';
     } catch (_) {
