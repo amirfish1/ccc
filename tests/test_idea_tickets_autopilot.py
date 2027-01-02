@@ -8,7 +8,10 @@ module tests against a fake ``_core`` and a recorded ``_wt``.
 
 import importlib
 import json
+import os
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import types
 import unittest
@@ -248,6 +251,40 @@ class AutopilotTest(unittest.TestCase):
         block = [c for c in self.calls if c[0] == "block"][0]
         self.assertIn("--force", block)
         self.assertEqual(self._ticket()["handoff"]["state"], "blocked")
+
+    @unittest.skipUnless(shutil.which("wt"), "WatchTower is not installed")
+    def test_watchdog_blocks_pass_watchtowers_owner_review(self):
+        # OPS-2533: with an owner-block hook installed, WatchTower refuses an
+        # owner wait that gives no reason, and the question never arrived.
+        home = pathlib.Path(self.tmp.name) / "home"
+        hook = home / ".config/watchtower/before-owner-block"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("#!/bin/sh\nexit 0\n")
+        hook.chmod(0o700)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "WT_WORKER_ID", "WT_ROLE")}
+        env.update(HOME=str(home), WATCHTOWER_DATA_DIR=str(home / "wt"),
+                   WATCHTOWER_STORE=str(home / "wt/queues.json"))
+
+        def wt(args, cwd=None, timeout=60):
+            p = subprocess.run([shutil.which("wt"), *args], env=env, capture_output=True,
+                               text=True, timeout=timeout)
+            return p.returncode, p.stdout + p.stderr
+
+        asks = {"seen": True, "busy": False, "mtime": NOW - 3600,
+                "session_state": {"next_step_user": "Ship it?", "next_action": "Ship it"}}
+        stalled = {"seen": True, "busy": False, "mtime": NOW - 3600, "session_state": {}}
+        for info, nudges, text in ((asks, 0, "Ship it?"),
+                                   (stalled, it.HANDOFF_MAX_NUDGES, "without closing")):
+            with self.subTest(text):
+                shutil.rmtree(home / "wt", ignore_errors=True)
+                self.assertEqual(wt(["add", "-q", "IDEAS", "--title", "t", "--text", "x", "--no-dispatch"])[0], 0)
+                h = self._handed_off(nudges=nudges, at=int(NOW - 7200))
+                it._wt = wt
+                it._watch_one("IDEAS-1", h, info, now=NOW)
+                it._wt = self._fake_wt
+                self.assertIn(text, json.loads(wt(["find", "IDEAS-1", "--json"])[1])["block_question"])
+                self.assertEqual(self._ticket()["handoff"]["state"], "blocked")
 
     def test_watchdog_closes_when_footer_says_done(self):
         h = self._handed_off()

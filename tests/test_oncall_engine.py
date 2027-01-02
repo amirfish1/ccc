@@ -617,6 +617,8 @@ def test_full_walk_on_a_real_watchtower_queue(tmp_path):
     env["WATCHTOWER_DATA_DIR"] = str(tmp_path / "wt")
     # conftest points WATCHTOWER_STORE at one session sandbox, and it wins over the data dir (OPS-1085).
     env["WATCHTOWER_STORE"] = str(tmp_path / "wt" / "queues.json")
+    # This machine's owner-block hook (~/.config/watchtower) is not under test.
+    env["HOME"] = str(tmp_path)
     wt = wtmod.WT([shutil.which("wt")], env=env, dispatch=False)
 
     def run_wt(*args):

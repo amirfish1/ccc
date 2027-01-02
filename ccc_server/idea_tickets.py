@@ -1961,14 +1961,17 @@ def _legacy_watch_one(ref, h, info, *, now=None):
     if verdict == "needs_you" and float(info.get("mtime") or 0) > float(h.get("at") or 0):
         question = str(ss.get("next_step_user") or "").strip() or \
             "The handed-off session is waiting on the owner; see its last reply."
-        _block(ref, question)
+        _block(ref, question, "The handed-off session ended its turn waiting for the step "
+               "described above and cannot finish without it.")
         return
     nudges = int(h.get("nudges") or 0)
     if nudges >= HANDOFF_MAX_NUDGES:
         did = str(ss.get("did") or "").strip()
         _block(ref, f"The handed-off session stopped {nudges} times without closing {ref}."
                + (f" Its last update: {did}" if did else "")
-               + " Answer with guidance, or take it back.")
+               + " Answer with guidance, or take it back.",
+               "Automatic reminders did not get this session to finish, so someone "
+               "has to redirect it or take the work back.")
         return
     sent = _inject(sid, (
         f"[CCC handoff] Reminder: you own {ref} and it is still open. Continue "
@@ -1980,10 +1983,15 @@ def _legacy_watch_one(ref, h, info, *, now=None):
         _core._log_activity("idea", "HANDOFF_NUDGE", f"{ref} {sid} #{nudges + 1}")
 
 
-def _block(ref, question):
-    rc, _ = _wt(["block", ref, "--force", "--kind", "input", "--wait-on", "owner",
-                 "--question", question[:1500]])
+def _block(ref, question, reason):
+    # WatchTower can refuse an owner wait that gives no reason (OPS-2533). The
+    # labelled line also works on versions without --still-needs-owner.
+    question = f"{question[:1500]}\nReason for escalation: {reason}"
+    rc, out = _wt(["block", ref, "--force", "--kind", "input", "--wait-on", "owner",
+                   "--question", question])
+    if rc != 0:
+        _core._log_activity("idea", "HANDOFF_BLOCK_REFUSED", f"{ref} {out.strip()[:300]}")
     if rc == 0:
-        _set_handoff(ref, state="blocked", question=question[:1500])
+        _set_handoff(ref, state="blocked", question=question)
         _restamp_rows()
         _core._log_activity("idea", "HANDOFF_BLOCKED", ref)
