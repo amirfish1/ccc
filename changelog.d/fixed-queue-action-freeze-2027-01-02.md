@@ -1,0 +1,1 @@
+- Releasing a worker, deleting a queue and refreshing the Productivity page no longer copy the whole ticket list, so they no longer pause the dashboard for over a second.

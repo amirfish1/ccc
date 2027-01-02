@@ -305,7 +305,7 @@ def _productivity_build_snapshot(now=None):
     )
     watchtower_status = {"available": True, "items": 0, "reason": None}
     try:
-        raw_tickets = _core._q.list_items() or []
+        raw_tickets = _core._list_items_readonly()
     except Exception:
         raw_tickets = []
         watchtower_status = {

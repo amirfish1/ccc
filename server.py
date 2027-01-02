@@ -4671,10 +4671,8 @@ def _release_queue_worker(worker_id):
     if not worker:
         raise ValueError("worker is not live")
     session_id = str(worker.get("session_id") or "").strip()
-    try:
-        items = _q.list_items(fresh=True) or []
-    except TypeError:
-        items = _q.list_items() or []
+    # Scoped and shared: only the matched ticket's ref is read (CCC-1130).
+    items = _list_items_readonly(status="in_progress", fresh=True)
     ticket = next(
         (item for item in items
          if str(item.get("status") or "") == "in_progress"
@@ -47317,7 +47315,7 @@ class CommandCenterHandler(AppAssetHintsMixin, ReadKeepAliveMixin, ResponseTimin
                 self.send_json({"ok": False, "error": "queue required"}, 400)
                 return
             try:
-                items = _q.list_items()
+                items = _list_items_readonly()
             except Exception:
                 items = []
             open_count = sum(

@@ -50,7 +50,7 @@ def test_releasing_worker_requeues_ticket_stops_worker_and_dispatches(server):
     result = server._release_queue_worker("worker-7")
 
     assert result["item"]["status"] == "open"
-    assert queue.calls == [("list_items", {"fresh": True}), ("release", "DEMO-7", "worker-7")]
+    assert queue.calls == [("list_items", {"readonly": True, "status": "in_progress", "fresh": True}), ("release", "DEMO-7", "worker-7")]
     assert workers.calls == [("request_stop", "worker-7"), ("dispatch_after_enqueue", "DEMO", "DEMO-7")]
 
 

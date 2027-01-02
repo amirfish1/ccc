@@ -126,3 +126,20 @@ def test_idle_reaper_releases_manifest_rows(monkeypatch):
     revision, manifest = child.board_manifest
     assert revision == 3 and manifest["TEST-1"][2] is None
     assert manifest["TEST-1"][1]
+
+
+def test_dashboard_never_copies_the_whole_store():
+    """CCC-1130: an unscoped private copy freezes the dashboard for ~1.5 s.
+
+    Every store read goes through _list_items_readonly (or a scoped call)."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(server.__file__).parent
+    offenders = []
+    for path in [root / "server.py", *sorted((root / "ccc_server").glob("*.py"))]:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if re.search(r"\b_q\.list_items\(\s*(fresh=\w+\s*)?\)", code) and "`" not in code:
+                offenders.append(f"{path.name}:{number}")
+    assert offenders == []
