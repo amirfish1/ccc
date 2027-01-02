@@ -7,6 +7,7 @@ cases and the real ``wt`` on a throwaway data directory for the full walk.
 
 import os
 import shutil
+import site
 import subprocess
 
 import pytest
@@ -619,6 +620,8 @@ def test_full_walk_on_a_real_watchtower_queue(tmp_path):
     env["WATCHTOWER_STORE"] = str(tmp_path / "wt" / "queues.json")
     # This machine's owner-block hook (~/.config/watchtower) is not under test.
     env["HOME"] = str(tmp_path)
+    # CI installs watchtower with pip --user, under the real home.
+    env.setdefault("PYTHONUSERBASE", site.getuserbase())
     wt = wtmod.WT([shutil.which("wt")], env=env, dispatch=False)
 
     def run_wt(*args):

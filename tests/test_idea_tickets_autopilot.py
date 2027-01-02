@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import shutil
+import site
 import subprocess
 import tempfile
 import types
@@ -265,6 +266,8 @@ class AutopilotTest(unittest.TestCase):
                if k not in ("CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "WT_WORKER_ID", "WT_ROLE")}
         env.update(HOME=str(home), WATCHTOWER_DATA_DIR=str(home / "wt"),
                    WATCHTOWER_STORE=str(home / "wt/queues.json"))
+        # CI installs watchtower with pip --user, under the real home.
+        env.setdefault("PYTHONUSERBASE", site.getuserbase())
 
         def wt(args, cwd=None, timeout=60):
             p = subprocess.run([shutil.which("wt"), *args], env=env, capture_output=True,
