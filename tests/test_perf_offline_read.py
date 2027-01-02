@@ -62,6 +62,18 @@ def test_disconnected_page_is_left_out_everywhere(sink):
     assert pe.evaluate_breach_pattern([row]) is None
 
 
+def test_background_refresh_timed_out_offline_is_left_out(sink):
+    """CCC-1131: a 3 s poll timeout from the same outage, reported 419 s late.
+    One whose report was held only 6 s is unproven and still counts."""
+    send, _ = sink
+    timed_out = {"status": "poll_timeout", "wall_ms": 3003, "ttfb_ms": None, "server_ms": None}
+    _baseline(send)
+    unproven = send(NOW - 500, 6.3, detail=timed_out, kind="list_poll", ms=3008)
+    assert "offline" not in unproven and perf_gate._steady_reason(unproven) == ""
+    lost = send(NOW, 419.5, detail=timed_out, kind="list_poll", ms=3003)
+    assert lost["offline"] is True and perf_gate._steady_reason(lost) == "offline"
+
+
 def test_clock_difference_neither_hides_nor_invents_a_delay(sink):
     send, _ = sink
     _baseline(send, skew=-3600)

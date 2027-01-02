@@ -196,3 +196,18 @@ def test_recurring_phone_holds_fail_as_a_degraded_link(tmp_path):
     # The waited-for read itself is attributed the same way.
     reads = _gate(check.check(_write(tmp_path, rows), tmp_path, ''), 'list_read')
     assert reads['network_bound'] == 3 and reads['samples'] == 6
+
+
+def test_only_proven_offline_polls_leave_the_poll_gate(tmp_path):
+    """CCC-1131: 52 good refreshes and 3 timeouts put p95 on a timeout."""
+    def gate(offline):
+        target = _events(tmp_path, [('list_poll', 400, 52)])
+        late = {'kind': 'list_poll', 'ts': datetime.now(timezone.utc).isoformat(), 'ms': 3003,
+                'up_s': 3600, 'load1': 1, 'ncpu': 4, 'detail': {'status': 'poll_timeout'}}
+        with target.open('a') as out:
+            for n in range(3):
+                out.write(json.dumps({**late, **({'offline': True} if n < offline else {})}) + '\n')
+        gates = check.check(target, tmp_path, '')['evidence']['gates']
+        return {g['kind']: g for g in gates}['list_poll']
+    assert gate(0)['status'] == 'fail' and gate(0)['samples'] == 55
+    assert gate(1)['status'] == 'pass' and gate(1)['samples'] == 54
