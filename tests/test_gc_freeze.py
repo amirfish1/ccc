@@ -131,3 +131,24 @@ def test_burst_wakes_freezer_before_quiet_timeout(monkeypatch):
     with pytest.raises(StopIteration):
         server._start_gc_freeze_thread()
     assert len(ticks) == 2
+
+
+def test_pause_record_separates_another_threads_work(monkeypatch):
+    """CCC-1129: a 1.2 s lock wait was reported as a GC pause."""
+    import types
+
+    rows = []
+    clock = {"perf_counter": 0.0, "thread_time": 0.0, "process_time": 0.0}
+    monkeypatch.setattr(server, "time", types.SimpleNamespace(
+        **{name: (lambda name=name: clock[name]) for name in clock}))
+    monkeypatch.setattr(server, "record_diag", lambda kind, ms, detail: rows.append((ms, detail)))
+    count = len(gc.callbacks)
+    server._install_gc_pause_diag()
+    on_gc = gc.callbacks.pop()
+    assert len(gc.callbacks) == count
+    on_gc("start", {"generation": 1})
+    clock.update(perf_counter=1.367, thread_time=0.124, process_time=1.364)
+    on_gc("stop", {"generation": 1, "collected": 0})
+    (ms, detail), = rows
+    assert round(ms) == 1367
+    assert detail["cpu_ms"] == 124.0 and detail["other_cpu_ms"] == 1240.0

@@ -66,7 +66,7 @@ def _list_items_readonly(**filters):
 
 
 def _queue_replay_events_uncached():
-    """Derive + fold queue events from one _q.list_items() read.
+    """Derive + fold queue events from one read-only list_items() read.
 
     Depth semantics ("queue filling/draining over time"): a queue's depth is its
     set of ACTIVE tickets — created but not yet resolved. So `created` bumps
@@ -75,7 +75,7 @@ def _queue_replay_events_uncached():
     runs over the FULL history so `depth_after` stays absolute even after the
     lookback trim below drops old events from what we render."""
     try:
-        items = _core._q.list_items()
+        items = _list_items_readonly()
     except Exception:
         items = []
     raw = []  # (ts, kind, base)
@@ -1079,7 +1079,9 @@ def with_waiting_on(items, extra=None):
 
 
 def _list_items_with_waiting_on(status_filter, lane_filter, **kw):
-    items = _core._q.list_items(status=status_filter, lane=lane_filter, **kw) or []
+    # The unfiltered private copy held the GIL for ~1.5 s on a 100 MB store
+    # (CCC-1129). Memo rows are never mutated: each stamp below copies.
+    items = _list_items_readonly(status=status_filter, lane=lane_filter, **kw)
     needs_owner = kw.get("needs_owner")
     extra = None
     if status_filter or lane_filter or needs_owner:
@@ -1624,6 +1626,7 @@ def _gh_queue_proxy_read(want_items):
     reply = bg_helper.call(
         "gh_tick", timeout=10,
         have_board_rev=have, board_epoch=epoch, board_delta=True, board_base=can_patch,
+        board_lines=True,
     )
     if reply is None:
         return False

@@ -1,0 +1,1 @@
+- Loading the full ticket list no longer freezes the dashboard for a second or more on installs with thousands of tickets.

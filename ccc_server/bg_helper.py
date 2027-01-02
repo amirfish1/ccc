@@ -214,10 +214,16 @@ def call(op, timeout=None, role="main", **fields):
         sock.connect(path)
         sock.settimeout(timeout or READ_TIMEOUT_S)
         sock.sendall(json.dumps(dict(fields, op=op)).encode() + b"\n")
-        line = sock.makefile("rb").readline()
-        reply = json.loads(line or b"{}")
+        stream = sock.makefile("rb")
+        reply = json.loads(stream.readline() or b"{}")
         if not isinstance(reply, dict) or not reply.get("ok"):
             raise ConnectionError(f"bg helper declined {op}")
+        if "items_lines" in reply:
+            # One row per line: a single json.loads of the whole board held
+            # the dashboard's GIL for over a second (CCC-1129). A short read
+            # leaves an empty line, which json.loads rejects.
+            reply["items"] = [json.loads(stream.readline())
+                              for _ in range(reply.pop("items_lines"))]
     except Exception:
         _note_error(state)
         return None
@@ -244,18 +250,14 @@ def status():
 
 
 def _encode_board_snapshot(reply):
-    """Encode the full gh_tick reply and keep the row bytes for its manifest."""
+    """Encode the full gh_tick reply and keep the row bytes for its manifest.
+
+    A header line with ``items_lines`` (the row count), then one row per line.
+    """
     header = {key: value for key, value in reply.items() if key != "items"}
-    parts = [json.dumps(header, default=str).encode()[:-1], b', "items": [']
-    rows = []
-    for row in reply["items"]:
-        raw = json.dumps(row, default=str).encode()
-        rows.append(raw)
-        parts.extend((raw, b", "))
-    if rows:
-        parts.pop()
-    parts.append(b"]}\n")
-    return b"".join(parts), rows
+    header["items_lines"] = len(reply["items"])
+    rows = [json.dumps(row, default=str).encode() for row in reply["items"]]
+    return b"\n".join([json.dumps(header, default=str).encode(), *rows, b""]), rows
 
 
 def _board_manifest(items, *, encoded_rows=None, previous=None):
@@ -498,7 +500,7 @@ class _Child:
                 reply["ready_at"] = time.time()
             items = reply.get("items") if op == "gh_tick" and req.get("board_delta") is True else None
             encoded_rows = None
-            if isinstance(items, list) and len(items) <= _BOARD_MANIFEST_MAX_ITEMS:
+            if isinstance(items, list) and req.get("board_lines") is True:
                 body, encoded_rows = _encode_board_snapshot(reply)
             else:
                 body = json.dumps(reply, default=str).encode() + b"\n"

@@ -13,7 +13,7 @@ class Engine:
         self.rows = rows
         self.calls = []
 
-    def list_items(self, project=None, *, readonly=False):
+    def list_items(self, project=None, status=None, lane=None, *, readonly=False, fresh=False):
         self.calls.append(readonly)
         return list(self.rows)
 
@@ -63,6 +63,20 @@ def test_health_payload_reads_readonly_once(monkeypatch):
     monkeypatch.setattr(server, "_q", engine)
     server._build_ux_fixes_health_payload_uncached()
     assert engine.calls == [True]
+
+
+def test_board_list_reads_share_rows(monkeypatch, clean_watch):
+    """CCC-1129: the private copy held the GIL for 1.5 s per full board read."""
+    engine = Engine(ROWS)
+    monkeypatch.setattr(server, "_q", engine)
+    before = json.dumps(ROWS)
+    queue_events._ux_fixes_list_items_cached()
+    queue_events._ux_fixes_list_refresh(None, None)
+    queue_events._ux_fixes_list_items_cached(fresh=True)
+    server._queue_replay_events_uncached()
+    server._throughput_daily_ticket_counts_local(0, 1)
+    assert engine.calls == [True] * 5
+    assert json.dumps(ROWS) == before
 
 
 def test_engine_without_readonly_still_reads(monkeypatch, clean_watch):

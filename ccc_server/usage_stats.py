@@ -3528,7 +3528,7 @@ def _throughput_daily_ticket_counts_local(start_epoch, end_epoch):
     digest reports opened/closed plus what was still open at day end.
     """
     try:
-        items = _core._q.list_items()
+        items = _core._list_items_readonly()
     except Exception:
         return {"available": False, "opened": 0, "closed": 0, "still_open": 0}
 

@@ -3521,7 +3521,7 @@ def _build_queue_diagnostic_snapshot(queue_name, *, now=None):
         {},
     )
     try:
-        all_items = _q.list_items() or []
+        all_items = _list_items_readonly()
     except Exception:
         all_items = []
     items = [
@@ -4717,7 +4717,7 @@ def _uxq_item_payload(item):
         if not isinstance(item.get("waiting_on"), list) and item.get("blocked_by"):
             wo = getattr(_q, "waiting_on", None)
             if callable(wo):
-                by_ref = {str(i.get("ref")): i for i in (_q.list_items() or []) if i.get("ref")}
+                by_ref = {str(i.get("ref")): i for i in _list_items_readonly() if i.get("ref")}
                 out["waiting_on"] = wo(item, by_ref)
         sp = _ts.stage_pipeline(out)
         if sp is not None:
@@ -24510,17 +24510,23 @@ def _install_gc_pause_diag():
     def on_gc(phase, info):
         nonlocal started
         if phase == "start":
-            started = (time.perf_counter(), time.thread_time())
+            started = (time.perf_counter(), time.thread_time(), time.process_time())
             return
         if started is None:
             return
-        wall_start, cpu_start = started
+        wall_start, cpu_start, process_start = started
         started = None
         ms = (time.perf_counter() - wall_start) * 1000.0
         if ms >= _GC_PAUSE_RECORD_MS:
+            cpu_ms = (time.thread_time() - cpu_start) * 1000.0
+            # These callbacks are Python, so the GIL can pass to another thread
+            # before the clock stops. ms far above cpu_ms with other_cpu_ms
+            # covering the rest means that thread froze us, not GC (CCC-1129).
             detail = {"generation": info.get("generation"),
                       "collected": info.get("collected"),
-                      "cpu_ms": round((time.thread_time() - cpu_start) * 1000.0, 2)}
+                      "cpu_ms": round(cpu_ms, 2),
+                      "other_cpu_ms": round(
+                          (time.process_time() - process_start) * 1000.0 - cpu_ms, 2)}
             if info.get("generation") == 2 and _gc_freeze_collector == threading.get_ident():
                 detail.update({"pass": "young", "reason": None})
             record_diag("gc_pause", ms, detail)

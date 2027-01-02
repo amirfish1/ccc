@@ -203,8 +203,52 @@ def test_board_snapshot_reuses_exact_json_bytes_for_manifest(rows):
     reply = {"ok": True, "board_rev": 1, "items": rows}
     wire, encoded_rows = bg_helper._encode_board_snapshot(reply)
 
-    assert wire == json.dumps(reply, default=str).encode() + b"\n"
+    header, *lines = wire.split(b"\n")[:-1]
+    assert json.loads(header) == {"ok": True, "board_rev": 1, "items_lines": len(rows)}
+    assert lines == encoded_rows == [json.dumps(row).encode() for row in rows]
     assert bg_helper._board_manifest(rows, encoded_rows=encoded_rows) == bg_helper._board_manifest(rows)
+
+
+def test_full_board_is_parsed_one_row_at_a_time(helper, monkeypatch):
+    """CCC-1129: one parse of a 100 MB board froze the dashboard for 1.3 s."""
+    fake, _ = helper
+    rows = [{"ref": f"TEST-{i}", "text": "Crème\nline " + "x" * 200} for i in range(300)]
+    fake.set_board(rows)
+    parsed = []
+    loads = json.loads
+    monkeypatch.setattr(bg_helper.json, "loads",
+                        lambda raw, **kw: parsed.append(len(raw)) or loads(raw, **kw))
+    assert server._gh_queue_proxy_tick(want_items=True)
+    assert server._ux_fixes_list_cache[("", "")]["items"] == rows
+    assert max(parsed) < 1000
+
+
+def test_truncated_board_is_a_helper_error(tmp_path, monkeypatch):
+    path = tmp_path / "h.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(path))
+    listener.listen(1)
+
+    def serve():
+        conn, _ = listener.accept()
+        conn.makefile("rb").readline()
+        conn.sendall(b'{"ok": true, "items_lines": 2}\n{"ref": "TEST-1"}\n')
+        conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setitem(bg_helper._state, "sock", str(path))
+    monkeypatch.setitem(bg_helper._state, "proc", None)
+    monkeypatch.setitem(bg_helper._state, "ready", True)
+    monkeypatch.setitem(bg_helper._state, "errors", 0)
+    assert bg_helper.call("gh_tick") is None
+    listener.close()
+
+
+def test_older_dashboard_still_gets_one_json_reply(helper):
+    fake, child = helper
+    fake.set_board([{"ref": "TEST-1"}])
+    reply = bg_helper.call("gh_tick", have_board_rev=-1, board_delta=True)
+    assert reply["items"] == [{"ref": "TEST-1"}] and "items_lines" not in reply
 
 
 def test_gh_proxy_reuses_exact_rows_on_changed_board(helper):

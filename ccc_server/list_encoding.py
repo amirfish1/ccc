@@ -137,6 +137,30 @@ def representation(raw, gzip_body, accept, *, encode_gzip=None, encodings=None):
     return raw, None
 
 
+_DUMP_CHUNK_ROWS = 64
+
+
+def dump_payload(payload):
+    """``json.dumps(payload).encode()``, yielding the GIL between row chunks.
+
+    One json.dumps call holds the GIL until it returns. On a 100 MB queue
+    list that froze every other request for over a second (CCC-1129).
+    """
+    if type(payload) is not dict or not all(type(key) is str for key in payload):
+        return json.dumps(payload).encode()
+    parts = []
+    for key, value in payload.items():
+        parts.append((", " if parts else "{").encode() + json.dumps(key).encode() + b": ")
+        if type(value) is not list or len(value) <= _DUMP_CHUNK_ROWS:
+            parts.append(json.dumps(value).encode())
+            continue
+        for start in range(0, len(value), _DUMP_CHUNK_ROWS):
+            chunk = json.dumps(value[start:start + _DUMP_CHUNK_ROWS])[1:-1]
+            parts.append((", " if start else "[").encode() + chunk.encode())
+        parts.append(b"]")
+    return b"".join(parts) + b"}" if parts else b"{}"
+
+
 def snapshot_representation(payload, accept, encoded=None, *, zstd_level=3):
     """Negotiate a full JSON snapshot, reusing encodings when retained."""
     if encoded is None:
@@ -150,7 +174,7 @@ def snapshot_representation(payload, accept, encoded=None, *, zstd_level=3):
             continue
         if raw is None:
             cached_raw = encoded.get(None)
-            raw = cached_raw[0] if cached_raw is not None else json.dumps(payload).encode()
+            raw = cached_raw[0] if cached_raw is not None else dump_payload(payload)
         if len(raw) < 1024:
             encoding = None
         if encoding is None:

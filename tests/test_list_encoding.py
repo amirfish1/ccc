@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import gzip
+import json
 import threading
 import time
 
@@ -142,3 +143,24 @@ def test_handler_validators_lengths_and_vary(monkeypatch):
     assert handler._send_archive_list_body(raw, None, '"current"') == 304
     assert handler.wfile.getvalue() == b""
     assert handler.response["Vary"] == "Accept-Encoding"
+
+
+@pytest.mark.parametrize("payload", [
+    {}, [1, 2], None, {1: "int key"}, {"items": []}, {"items": [1.0, None, "Cr\u00e8me"]},
+    {"ok": True, "items": [{"ref": str(i), "n": [i, {"a": None}]} for i in range(200)],
+     "count": 200, "order": [str(i) for i in range(65)], "q\"k": "x"},
+])
+def test_chunked_dump_matches_json_dumps(payload):
+    assert list_encoding.dump_payload(payload) == json.dumps(payload).encode()
+
+
+def test_full_queue_list_never_dumps_every_row_in_one_call(monkeypatch):
+    """CCC-1129: one json.dumps of the whole board froze other requests."""
+    sizes = []
+    dumps = json.dumps
+    monkeypatch.setattr(list_encoding.json, "dumps", lambda value, **kw: sizes.append(
+        len(value) if isinstance(value, list) else 1) or dumps(value, **kw))
+    rows = [{"ref": str(i)} for i in range(1000)]
+    body, _ = list_encoding.snapshot_representation({"items": rows}, "")
+    assert json.loads(body)["items"] == rows
+    assert max(sizes) <= list_encoding._DUMP_CHUNK_ROWS
